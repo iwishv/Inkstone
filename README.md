@@ -32,7 +32,6 @@ prepare-tex 只编译仓库中的 smoke.tex 来预取资源。更新宏包时同
 原生版按段落而不是按单个标记切换。正文中的 $...$ 和 $$...$$ 由 Tectonic 在受限进程内离线排版，
 预载 amsmath、amssymb、bm、mathtools。每个公式独立编译，不共享宏定义或编号。
 点击段落编辑原始 Markdown。编译期间、缺少字体或编译失败时显示简化版本。表格内仍使用基础排版。
-网页版在上级目录，二者互不依赖。
 
 窗口回归测试（macOS）：运行 `INKSTONE_LAYOUT_TEST=README.md cargo run --locked --features layout-test`。
 独立窗口自动放大、还原和调整大小，检查编辑中的正文宽度。普通打包不包含此测试入口。
