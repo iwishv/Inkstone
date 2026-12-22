@@ -1,0 +1,24 @@
+[package]
+name = "inkstone"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+layout-test = []
+
+[dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage"] }
+objc = "0.2.7"
+percent-encoding = "2"
+image = { version="0.25", default-features=false }
+tempfile = "3"
+libc = "0.2"
+objc2-foundation = {version="0.3.2",default-features=false,features=["std","NSFileManager","NSURL","NSError","NSString"]}
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+gpui-component = "=0.5.1"
+pulldown-cmark = "0.13"
+rfd = "0.15"
+
+[profile.dev]
+debug = 0

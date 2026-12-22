@@ -1,0 +1,10 @@
+[package]
+name = "inkstone-core"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "../src/document.rs"
+
+[dependencies]
+pulldown-cmark = {version="0.13", default-features=false}

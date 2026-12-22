@@ -1,0 +1,303 @@
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use std::ops::Range;
+#[path = "tex.rs"]
+pub mod tex;
+
+#[derive(Default, Debug)]
+pub struct Block {
+    pub images: Vec<String>,
+    pub maths: Vec<(Range<usize>, String, bool)>,
+    pub source: Range<usize>,
+    pub text: String,
+    pub heading: u8,
+    pub code: bool,
+    pub formula: bool,
+    pub equation: Option<Vec<tex::Atom>>,
+    pub centered: bool,
+    pub rows: Vec<Vec<Range<usize>>>,
+    pub align: Vec<pulldown_cmark::Alignment>,
+    pub spans: Vec<(Range<usize>, bool, bool)>,
+}
+
+fn line_break(tag: &str) -> bool {
+    ["<br>", "<br/>", "<br />"]
+        .iter()
+        .any(|v| tag.eq_ignore_ascii_case(v))
+}
+
+// Interpret only simple paragraph markup. No HTML execution or resource loading.
+fn html_paragraph(block: &mut Block) {
+    let text = block.text.trim();
+    let Some((head, body)) = text.split_once('>') else {
+        return;
+    };
+    let tag = head.to_ascii_lowercase();
+    let attrs = match tag.split_once(char::is_whitespace) {
+        Some(("<p", attrs)) => attrs.split_whitespace().collect::<String>(),
+        None if tag == "<p" => String::new(),
+        _ => return,
+    };
+    let centered = matches!(
+        attrs.as_str(),
+        "align=\"center\"" | "align='center'" | "align=center"
+    );
+    if !centered && !attrs.is_empty() {
+        return;
+    }
+    let Some((body, end)) = body.rsplit_once('<') else {
+        return;
+    };
+    if !end.eq_ignore_ascii_case("/p>") {
+        return;
+    }
+    let mut result = String::new();
+    let mut rest = body;
+    while let Some((prefix, after)) = rest.split_once('<') {
+        let Some((tag, next)) = after.split_once('>') else {
+            return;
+        };
+        if !line_break(&format!("<{tag}>")) {
+            return;
+        }
+        result.push_str(prefix.trim_matches(|c: char| c.is_ascii_whitespace()));
+        result.push('\n');
+        rest = next;
+    }
+    result.push_str(rest.trim_matches(|c: char| c.is_ascii_whitespace()));
+    block.centered = centered;
+    block.text = result
+        .replace("&emsp;", "\u{2003}")
+        .replace("&ensp;", "\u{2002}")
+        .replace("&nbsp;", "\u{a0}")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&");
+}
+
+// Offsets always refer to the original UTF-8 document, not rendered text.
+pub fn blocks(doc: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut depth = 0;
+    let mut block = Block::default();
+    let (mut bold, mut italic) = (0, 0);
+    let mut cell = 0;
+    let mut after_br = false;
+    let mut quotes = 0;
+    for (event, range) in
+        Parser::new_ext(doc, Options::ENABLE_MATH | Options::ENABLE_TABLES).into_offset_iter()
+    {
+        if depth == 0 {
+            match event {
+                Event::Start(Tag::BlockQuote(_)) => { quotes += 1; continue; }
+                Event::End(TagEnd::BlockQuote(_)) => { quotes -= 1; continue; }
+                _ => {}
+            }
+            block = Block {
+                source: range.clone(),
+                ..Default::default()
+            };
+            if quotes > 0 {
+                let line = doc[..range.start].rfind('\n').map_or(0, |i| i + 1);
+                if doc[line..range.start].trim_matches(['>', ' ', '\t']).is_empty() {
+                    block.source.start = line;
+                }
+            }
+        }
+        let mut piece = String::new();
+        let skip_break = std::mem::take(&mut after_br);
+        match event {
+            Event::Start(tag) => {
+                depth += 1;
+                match tag {
+                    Tag::Image { dest_url, .. } => block.images.push(dest_url.into_string()),
+                    Tag::Table(align) if depth == 1 => block.align = align,
+                    Tag::TableHead | Tag::TableRow if !block.align.is_empty() => {
+                        block.rows.push(Vec::new())
+                    }
+                    Tag::TableCell => cell = block.text.len(),
+                    Tag::Heading { level, .. } => block.heading = level as u8,
+                    Tag::CodeBlock(_) => block.code = true,
+                    Tag::Strong => bold += 1,
+                    Tag::Emphasis => italic += 1,
+                    Tag::Item => piece.push_str("• "),
+                    _ => {}
+                }
+            }
+            Event::End(tag) => {
+                depth -= 1;
+                match tag {
+                    TagEnd::HtmlBlock if depth == 0 => html_paragraph(&mut block),
+                    TagEnd::Strong => bold -= 1,
+                    TagEnd::TableCell => {
+                        if let Some(row) = block.rows.last_mut() {
+                            row.push(cell..block.text.len());
+                        }
+                        block.text.push('\t');
+                    }
+                    TagEnd::TableHead | TagEnd::TableRow => block.text.push('\n'),
+                    TagEnd::Emphasis => italic -= 1,
+                    TagEnd::Item => piece.push('\n'),
+                    _ => {}
+                }
+            }
+            Event::InlineHtml(t) if line_break(&t) => {
+                piece.push('\n');
+                after_br = true;
+            }
+            Event::SoftBreak if skip_break => {}
+            Event::Text(t) | Event::Code(t) | Event::Html(t) | Event::InlineHtml(t) => {
+                piece.push_str(&t)
+            }
+            Event::HardBreak | Event::SoftBreak => piece.push('\n'),
+            Event::InlineMath(t) => {
+                piece = math(&t);
+                block.maths.push((
+                    block.text.len()..block.text.len() + piece.len(),
+                    t.trim().to_owned(),
+                    false,
+                ));
+            }
+            Event::DisplayMath(t) => {
+                block.formula = block.text.is_empty();
+                let parsed = tex::parse(&t);
+                piece = parsed
+                    .as_deref()
+                    .map(tex::plain)
+                    .unwrap_or_else(|| t.to_string());
+                if block.formula {
+                    block.equation = parsed;
+                }
+                block.maths.push((
+                    block.text.len()..block.text.len() + piece.len(),
+                    t.trim().to_owned(),
+                    true,
+                ));
+            }
+            Event::Rule => piece.push_str("────────────"),
+            _ => {}
+        }
+        let start = block.text.len();
+        if start > 0 && !piece.is_empty() {
+            block.equation = None;
+            block.formula = false;
+        }
+        block.text.push_str(&piece);
+        if !piece.is_empty() && (bold > 0 || italic > 0) {
+            block
+                .spans
+                .push((start..block.text.len(), bold > 0, italic > 0));
+        }
+        if depth == 0 {
+            let end = block.source.end.max(range.end);
+            block.source.end = block.source.start
+                + doc[block.source.start..end]
+                    .trim_end_matches(['\r', '\n'])
+                    .len();
+            if block.code && block.text.ends_with('\n') {
+                block.text.pop();
+            }
+            blocks.push(std::mem::take(&mut block));
+        }
+    }
+    if blocks.is_empty() {
+        blocks.push(Block {
+            source: 0..doc.len(),
+            ..Default::default()
+        });
+    }
+    blocks
+}
+
+fn math(input: &str) -> String {
+    tex::parse(input)
+        .as_deref()
+        .map(tex::plain)
+        .unwrap_or_else(|| input.to_string())
+}
+pub fn save(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::{fs, io::Write};
+    let target = if path.exists() {
+        path.canonicalize()?
+    } else {
+        path.to_owned()
+    };
+    let tmp = target.with_file_name(format!(
+        ".inkstone-{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let result = (|| {
+        file.write_all(text.as_bytes())?;
+        if let Ok(meta) = fs::metadata(&target) {
+            file.set_permissions(meta.permissions())?;
+        }
+        file.sync_all()?;
+        fs::rename(&tmp, &target)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn empty_document_remains_editable() {
+        for doc in ["", "  \n\n"] {
+            let b = blocks(doc);
+            assert_eq!(b.len(), 1);
+            assert_eq!(b[0].source, 0..doc.len());
+        }
+    }
+    #[test]
+    fn nested_spans_and_emoji() {
+        let doc = "🌱\n\n**重点 *里面* 📖**\n\n结尾";
+        let b = blocks(doc);
+        assert_eq!(&doc[b[1].source.clone()], "**重点 *里面* 📖**");
+        assert!(
+            b[1].spans
+                .iter()
+                .any(|(r, bold, italic)| *bold && *italic && &b[1].text[r.clone()] == "里面")
+        );
+        assert_eq!(&doc[b[2].source.clone()], "结尾");
+    }
+    #[test]
+    fn save_roundtrip() {
+        let p = std::env::temp_dir().join(format!("inkstone-test-{}.md", std::process::id()));
+        let initial = std::fs::File::create_new(&p).unwrap();
+        drop(initial);
+        let text = "# 测试\r\n\r\n**文字** $x^2$\n";
+        save(&p, text).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+        std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn utf8() {
+        let mut s = "# 墨页\r\n\r\n**中文** 和 *斜体*\r\n".to_string();
+        let b = blocks(&s);
+        assert_eq!(b[0].heading, 1);
+        assert_eq!(b[1].text, "中文 和 斜体");
+        assert_eq!(b[1].spans.len(), 2);
+        s.replace_range(b[1].source.clone(), "替换");
+        assert_eq!(s, "# 墨页\r\n\r\n替换\r\n");
+    }
+    #[test]
+    fn fenced() {
+        let b = blocks("~~~rust\n**原文** $x^2$\n~~~\n\n$$E=mc^2$$");
+        assert!(b[0].code);
+        assert_eq!(b[0].text, "**原文** $x^2$");
+        assert_eq!(b[1].text, "E=mc²");
+    }
+}
