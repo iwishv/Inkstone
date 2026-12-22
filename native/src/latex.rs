@@ -1,0 +1,176 @@
+use gpui::{Div, RenderImage, div, img, prelude::*, px};
+use std::{
+    fs, io,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone)]
+pub struct Picture {
+    pub image: Arc<RenderImage>,
+    pub w: f32,
+    pub h: f32,
+}
+impl Picture {
+    pub fn draw(&self, id: usize, display: bool) -> Div {
+        let width = px(self.w);
+        let h = px(self.h);
+        let inner = img(self.image.clone()).flex_shrink_0().w(width).h(h);
+        if !display {
+            return div().flex_shrink_0().child(inner);
+        }
+        div().w_full().py_2().child(
+            div()
+                .id(("formula", id))
+                .w_full()
+                .overflow_x_scroll()
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .w_full()
+                        .min_w(width)
+                        .child(inner),
+                ),
+        )
+    }
+}
+fn resources() -> io::Result<(PathBuf, PathBuf)> {
+    let exe = std::env::current_exe()?;
+    let bin = exe.parent().unwrap();
+    if bin.file_name().is_some_and(|v| v == "MacOS") {
+        Ok((
+            bin.join("tectonic"),
+            bin.parent().unwrap().join("Resources/tex-cache"),
+        ))
+    } else {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        Ok((root.join("tectonic"), root.join("tex-cache")))
+    }
+}
+fn source(tex: &str, display: bool) -> String {
+    let tex = tex.trim();
+    let style = if display {
+        r"\displaystyle"
+    } else {
+        r"\textstyle"
+    };
+    let expression = if [
+        r"\begin{align",
+        r"\begin{equation",
+        r"\begin{gather",
+        r"\begin{multline",
+    ]
+    .iter()
+    .any(|e| tex.starts_with(e))
+        && !tex.starts_with(r"\begin{aligned")
+        && !tex.starts_with(r"\begin{gathered")
+    {
+        format!("\\begin{{minipage}}{{34em}}\n{tex}\n\\end{{minipage}}")
+    } else {
+        format!("$ {style} {tex}\n$")
+    };
+    include_str!("../preamble.tex").to_string() + "\n" + &expression + "\n\\end{document}\n"
+}
+pub fn render(tex: &str, display: bool) -> io::Result<Picture> {
+    if tex.len() > 16384 || tex.is_empty() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let (bin, cache) = resources()?;
+    let bin = bin.canonicalize()?;
+    let cache = cache.canonicalize()?;
+    let dir = tempfile::Builder::new()
+        .prefix("inkstone-math-")
+        .tempdir()?;
+    let work = dir.path().canonicalize()?;
+    fs::write(work.join("math.tex"), source(tex, display))?;
+    let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    for (name, path) in [("WORK", &work), ("ENGINE", &bin), ("CACHE", &cache)] {
+        cmd.arg("-D").arg(format!("{name}={}", path.display()));
+    }
+    cmd.arg("-p")
+        .arg(include_str!("latex.sb"))
+        .arg(bin)
+        .args(["--untrusted", "--only-cached", "-r", "0", "math.tex"])
+        .current_dir(&work)
+        .env_clear()
+        .env("HOME", &work)
+        .env("TMPDIR", &work)
+        .env("TECTONIC_CACHE_DIR", cache)
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    if !cfg!(test) {
+        cmd.stderr(Stdio::null());
+    }
+    // Only async-signal-safe system calls between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            for (kind, amount) in [
+                (libc::RLIMIT_CPU, 6),
+                (libc::RLIMIT_FSIZE, 16 * 1024 * 1024),
+            ] {
+                if libc::setrlimit(
+                    kind,
+                    &libc::rlimit {
+                        rlim_cur: amount,
+                        rlim_max: amount,
+                    },
+                ) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                return Err(io::Error::other("LaTeX compilation failed"));
+            }
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(12) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let bytes = fs::read(work.join("math.pdf"))?;
+    let pixels = crate::pdf::raster(&bytes).ok_or(io::ErrorKind::InvalidData)?;
+    Ok(Picture {
+        w: pixels.width() as f32 / 2.,
+        h: pixels.height() as f32 / 2.,
+        image: Arc::new(RenderImage::new([image::Frame::new(pixels)])),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore="requires the local offline bundle and macOS sandbox"]
+    fn offline_math(){
+        for (tex,display) in [
+            (r"\mathbf{V}_t=\sum_{i=1}^{R_t} f(t)_i\cdot\hat{\mathbf{V}}_i\quad\text{(2)}",true),
+            (r"\begin{pmatrix}a&b\\c&d\end{pmatrix}\frac{1}{\sqrt{2}}",true),
+            (r"\begin{aligned}a&=b+c\\d&=e\end{aligned}",true),
+            (r"\begin{align*}f(x)&=x^2\\f'(x)&=2x\end{align*}",true),
+            (r"\mathbb{R}^{3}\times\mathcal{X}",false),
+            (r"E=mc^2",true)
+        ]{
+            let picture=render(tex,display).unwrap_or_else(|e|panic!("{tex}: {e}"));
+            assert!(picture.w>4. && picture.h>4.);
+            assert!(picture.image.as_bytes(0).unwrap().chunks_exact(4).any(|px|px[3]>80));
+            println!("{} x {}: {tex}",picture.w,picture.h);
+        }
+        assert!(render(r"\unknowncommand{}",true).is_err());
+    }
+}
