@@ -1,6 +1,7 @@
 mod document;
 mod equation;
 mod latex;
+mod live;
 mod pdf;
 mod sidebar;
 mod termination;
@@ -16,7 +17,9 @@ use workspace::Tree;
 
 actions!(
     inkstone,
-    [Save, Open, Toggle, Finish, Folder, Sidebar, Quit, CloseNote]
+    [
+        Save, Open, Toggle, Finish, Folder, Sidebar, Quit, CloseNote, NextField, PrevField
+    ]
 );
 #[derive(Clone, Copy)]
 enum Exit {
@@ -47,12 +50,95 @@ struct Editor {
     path: Option<PathBuf>,
     saved: String,
     entry: Entity<InputState>,
+    live: Option<live::Live>,
     message: String,
     dirty: bool,
     pending: bool,
 }
 
 impl Editor {
+    fn preview_block(&self, b: &Block, i: usize) -> Div {
+        let mut content = div().w_full().min_w_0();
+        for url in &b.images {
+            let Some(path) = image_path(self.path.as_deref(), url) else {
+                content = content.child("仅支持本地图片，请检查图片路径");
+                continue;
+            };
+            let label = format!("图片无法加载：{}", path.display());
+            content = content.child(
+                div().w_full().flex().justify_center().child(
+                    img(path)
+                        .max_w_full()
+                        .max_h(px(560.))
+                        .with_fallback(move || div().child(label.clone()).into_any_element()),
+                ),
+            );
+        }
+        if b.images.is_empty() || !b.text.is_empty() {
+            content = content.child(paragraph(b, i, &self.math_cache));
+        }
+        content
+    }
+    fn list_view(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let b = &self.blocks[i];
+        let mut list = div().w_full().min_w_0().flex_shrink_0();
+        for (p, f) in b.fields.iter().enumerate() {
+            let mark = f.bullet.as_deref().unwrap_or("-");
+            let mut line = div()
+                .w_full()
+                .flex()
+                .items_start()
+                .pl(px(12. + 20. * f.level.min(8) as f32));
+            if let Some(at) = f.task {
+                let checked = self.doc.as_bytes()[at] != b' ';
+                line = line.child(
+                    div()
+                        .cursor_pointer()
+                        .py_2()
+                        .text_color(rgb(0x14715d))
+                        .child(if checked { "☑" } else { "☐" })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _, w, cx| {
+                                s.edit_part(i, Some(p), false, w, cx);
+                                if let Some(offset) = s
+                                    .active
+                                    .and_then(|n| s.blocks[n].fields.get(p))
+                                    .and_then(|f| f.task)
+                                {
+                                    s.doc.replace_range(
+                                        offset..offset + 1,
+                                        if checked { " " } else { "x" },
+                                    );
+                                    s.dirty = s.snapshot(cx) != s.saved;
+                                    s.message = if s.dirty {
+                                        "尚未保存"
+                                    } else {
+                                        "没有更改"
+                                    }
+                                    .into();
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                );
+            } else {
+                line = line.child(div().py_2().text_color(rgb(0x14715d)).child(
+                    if mark.len() == 1 {
+                        "•".to_owned()
+                    } else {
+                        mark.to_owned()
+                    },
+                ));
+            }
+            list = list.child(line.child(div().flex_1().min_w_0().child(self.field_view(
+                i,
+                Some(p),
+                cx,
+            ))));
+        }
+        list
+    }
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let doc = String::from(
             "# 墨页\n\n点击任意段落，编辑 **Markdown** 原文。按 *Esc* 恢复排版。\n\n## 从一个公式开始\n\n$$E=mc^2$$\n\n~~~rust\nfn main() {\n    println!(\"你好，世界！\");\n}\n~~~\n",
@@ -71,12 +157,13 @@ impl Editor {
             saved: doc.clone(),
             doc,
             entry,
+            live: None,
             active: None,
             raw: false,
             path: None,
             dirty: false,
             pending: false,
-            message: "点击段落编辑 · Esc 完成".into(),
+            message: "点击文字编辑 · ⌘E 切换源码".into(),
         }
     }
     fn schedule_math(&mut self, cx: &mut Context<Self>) {
@@ -94,10 +181,8 @@ impl Editor {
             return;
         }
         let mut next = None;
-        for (i, b) in self.blocks.iter().enumerate() {
-            if self.active == Some(i) || !b.rows.is_empty() {
-                continue;
-            }
+        let draft = self.live.iter().flat_map(|l| l.preview.iter());
+        for b in draft.chain(self.blocks.iter()) {
             for (_, tex, display) in &b.maths {
                 let key = (tex.clone(), *display);
                 if !self.math_cache.contains_key(&key) {
@@ -122,6 +207,7 @@ impl Editor {
                 if !s
                     .blocks
                     .iter()
+                    .chain(s.live.iter().flat_map(|l| l.preview.iter()))
                     .any(|b| b.maths.iter().any(|(_, t, d)| t == &key.0 && *d == key.1))
                 {
                     cx.notify();
@@ -156,6 +242,10 @@ impl Editor {
     fn range(&self) -> Range<usize> {
         if self.raw {
             0..self.doc.len()
+        } else if let Some(part) = self.live.as_ref().and_then(|l| l.part) {
+            self.blocks[self.active.unwrap()].fields[part]
+                .source
+                .clone()
         } else {
             self.blocks[self.active.unwrap()].source.clone()
         }
@@ -163,12 +253,17 @@ impl Editor {
     fn snapshot(&self, cx: &App) -> String {
         let mut text = self.doc.clone();
         if self.active.is_some() {
-            text.replace_range(self.range(), &self.entry.read(cx).value());
+            if let Some(l) = &self.live {
+                text.replace_range(self.range(), l.text());
+            } else {
+                text.replace_range(self.range(), &self.entry.read(cx).value());
+            }
         }
         text
     }
     fn finish(&mut self, cx: &mut Context<Self>) {
         self.doc = self.snapshot(cx);
+        self.live = None;
         self.active = None;
         self.raw = false;
         self.blocks = blocks(&self.doc);
@@ -180,11 +275,25 @@ impl Editor {
         cx.notify();
     }
     fn edit(&mut self, index: usize, raw: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit_part(index, None, raw, window, cx);
+    }
+    fn edit_part(
+        &mut self,
+        index: usize,
+        part: Option<usize>,
+        raw: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut target = self.blocks[index].source.start;
         if self.active.is_some() {
             let old = self.range();
             if old.end <= target {
-                target = target - old.len() + self.entry.read(cx).value().len();
+                let len = self
+                    .live
+                    .as_ref()
+                    .map_or_else(|| self.entry.read(cx).value().len(), |l| l.text().len());
+                target = target - old.len() + len;
             }
             self.finish(cx);
         }
@@ -195,7 +304,33 @@ impl Editor {
                 .unwrap_or(0),
         );
         self.raw = raw;
+        let block = &self.blocks[self.active.unwrap()];
+        let part = if raw {
+            None
+        } else {
+            part.or_else(|| block.fields.iter().position(|f| f.editable))
+        };
+        if let Some(p) = part {
+            if let Some(field) = block.fields.get(p).filter(|f| f.editable) {
+                let mut live = live::Live::new(self.doc[field.source.clone()].to_owned());
+                live.part = Some(p);
+                live.cell = field.bullet.is_none();
+                self.live = Some(live);
+                window.focus(&self.focus);
+                cx.notify();
+                return;
+            }
+            self.active = None;
+            cx.notify();
+            return;
+        }
         let text = self.doc[self.range()].to_owned();
+        if !raw && (block.inline.is_some() || !block.images.is_empty() || !block.maths.is_empty()) {
+            self.live = Some(live::Live::new(text));
+            window.focus(&self.focus);
+            cx.notify();
+            return;
+        }
         self.entry = Self::input(window, cx);
         self.entry.update(cx, |state, cx| {
             state.set_value(text, window, cx);
@@ -389,6 +524,7 @@ impl Editor {
                     };
                 }
                 self.saved = text.clone();
+                self.live = None;
                 self.active = None;
                 self.raw = false;
                 self.doc = text;
@@ -423,7 +559,7 @@ fn styled(block: &Block, part: Range<usize>) -> StyledText {
             }),
     )
 }
-fn table(block: &Block, index: usize) -> Div {
+fn table(block: &Block, index: usize, mut editor: Option<(&Editor, &mut Context<Editor>)>) -> Div {
     use pulldown_cmark::Alignment;
     let widths: Vec<_> = (0..block.align.len())
         .map(|i| {
@@ -461,16 +597,21 @@ fn table(block: &Block, index: usize) -> Div {
             .when(n > 0, |d| d.border_t_1().border_color(rgb(0xd4e2db)))
             .when(n > 0 && n % 2 == 0, |d| d.bg(rgb(0xf5f8f6)));
         for (i, range) in row.iter().enumerate() {
-            let cell = div()
+            let p = n * widths.len() + i;
+            let mut cell = div()
                 .w(px(widths[i]))
                 .flex_grow()
                 .flex_shrink_0()
-                .px_3()
-                .py_2()
                 .when(i > 0, |d| d.border_l_1().border_color(rgb(0xd4e2db)))
                 .when(block.align[i] == Alignment::Center, |d| d.text_center())
-                .when(block.align[i] == Alignment::Right, |d| d.text_right())
-                .child(styled(block, range.clone()));
+                .when(block.align[i] == Alignment::Right, |d| d.text_right());
+            if let Some((s, cx)) = editor.as_mut()
+                && block.fields.get(p).is_some_and(|f| f.editable)
+            {
+                cell = cell.child(s.field_view(index, Some(p), cx));
+            } else {
+                cell = cell.px_3().py_2().child(styled(block, range.clone()));
+            }
             line = line.child(cell);
         }
         grid = grid.child(line);
@@ -554,7 +695,7 @@ fn paragraph(
         return equation::draw(items, index);
     }
     if !block.rows.is_empty() {
-        return table(block, index);
+        return table(block, index, None);
     }
     let text = styled(block, 0..block.text.len());
     div()
@@ -628,30 +769,18 @@ impl Render for Editor {
             if self.raw && i != 0 {
                 continue;
             }
-            if self.active == Some(i) || self.raw {
+            if !self.raw && !b.rows.is_empty() {
+                page = page.child(table(b, i, Some((self, cx))));
+            } else if !self.raw && !b.fields.is_empty() {
+                page = page.child(self.list_view(i, cx));
+            } else if !self.raw
+                && (b.inline.is_some() || self.active == Some(i) && self.live.is_some())
+            {
+                page = page.child(self.inline_view(i, cx));
+            } else if self.active == Some(i) || self.raw {
                 page = page.child(Input::new(&self.entry));
             } else {
-                let mut content = div().w_full().min_w_0();
-                for url in &b.images {
-                    let Some(path) = image_path(self.path.as_deref(), url) else {
-                        content = content.child("仅支持本地图片，请检查图片路径");
-                        continue;
-                    };
-                    let label = format!("图片无法加载：{}", path.display());
-                    content = content.child(
-                        div().w_full().flex().justify_center().child(
-                            img(path)
-                                .max_w_full()
-                                .max_h(px(560.))
-                                .with_fallback(move || {
-                                    div().child(label.clone()).into_any_element()
-                                }),
-                        ),
-                    );
-                }
-                if b.images.is_empty() || !b.text.is_empty() {
-                    content = content.child(paragraph(b, i, &self.math_cache));
-                }
+                let content = self.preview_block(b, i);
                 page = page.child(
                     div()
                         .id(("paragraph", i))
@@ -675,6 +804,12 @@ impl Render for Editor {
         div()
             .size_full()
             .track_focus(&self.focus)
+            .when(self.live.as_ref().is_some_and(|l| l.part.is_some()), |d| {
+                d.key_context("InkstoneField")
+                    .on_action(cx.listener(|s, _: &NextField, w, cx| s.tab_field(false, w, cx)))
+                    .on_action(cx.listener(|s, _: &PrevField, w, cx| s.tab_field(true, w, cx)))
+            })
+            .on_key_down(cx.listener(Self::live_key))
             .flex()
             .flex_col()
             .bg(rgb(0xfdfdfb))
@@ -799,6 +934,8 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("tab", NextField, Some("InkstoneField")),
+            KeyBinding::new("shift-tab", PrevField, Some("InkstoneField")),
             KeyBinding::new("cmd-w", CloseNote, None),
             KeyBinding::new("cmd-s", Save, None),
             KeyBinding::new("cmd-o", Open, None),
@@ -846,6 +983,14 @@ fn open_editor(cx: &mut App) {
         },
         |window, cx| {
             let editor = cx.new(|cx| Editor::new(window, cx));
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_BLOCK_TEST").is_some() {
+                live::block_test(editor.clone(), window, cx);
+            }
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_INLINE_TEST").is_some() {
+                live::smoke(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if let Some(path) = std::env::var_os("INKSTONE_LAYOUT_TEST") {
                 editor.update(cx, |s, cx| {

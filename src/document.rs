@@ -1,10 +1,58 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
+#[path = "inline.rs"]
+pub mod inline;
 #[path = "tex.rs"]
 pub mod tex;
 
+pub fn cell_input(prefix: &str, input: &str) -> String {
+    let mut out = String::new();
+    let mut escape = prefix.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1;
+    for c in input.replace("\r\n", "\n").chars() {
+        if c == '|' && !escape {
+            out.push('\\');
+        }
+        if matches!(c, '\r' | '\n') {
+            out.push_str("<br>");
+        } else {
+            out.push(c);
+        }
+        escape = c == '\\' && !escape;
+    }
+    out
+}
+
+#[derive(Debug)]
+pub struct Field {
+    pub source: Range<usize>,
+    pub bullet: Option<String>,
+    pub level: usize,
+    pub task: Option<usize>,
+    pub editable: bool,
+}
+
+fn item(doc: &str, range: Range<usize>, level: usize) -> Field {
+    let token = &doc[range.clone()];
+    let n = token.find(char::is_whitespace).unwrap_or(token.len());
+    let mut start = range.start + n;
+    while start < range.end && matches!(doc.as_bytes()[start], b' ' | b'\t') {
+        start += 1;
+    }
+    let task = matches!(doc[start..range.end].get(..3), Some("[ ]" | "[x]" | "[X]"))
+        && doc[start + 3..range.end].starts_with([' ', '\t']);
+    Field {
+        source: (start + if task { 4 } else { 0 })..range.end,
+        bullet: Some(token[..n].to_owned()),
+        level,
+        task: task.then_some(start + 1),
+        editable: true,
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Block {
+    pub fields: Vec<Field>,
+    pub inline: Option<std::rc::Rc<inline::Projection>>,
     pub images: Vec<String>,
     pub maths: Vec<(Range<usize>, String, bool)>,
     pub source: Range<usize>,
@@ -84,13 +132,21 @@ pub fn blocks(doc: &str) -> Vec<Block> {
     let mut cell = 0;
     let mut after_br = false;
     let mut quotes = 0;
+    let mut lists = 0usize;
+    let mut row_end = 0;
     for (event, range) in
         Parser::new_ext(doc, Options::ENABLE_MATH | Options::ENABLE_TABLES).into_offset_iter()
     {
         if depth == 0 {
             match event {
-                Event::Start(Tag::BlockQuote(_)) => { quotes += 1; continue; }
-                Event::End(TagEnd::BlockQuote(_)) => { quotes -= 1; continue; }
+                Event::Start(Tag::BlockQuote(_)) => {
+                    quotes += 1;
+                    continue;
+                }
+                Event::End(TagEnd::BlockQuote(_)) => {
+                    quotes -= 1;
+                    continue;
+                }
                 _ => {}
             }
             block = Block {
@@ -99,7 +155,10 @@ pub fn blocks(doc: &str) -> Vec<Block> {
             };
             if quotes > 0 {
                 let line = doc[..range.start].rfind('\n').map_or(0, |i| i + 1);
-                if doc[line..range.start].trim_matches(['>', ' ', '\t']).is_empty() {
+                if doc[line..range.start]
+                    .trim_matches(['>', ' ', '\t'])
+                    .is_empty()
+                {
                     block.source.start = line;
                 }
             }
@@ -113,14 +172,37 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                     Tag::Image { dest_url, .. } => block.images.push(dest_url.into_string()),
                     Tag::Table(align) if depth == 1 => block.align = align,
                     Tag::TableHead | Tag::TableRow if !block.align.is_empty() => {
+                        row_end = range.end;
                         block.rows.push(Vec::new())
                     }
-                    Tag::TableCell => cell = block.text.len(),
+                    Tag::TableCell => {
+                        cell = block.text.len();
+                        if !block.align.is_empty() {
+                            let raw = &doc[range.clone()];
+                            let start = range.end - raw.trim_start().len();
+                            block.fields.push(Field {
+                                source: start..start + raw.trim().len(),
+                                bullet: None,
+                                level: 0,
+                                task: None,
+                                editable: range.start < row_end,
+                            });
+                        }
+                    }
+                    Tag::List(_) => lists += 1,
                     Tag::Heading { level, .. } => block.heading = level as u8,
                     Tag::CodeBlock(_) => block.code = true,
                     Tag::Strong => bold += 1,
                     Tag::Emphasis => italic += 1,
-                    Tag::Item => piece.push_str("• "),
+                    Tag::Item => {
+                        if lists > 0 && block.align.is_empty() && !block.code {
+                            if let Some(last) = block.fields.last_mut() {
+                                last.source.end = last.source.end.min(range.start);
+                            }
+                            block.fields.push(item(doc, range.clone(), lists - 1));
+                        }
+                        piece.push_str("• ")
+                    }
                     _ => {}
                 }
             }
@@ -129,6 +211,7 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                 match tag {
                     TagEnd::HtmlBlock if depth == 0 => html_paragraph(&mut block),
                     TagEnd::Strong => bold -= 1,
+                    TagEnd::List(_) => lists = lists.saturating_sub(1),
                     TagEnd::TableCell => {
                         if let Some(row) = block.rows.last_mut() {
                             row.push(cell..block.text.len());
@@ -205,6 +288,32 @@ pub fn blocks(doc: &str) -> Vec<Block> {
             source: 0..doc.len(),
             ..Default::default()
         });
+    }
+    for block in &mut blocks {
+        for f in &mut block.fields {
+            if f.bullet.is_some() {
+                let tail = &doc[f.source.clone()];
+                f.source.end =
+                    f.source.start + tail.trim_end_matches(['\r', '\n', ' ', '\t']).len();
+            }
+            f.editable &= f.source.start >= block.source.start && f.source.end <= block.source.end;
+        }
+        let s = &doc[block.source.clone()];
+        if block.maths.is_empty()
+            && block.images.is_empty()
+            && block.rows.is_empty()
+            && !block.code
+            && !block.centered
+            && !s.contains('<')
+            && !s.starts_with('>')
+            && (s.is_empty()
+                || matches!(
+                    Parser::new(s).next(),
+                    Some(Event::Start(Tag::Paragraph | Tag::Heading { .. }))
+                ))
+        {
+            block.inline = Some(std::rc::Rc::new(inline::project(s, None, 0..0, None)));
+        }
     }
     blocks
 }

@@ -154,6 +154,7 @@ impl Editor {
         if current {
             self.path = None;
             self.active = None;
+            self.live = None;
             self.raw = false;
             self.doc.clear();
             self.saved.clear();
