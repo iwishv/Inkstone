@@ -59,8 +59,87 @@ pub(super) struct Live {
     pub(super) marked: Option<Range<usize>>,
     frame: Option<Frame>,
     pub(super) drag: bool,
+    closers: Vec<usize>,
+}
+fn closing(c: char) -> Option<char> {
+    Some(match c {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        '（' => '）',
+        '【' => '】',
+        '《' => '》',
+        '“' => '”',
+        '‘' => '’',
+        '「' => '」',
+        '『' => '』',
+        '"' | '\'' | '`' | '*' | '$' => c,
+        _ => return None,
+    })
 }
 impl Live {
+    fn pair(&mut self, input: &str) -> bool {
+        let Some(ch) = input.chars().next().filter(|c| c.len_utf8() == input.len()) else {
+            return false;
+        };
+        let range = self.selection();
+        let at = range.start;
+        let before = &self.text()[..at];
+        let after = &self.text()[range.end..];
+        if before.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1 {
+            return false;
+        }
+        if range.is_empty()
+            && after.starts_with(ch)
+            && self.closers.contains(&at)
+            && !(matches!(ch, '*' | '$' | '`')
+                && before.ends_with(ch)
+                && !before.ends_with(&input.repeat(2)))
+        {
+            self.closers.retain(|n| *n != at);
+            self.place(at + ch.len_utf8(), false);
+            return true;
+        }
+        let Some(close) = closing(ch) else {
+            return false;
+        };
+        if range.is_empty()
+            && close == ch
+            && (after.starts_with(char::is_alphanumeric)
+                || (ch == '\'' && before.ends_with(char::is_alphanumeric))
+                || (ch == '*' && before.ends_with(char::is_alphanumeric)))
+        {
+            return false;
+        }
+        let start = at + input.len();
+        let end = start + range.len();
+        let wrapped = format!("{ch}{}{close}", &self.text()[range]);
+        self.insert(None, &wrapped, false, None);
+        self.select(start..end);
+        self.closers.push(end);
+        true
+    }
+    fn erase_pair(&mut self) -> bool {
+        let at = self.state.cursor;
+        if !self.selection().is_empty() || !self.closers.contains(&at) {
+            return false;
+        }
+        let Some(left) = self.text()[..at].chars().next_back() else {
+            return false;
+        };
+        let Some(right) = closing(left) else {
+            return false;
+        };
+        if !self.text()[at..].starts_with(right) {
+            return false;
+        }
+        self.select(at - left.len_utf8()..at + right.len_utf8());
+        self.insert(None, "", false, None);
+        true
+    }
+    pub(super) fn cursor(&self) -> usize {
+        self.state.cursor
+    }
     pub(super) fn selection(&self) -> Range<usize> {
         self.state.selection()
     }
@@ -127,6 +206,16 @@ impl Live {
             s
         };
         let a = range.start;
+        self.closers.retain_mut(|pos| {
+            if *pos < range.start {
+                return true;
+            }
+            if *pos < range.end {
+                return false;
+            }
+            *pos = *pos - range.len() + s.len();
+            true
+        });
         self.state.text.replace_range(range, s);
         self.marked = (composing && !s.is_empty()).then_some(a..a + s.len());
         self.place(a + s.len(), false);
@@ -416,6 +505,12 @@ impl Editor {
         }
         let m = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
+        if !m.platform && key == "backspace" && l.erase_pair() {
+            cx.stop_propagation();
+            w.prevent_default();
+            self.changed(cx);
+            return;
+        }
         let i = l.state.cursor;
         let sel = l.state.selection();
         if let (Some(index), Some(p)) = (self.active, l.part) {
@@ -637,7 +732,9 @@ impl EntityInputHandler for Editor {
             return;
         }
         if let Some(l) = &mut self.live {
-            l.insert(r, text, false, None);
+            if r.is_some() || l.marked.is_some() || !l.pair(text) {
+                l.insert(r, text, false, None);
+            }
             self.changed(cx);
         }
     }
@@ -1168,6 +1265,25 @@ pub(super) fn block_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{Live, byte};
+    #[test]
+    fn smart_symbols() {
+        let mut l = Live::new(String::new());
+        assert!(l.pair("（"));
+        assert!(l.pair("["));
+        assert_eq!(l.text(), "（[]）");
+        assert!(l.erase_pair());
+        l.insert(None, "甲", false, None);
+        assert!(l.pair("）"));
+        assert_eq!(l.cursor(), 9);
+        l.select(3..6);
+        assert!(l.pair("*"));
+        assert!(l.pair("*"));
+        assert_eq!(l.text(), "（**甲**）");
+        assert!(!l.pair("abc"));
+        let mut word = Live::new("don".into());
+        word.place(3, false);
+        assert!(!word.pair("'"));
+    }
     #[test]
     fn compose_chinese_next_to_emoji() {
         let mut l = Live::new("😀**字**".into());

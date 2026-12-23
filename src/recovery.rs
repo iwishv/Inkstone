@@ -103,6 +103,25 @@ pub(super) struct Autosave {
     pub(super) recovered: bool,
 }
 impl Autosave {
+    pub(super) fn pause(
+        &mut self,
+        path: Option<&Path>,
+        text: &str,
+        baseline: &str,
+    ) -> io::Result<bool> {
+        self.timer = None;
+        if cfg!(feature = "layout-test") {
+            return Ok(false);
+        }
+        if let Some(path) = path
+            && save_existing(path, baseline, text).is_ok()
+        {
+            self.clear();
+            return Ok(true);
+        }
+        self.backup(path, text)?;
+        Ok(false)
+    }
     pub(super) fn clear(&mut self) {
         if let Some(d) = &self.draft {
             if let Err(e) = fs::remove_file(&d.path) {
@@ -121,6 +140,7 @@ impl Autosave {
 
 impl Editor {
     pub(super) fn track_changes(&mut self, dirty: bool, cx: &mut Context<Self>) {
+        self.tabs.stats = None;
         self.dirty = dirty || self.autosave.recovered;
         if cfg!(feature = "layout-test") {
             return;
@@ -221,7 +241,11 @@ impl Editor {
             let _ = editor.update_in(cx, |s, w, cx| {
                 s.pending = false;
                 match choice {
-                    Ok(0) if !s.dirty && s.path.is_none() => {
+                    Ok(0) if !s.dirty => {
+                        if s.path.is_some() {
+                            s.new_tab(w, cx);
+                        }
+                        s.tabs.stats = None;
                         s.autosave.draft = Some(draft);
                         s.autosave.recovered = true;
                         s.newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
