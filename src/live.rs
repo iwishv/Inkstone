@@ -494,6 +494,14 @@ impl Editor {
         if self.tools.open {
             return;
         }
+        if event.keystroke.modifiers.platform
+            && event.keystroke.key == "v"
+            && self.paste_image(w, cx)
+        {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if self.doc_key(event, w, cx) {
             cx.stop_propagation();
             w.prevent_default();
@@ -830,7 +838,16 @@ impl Editor {
             {
                 let mut d = div().w_full().min_w_0().cursor_text();
                 for b in blocks(source) {
-                    d = d.child(self.preview_block(&b, i));
+                    let field = &self.blocks[i].fields[p];
+                    let mut base =
+                        self.block_start(i) + (field.source.start - self.blocks[i].source.start);
+                    if self.active == Some(i)
+                        && self.range().end <= field.source.start
+                        && let Some(current) = &self.live
+                    {
+                        base = base - self.range().len() + current.text().len();
+                    }
+                    d = d.child(self.preview_block(&b, i, base + b.source.start, cx));
                 }
                 return d.on_mouse_down(
                     MouseButton::Left,
@@ -1036,7 +1053,8 @@ impl Editor {
                     || !b.images.is_empty()
                     || (part.is_none() && !b.fields.is_empty())
                 {
-                    let mut preview = self.preview_block(b, i);
+                    let mut preview =
+                        self.preview_block(b, i, self.range().start + b.source.start, cx);
                     if part.is_none() && !b.fields.is_empty() {
                         let start = self.range().start + b.source.start;
                         preview =

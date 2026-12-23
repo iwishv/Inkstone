@@ -54,6 +54,7 @@ pub struct Block {
     pub fields: Vec<Field>,
     pub inline: Option<std::rc::Rc<inline::Projection>>,
     pub images: Vec<String>,
+    pub sizes: Vec<Option<ImageSize>>,
     pub maths: Vec<(Range<usize>, String, bool)>,
     pub source: Range<usize>,
     pub text: String,
@@ -65,6 +66,45 @@ pub struct Block {
     pub rows: Vec<Vec<Range<usize>>>,
     pub align: Vec<pulldown_cmark::Alignment>,
     pub spans: Vec<(Range<usize>, bool, bool)>,
+}
+
+#[derive(Debug)]
+pub struct ImageSize {
+    pub width: Option<u32>,
+    pub marker: Range<usize>,
+}
+
+// Markdown image labels can end in |320. Keep the destination and title untouched.
+fn image_size(doc: &str, range: Range<usize>) -> Option<ImageSize> {
+    let start = range.start + 2;
+    let mut escaped = false;
+    let mut level = 0;
+    for (i, c) in doc.get(start..range.end)?.char_indices() {
+        if !escaped {
+            match c {
+                '[' => level += 1,
+                ']' if level == 0 => {
+                    let end = start + i;
+                    let mut size = ImageSize {
+                        width: None,
+                        marker: end..end,
+                    };
+                    if let Some((name, value)) = doc[start..end].rsplit_once('|')
+                        && let Ok(n) = value.parse::<u32>()
+                        && (1..=10000).contains(&n)
+                    {
+                        size.width = Some(n);
+                        size.marker.start = start + name.trim_end_matches('\\').len();
+                    }
+                    return Some(size);
+                }
+                ']' => level -= 1,
+                _ => {}
+            }
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    None
 }
 
 fn line_break(tag: &str) -> bool {
@@ -169,7 +209,10 @@ pub fn blocks(doc: &str) -> Vec<Block> {
             Event::Start(tag) => {
                 depth += 1;
                 match tag {
-                    Tag::Image { dest_url, .. } => block.images.push(dest_url.into_string()),
+                    Tag::Image { dest_url, .. } => {
+                        block.images.push(dest_url.into_string());
+                        block.sizes.push(image_size(doc, range.clone()));
+                    }
                     Tag::Table(align) if depth == 1 => block.align = align,
                     Tag::TableHead | Tag::TableRow if !block.align.is_empty() => {
                         row_end = range.end;
@@ -259,6 +302,18 @@ pub fn blocks(doc: &str) -> Vec<Block> {
             }
             Event::Rule => piece.push_str("────────────"),
             _ => {}
+        }
+        if let Some(Some(size)) = block.sizes.last()
+            && size.width.is_some()
+            && range.start < size.marker.end
+            && range.end > size.marker.start
+            && !piece.is_empty()
+        {
+            if range.start >= size.marker.start {
+                piece.clear();
+            } else if let Some((label, _)) = piece.rsplit_once('|') {
+                piece.truncate(label.len());
+            }
         }
         let start = block.text.len();
         if start > 0 && !piece.is_empty() {

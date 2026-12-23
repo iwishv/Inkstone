@@ -155,6 +155,7 @@ impl Editor {
     }
     fn activate(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         let t = self.tabs.parked.remove(i);
+        self.media = Default::default();
         self.tabs.index = i;
         self.tabs.welcome = false;
         self.tabs.stats = None;
