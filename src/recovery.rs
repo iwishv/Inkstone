@@ -251,6 +251,7 @@ impl Editor {
                         s.autosave.recovered = true;
                         s.newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
                         s.doc = text;
+                        s.layout_cache = Default::default();
                         s.blocks = blocks(&s.doc);
                         s.formulas = Default::default();
                         s.history = Default::default();

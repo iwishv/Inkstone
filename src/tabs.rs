@@ -156,6 +156,7 @@ impl Editor {
     fn activate(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         let t = self.tabs.parked.remove(i);
         self.media = Default::default();
+        self.layout_cache = Default::default();
         self.tabs.index = i;
         self.tabs.welcome = false;
         self.tabs.stats = None;
@@ -431,13 +432,13 @@ impl Editor {
                     .rounded_md()
                     .p_2()
                     .cursor_pointer()
-                    .hover(|d| d.bg(rgb(0xe1eee7)))
+                    .hover(|d| d.bg(ink::hover()))
                     .child(div().truncate().child(label(path)))
                     .child(
                         div()
                             .truncate()
                             .text_xs()
-                            .text_color(rgb(0x648076))
+                            .text_color(ink::muted())
                             .child(path.parent().map(label).unwrap_or_default()),
                     )
                     .on_click(cx.listener(move |s, _, w, cx| s.load(p.clone(), w, cx))),
@@ -479,15 +480,20 @@ impl Editor {
                     .flex_shrink_0()
                     .items_center()
                     .gap_2()
-                    .px_2()
+                    .px_3()
                     .py_1()
                     .rounded_md()
                     .cursor_pointer()
                     .text_sm()
-                    .text_color(rgb(0x577369))
-                    .hover(|d| d.bg(rgb(0xe5f0ea)))
-                    .when(current, |d| d.bg(rgb(0xd7ebe2)).text_color(rgb(0x105943)))
-                    .drag_over::<DragTab>(|d, _, _, _| d.bg(rgb(0xb7dfcd)))
+                    .text_color(ink::muted())
+                    .hover(|d| d.bg(ink::hover()))
+                    .when(current, |d| {
+                        d.bg(ink::paper())
+                            .text_color(ink::accent())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .shadow_sm()
+                    })
+                    .drag_over::<DragTab>(|d, _, _, _| d.bg(ink::active()))
                     .on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone()))
                     .on_drop(cx.listener(move |s, t: &DragTab, _, cx| {
                         if !s.pending {
@@ -510,7 +516,7 @@ impl Editor {
                             .id(("close", i))
                             .rounded_sm()
                             .px_1()
-                            .hover(|d| d.bg(rgb(0xc6ded2)))
+                            .hover(|d| d.bg(ink::active()))
                             .child("×")
                             .on_click(cx.listener(move |s, _, w, cx| s.close_at(i, w, cx))),
                     ),
@@ -522,7 +528,9 @@ impl Editor {
             .flex_shrink_0()
             .px_3()
             .py_1()
-            .bg(rgb(0xf3f6f3))
+            .bg(ink::sidebar())
+            .border_b_1()
+            .border_color(ink::line())
             .child(list)
             .child(button("+").on_click(cx.listener(|s, _, w, cx| s.new_tab(w, cx))))
     }
@@ -545,8 +553,8 @@ impl Render for DragTab {
             .px_3()
             .py_1()
             .rounded_md()
-            .bg(rgb(0xd7ebe2))
-            .text_color(rgb(0x105943))
+            .bg(ink::active())
+            .text_color(ink::accent())
             .child(self.1.clone())
     }
 }

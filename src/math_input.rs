@@ -34,6 +34,19 @@ pub(super) fn highlights(
                 b'a'..=b'z' | b'A'..=b'Z' => 0x205a9e,
                 _ => 0x955027,
             };
+            let color = if ink::dark() {
+                match color {
+                    0x7542ac => 0xd7aeff,
+                    0xb05818 => 0xffbe89,
+                    0xb23269 => 0xff9aca,
+                    0x205a9e => 0x9dcbff,
+                    0x24725c => 0x92dfc2,
+                    0x955027 => 0xf8bf98,
+                    _ => 0xa4bbb1,
+                }
+            } else {
+                color
+            };
             for a in &mut attrs[start + m.start()..start + m.end()] {
                 a.1 = color;
             }
@@ -181,7 +194,7 @@ impl Editor {
             .items_center()
             .gap_1()
             .p_1()
-            .bg(rgb(0xe6f0eb))
+            .bg(ink::code())
             .rounded_md()
             .text_sm()
             .line_height(px(24.));
@@ -192,7 +205,7 @@ impl Editor {
                     .rounded_md()
                     .px_2()
                     .cursor_pointer()
-                    .font_family("Menlo")
+                    .font_family(self.settings.values.fonts[2].clone())
                     .when(i == menu.selected, |d| {
                         d.bg(rgb(0x196954)).text_color(rgb(0xffffff))
                     })
@@ -211,7 +224,7 @@ impl Editor {
             bar.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0x53756b))
+                    .text_color(ink::muted())
                     .child("↑↓ 选择 · Tab 补全"),
             ),
         )

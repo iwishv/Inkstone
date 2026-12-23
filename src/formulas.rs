@@ -10,6 +10,8 @@ type Key = (String, bool);
 #[derive(Default)]
 pub(super) struct Book {
     valid: bool,
+    indexed: bool,
+    by_block: BTreeMap<usize, Vec<(usize, String, bool, bool)>>,
     numbers: BTreeMap<usize, usize>,
     labels: BTreeMap<String, Option<(usize, usize)>>,
     keys: HashMap<usize, Key>,
@@ -24,6 +26,10 @@ fn tokens() -> &'static Regex {
 }
 impl Book {
     pub(super) fn invalidate(&mut self) {
+        self.indexed = false;
+        self.refresh_visible();
+    }
+    pub(super) fn refresh_visible(&mut self) {
         self.valid = false;
     }
     pub(super) fn names(&self) -> impl Iterator<Item = &String> {
@@ -81,7 +87,7 @@ impl Editor {
                 .await;
             let _ = s.update(cx, |s, cx| {
                 s.formulas.wait = None;
-                s.formulas.invalidate();
+                s.formulas.refresh_visible();
                 cx.notify();
             });
         }));
@@ -124,15 +130,44 @@ impl Editor {
         if self.raw || self.formulas.valid {
             return;
         }
-        let mut book = Book::default();
-        let items = self.formula_index();
-        for &(at, index, tex, display, _) in &items {
-            if display {
-                book.register(at, index, tex);
+        // Labels are global. Scrolling or finishing one background job only
+        // needs to revisit the formula entries in the new viewport.
+        let mut book = if self.formulas.indexed {
+            Book {
+                by_block: std::mem::take(&mut self.formulas.by_block),
+                numbers: std::mem::take(&mut self.formulas.numbers),
+                labels: std::mem::take(&mut self.formulas.labels),
+                ..Default::default()
             }
-        }
+        } else {
+            let mut book = Book::default();
+            for (at, index, tex, display, editing) in self.formula_index() {
+                if display {
+                    book.register(at, index, tex);
+                }
+                book.by_block.entry(index).or_default().push((
+                    at,
+                    tex.to_owned(),
+                    display,
+                    editing,
+                ));
+            }
+            book
+        };
+        book.indexed = true;
         let mut next = None;
-        for (at, _, tex, display, editing) in items {
+        let range = self.layout_cache.range.clone();
+        let visible = book
+            .by_block
+            .range(range.clone())
+            .flat_map(|(_, group)| group);
+        let pinned = self
+            .active
+            .filter(|i| !range.contains(i))
+            .and_then(|i| book.by_block.get(&i));
+        for &(at, ref tex, display, editing) in
+            visible.chain(pinned.into_iter().flatten().filter(|item| item.3))
+        {
             let key = (book.resolve(tex), display);
             if let Some(pic) = self.math_cache.get(&key) {
                 if editing && let Some(pic) = pic {
@@ -164,8 +199,7 @@ impl Editor {
             .math_cache
             .values()
             .flatten()
-            .filter_map(|p| p.image.as_bytes(0))
-            .map(|b| b.len())
+            .map(latex::Picture::bytes)
             .sum::<usize>();
         if bytes >= 96 * 1024 * 1024 || self.math_cache.len() >= 512 {
             let used: HashSet<_> = self.formulas.keys.values().collect();
@@ -175,8 +209,7 @@ impl Editor {
                     .math_cache
                     .values()
                     .flatten()
-                    .filter_map(|p| p.image.as_bytes(0))
-                    .map(|b| b.len())
+                    .map(latex::Picture::bytes)
                     .sum::<usize>()
                     >= 96 * 1024 * 1024
             {
@@ -192,7 +225,7 @@ impl Editor {
             let result = task.await;
             let _ = s.update(cx, |s, cx| {
                 s.busy = false;
-                s.formulas.invalidate();
+                s.formulas.refresh_visible();
                 if s.formulas.keys.values().any(|k| k == &key) {
                     if result.is_none() {
                         s.message = "部分公式无法编译，已使用简化显示".into();
@@ -230,7 +263,11 @@ impl Editor {
             .unwrap_or_else(|| format!("(?? · {key})"));
         div()
             .cursor_pointer()
-            .text_color(rgb(if target.is_some() { 0x087965 } else { 0xad4829 }))
+            .text_color(if target.is_some() {
+                ink::accent()
+            } else {
+                ink::danger()
+            })
             .underline()
             .child(name)
             .on_mouse_down(
@@ -274,7 +311,7 @@ impl Editor {
                 continue;
             }
             if range.start > pos {
-                line = line.child(styled(b, pos..range.start));
+                line = line.child(styled(b, pos..range.start, &self.settings.values));
             }
             pos = range.end;
             if let Some(name) = label {
@@ -303,7 +340,7 @@ impl Editor {
                 } else {
                     b.text[range].to_owned()
                 };
-                div().text_color(rgb(0x126655)).child(simple)
+                div().text_color(ink::accent()).child(simple)
             };
             if tex.contains(r"\eqref") {
                 let refs = tokens()
@@ -345,7 +382,11 @@ impl Editor {
                             div()
                                 .flex_shrink_0()
                                 .text_sm()
-                                .text_color(rgb(if duplicate { 0xac4028 } else { 0x5a776c }))
+                                .text_color(if duplicate {
+                                    ink::danger()
+                                } else {
+                                    ink::muted()
+                                })
                                 .child(if duplicate {
                                     format!("({n}) 标签重复")
                                 } else {
@@ -358,7 +399,7 @@ impl Editor {
             }
         }
         if pos < b.text.len() {
-            line = line.child(styled(b, pos..b.text.len()));
+            line = line.child(styled(b, pos..b.text.len(), &self.settings.values));
         }
         line
     }

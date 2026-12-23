@@ -43,7 +43,7 @@ fn atom(a: &Atom, size: f32) -> Div {
             .flex_col()
             .mx_1()
             .child(row(&a.body, small))
-            .child(div().w_full().h(px(1.)).bg(rgb(0x165c51)))
+            .child(div().w_full().h(px(1.)).bg(ink::accent()))
             .child(row(&a.denominator, small));
     } else {
         if a.hat {
@@ -59,7 +59,7 @@ fn atom(a: &Atom, size: f32) -> Div {
         }
         if !a.body.is_empty() {
             base = base.child(row(&a.body, size).when(a.symbol == "√", |d| {
-                d.border_t_1().border_color(rgb(0x165c51))
+                d.border_t_1().border_color(ink::accent())
             }));
         }
     }
@@ -94,7 +94,7 @@ pub fn draw(items: &[Atom], index: usize) -> Div {
     div()
         .w_full()
         .py_2()
-        .text_color(rgb(0x165c51))
+        .text_color(ink::accent())
         .font_family("Times New Roman")
         .child(
             div()

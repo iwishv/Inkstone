@@ -1,0 +1,223 @@
+use super::*;
+use document::inline::Projection;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+struct CachedText {
+    view: Rc<Projection>,
+    dark: bool,
+    label: SharedString,
+    runs: Vec<TextRun>,
+}
+
+// Prefix sums include the inter-block gap. Until a row is measured use a
+// conservative estimate; only changed measurements invalidate the suffix.
+#[derive(Default)]
+pub(super) struct Layout {
+    pub range: Range<usize>,
+    key: Option<(Pixels, settings::Values, bool)>,
+    heights: Vec<f32>,
+    starts: Vec<f32>,
+    gap: f32,
+    text: RefCell<HashMap<usize, CachedText>>,
+}
+impl Layout {
+    pub fn styled(
+        &self,
+        i: usize,
+        view: &Rc<Projection>,
+        build: impl FnOnce() -> (SharedString, Vec<TextRun>),
+    ) -> StyledText {
+        let mut cache = self.text.borrow_mut();
+        let entry = cache.entry(i).or_insert_with(|| {
+            let (label, runs) = build();
+            CachedText {
+                view: view.clone(),
+                dark: ink::dark(),
+                label,
+                runs,
+            }
+        });
+        StyledText::new(entry.label.clone()).with_runs(entry.runs.clone())
+    }
+    fn rebuild(&mut self, first: usize) {
+        for i in first..self.heights.len() {
+            self.starts[i + 1] = self.starts[i] + self.heights[i] + self.gap;
+        }
+    }
+    fn visible(&self, y: f32, h: f32) -> Range<usize> {
+        let h = h.max(240.);
+        let pad = (h * 0.5).max(180.);
+        let start = self.index(y - pad);
+        let end = self.index(y + h + pad) + 1;
+        start..end
+    }
+    pub fn index(&self, y: f32) -> usize {
+        self.starts
+            .partition_point(|v| *v <= y)
+            .saturating_sub(1)
+            .min(self.heights.len() - 1)
+    }
+    pub fn spacer(&self, r: Range<usize>) -> Div {
+        div().flex_shrink_0().w_full().h(px(
+            (self.starts[r.end] - self.starts[r.start] - self.gap).max(0.)
+        ))
+    }
+    pub fn measure(&mut self, items: &[Bounds<Pixels>], y: f32) -> f32 {
+        let anchor = self.index(y);
+        let before = self.starts[anchor];
+        let mut first = self.heights.len();
+        for (i, item) in self.range.clone().zip(items) {
+            let height = f32::from(item.size.height);
+            if (self.heights[i] - height).abs() > 0.25 {
+                self.heights[i] = height;
+                first = first.min(i);
+            }
+        }
+        self.rebuild(first);
+        self.starts[anchor] - before
+    }
+    pub fn needs_refresh(&self, y: f32, h: f32) -> bool {
+        let r = self.visible(y, h);
+        self.range != r
+    }
+}
+impl Editor {
+    pub(super) fn prepare_layout(&mut self, w: &Window) {
+        let prefs = &self.settings.values;
+        let width = (w.viewport_size().width - px(if self.visible { 248. } else { 0. }))
+            .min(px(prefs.width()));
+        let key = (width, prefs.clone(), self.raw);
+        let n = if self.raw { 1 } else { self.blocks.len() };
+        let cache = &mut self.layout_cache;
+        if cache.key.as_ref() != Some(&key) || cache.heights.len() != n {
+            cache.key = Some(key);
+            cache.text.get_mut().clear();
+            cache.gap = prefs.spacing();
+            cache.heights = self
+                .blocks
+                .iter()
+                .take(n)
+                .map(|b| {
+                    let lines = if !b.rows.is_empty() {
+                        b.rows.len()
+                    } else if !b.fields.is_empty() {
+                        b.fields.len()
+                    } else {
+                        1
+                    };
+                    (prefs.height(b.heading) + 16.) * lines as f32 + 180. * b.images.len() as f32
+                })
+                .collect();
+            cache.starts = vec![0.; n + 1];
+            cache.rebuild(0);
+        }
+        let h = f32::from(w.viewport_size().height);
+        let mut y = -f32::from(self.sheet.offset().y) - 32.;
+        let mut range = cache.visible(y, h);
+        let target = self
+            .tools
+            .jump
+            .or(if self.follow { self.active } else { None });
+        if let Some(i) = target.filter(|i| *i < n && !range.contains(i)) {
+            y = cache.starts[i].min((cache.starts[n] - h).max(0.));
+            self.sheet.set_offset(point(px(0.), px(-y - 16.)));
+            range = cache.visible(y, h);
+        }
+        if cache.range != range {
+            cache.range = range;
+            self.formulas.refresh_visible();
+        }
+        cache.text.get_mut().retain(|&i, entry| {
+            cache.range.contains(&i)
+                && entry.dark == ink::dark()
+                && self.blocks[i]
+                    .inline
+                    .as_ref()
+                    .is_some_and(|v| Rc::ptr_eq(v, &entry.view))
+        });
+    }
+}
+#[cfg(feature = "layout-test")]
+pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
+    editor.update(cx, |s, cx| {
+        s.doc = format!(
+            "{}$$x\\label{{far}}$$\n\n末尾",
+            "测试 **文本**\n\n".repeat(1000)
+        );
+        s.saved = s.doc.clone();
+        s.blocks = blocks(&s.doc);
+        s.edit(0, false, w, cx);
+    });
+    w.to_async(cx)
+        .spawn(async move |cx| {
+            for step in 0..5 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(650))
+                    .await;
+                cx.update(|w, cx| {
+                    editor.update(cx, |s, cx| {
+                        let rows = s.layout_cache.range.clone();
+                        eprintln!("viewport {step} {rows:?} scroll={:?}", s.sheet.offset().y);
+                        assert!(rows.len() < 50);
+                        match step {
+                            0 => {
+                                assert!(
+                                    rows.contains(&0) && s.formulas.names().any(|n| n == "far")
+                                );
+                                assert!(!s.busy && s.math_cache.is_empty());
+                                s.sheet.set_offset(point(px(0.), px(-29000.)));
+                            }
+                            1 => {
+                                assert!(rows.contains(&500));
+                                assert_eq!(s.active, Some(0));
+                                s.tools.jump = Some(1000);
+                            }
+                            2 => {
+                                assert!(rows.contains(&1000));
+                                s.tools.jump = Some(0);
+                            }
+                            3 => {
+                                assert!(rows.contains(&0));
+                                s.replace_text_in_range(None, "追加", w, cx);
+                                s.finish(cx);
+                            }
+                            _ => assert_eq!(s.doc, format!("追加{}", s.saved)),
+                        }
+                        cx.notify();
+                    })
+                })
+                .unwrap();
+            }
+            std::process::exit(0);
+        })
+        .detach();
+}
+#[cfg(test)]
+mod tests {
+    use super::{Bounds, Layout, point, px, size};
+    #[test]
+    fn bounds_work_for_large_documents() {
+        let mut c = Layout {
+            heights: vec![46.; 10000],
+            starts: vec![0.; 10001],
+            gap: 12.,
+            ..Default::default()
+        };
+        c.rebuild(0);
+        for i in [0, 5000, 9999] {
+            c.range = c.visible(i as f32 * 58., 800.);
+            assert!(c.range.contains(&i) && c.range.len() < 32);
+        }
+        c.range = c.visible(290000., 800.);
+        let first = c.range.start;
+        assert_eq!(
+            c.measure(
+                &[Bounds::new(point(px(0.), px(0.)), size(px(100.), px(96.)))],
+                290000.
+            ),
+            50.
+        );
+        assert_eq!(c.starts[first + 1] - c.starts[first], 108.);
+        assert_eq!(c.index(290050.), 5000);
+    }
+}
