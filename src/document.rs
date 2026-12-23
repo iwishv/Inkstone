@@ -56,6 +56,8 @@ pub struct Block {
     pub images: Vec<String>,
     pub sizes: Vec<Option<ImageSize>>,
     pub maths: Vec<(Range<usize>, String, bool)>,
+    pub math_sources: Vec<Range<usize>>,
+    pub references: Vec<(Range<usize>, String)>,
     pub source: Range<usize>,
     pub text: String,
     pub heading: u8,
@@ -272,11 +274,30 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                 after_br = true;
             }
             Event::SoftBreak if skip_break => {}
+            Event::Text(t) if !block.code && t.contains(r"\eqref{") => {
+                for (start, _) in t.match_indices(r"\eqref{") {
+                    let from = start + 7;
+                    if let Some((key, _)) = t[from..].split_once('}')
+                        && !key.is_empty()
+                        && !key.contains(['{', '\n'])
+                        && !doc
+                            .get(..range.start + start)
+                            .is_some_and(|before| before.ends_with('\\'))
+                    {
+                        let offset = block.text.len();
+                        block
+                            .references
+                            .push((offset + start..offset + from + key.len() + 1, key.into()));
+                    }
+                }
+                piece.push_str(&t);
+            }
             Event::Text(t) | Event::Code(t) | Event::Html(t) | Event::InlineHtml(t) => {
                 piece.push_str(&t)
             }
             Event::HardBreak | Event::SoftBreak => piece.push('\n'),
             Event::InlineMath(t) => {
+                block.math_sources.push(range.clone());
                 piece = math(&t);
                 block.maths.push((
                     block.text.len()..block.text.len() + piece.len(),
@@ -285,6 +306,7 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                 ));
             }
             Event::DisplayMath(t) => {
+                block.math_sources.push(range.clone());
                 block.formula = block.text.is_empty();
                 let parsed = tex::parse(&t);
                 piece = parsed

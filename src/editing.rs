@@ -13,7 +13,7 @@ pub(super) struct Tools {
     invalid: bool,
     pub outline: bool,
     section: Option<usize>,
-    jump: Option<usize>,
+    pub(super) jump: Option<usize>,
     pub anchor: Option<Point<Pixels>>,
 }
 

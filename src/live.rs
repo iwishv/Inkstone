@@ -1,4 +1,6 @@
 use super::*;
+#[path = "math_input.rs"]
+mod math_input;
 use document::inline::*;
 use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
@@ -52,6 +54,8 @@ impl Frame {
 }
 #[derive(Default)]
 pub(super) struct Live {
+    choices: Option<math_input::Choices>,
+    input_changed: bool,
     pub part: Option<usize>,
     pub cell: bool,
     pub preview: Vec<Block>,
@@ -181,6 +185,7 @@ impl Live {
         &self.state.text
     }
     fn place(&mut self, p: usize, extend: bool) {
+        self.choices = None;
         let p = self.text().floor_char_boundary(p.min(self.text().len()));
         self.state.cursor = p;
         if !extend {
@@ -224,6 +229,7 @@ impl Live {
             self.state.cursor = a + byte(s, r.end);
         }
         self.frame = None;
+        self.input_changed = true;
         self.preview = preview(self.text());
     }
 }
@@ -468,6 +474,14 @@ impl Editor {
         }
     }
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(l) = &mut self.live
+            && std::mem::take(&mut l.input_changed)
+        {
+            l.choices = l.choices(&self.formulas);
+            if l.text().contains('$') {
+                self.defer_math(cx);
+            }
+        }
         self.follow = true;
         let current = self.snapshot(cx);
         if self.live.as_ref().is_none_or(|l| l.marked.is_none()) {
@@ -492,6 +506,11 @@ impl Editor {
             return;
         }
         if self.tools.open {
+            return;
+        }
+        if !event.keystroke.modifiers.platform && self.choice_key(&event.keystroke.key, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
             return;
         }
         if event.keystroke.modifiers.platform
@@ -888,8 +907,7 @@ impl Editor {
         if label.is_empty() || label.ends_with('\n') {
             label.push('\u{200b}');
         }
-        let text = StyledText::new(label)
-            .with_highlights(view.runs.iter().map(|(r, f)| (r.clone(), style(*f))));
+        let text = StyledText::new(label).with_highlights(math_input::highlights(&view, live));
         let frame = Frame {
             layout: text.layout().clone(),
             view: view.clone(),
@@ -1048,6 +1066,7 @@ impl Editor {
                 );
         }
         if let Some(l) = live {
+            row = row.children(self.completion_bar(cx));
             for b in &l.preview {
                 if !b.maths.is_empty()
                     || !b.images.is_empty()
@@ -1312,5 +1331,24 @@ mod tests {
         assert!(l.marked.is_none());
         assert_eq!(l.state.utf16(l.state.cursor), 3);
         assert_eq!(byte(l.text(), 2), 4);
+    }
+    #[test]
+    fn colored_tex_inside_chinese_text() {
+        let l = Live::new(r"中文 $\frac{x_2}{y^3}$ 结尾".into());
+        let view = super::project(l.text(), Some(10), 0..0, None);
+        let marks = super::math_input::highlights(&view, Some(&l));
+        for token in [r"\frac", "{", "x", "_", "2", "^"] {
+            assert!(
+                marks
+                    .iter()
+                    .any(|(r, s)| &view.text[r.clone()] == token && s.color.is_some()),
+                "{token}"
+            );
+        }
+        assert!(
+            marks
+                .iter()
+                .all(|(r, _)| !view.text[r.clone()].contains("中文"))
+        );
     }
 }

@@ -1,6 +1,7 @@
 mod document;
 mod editing;
 mod equation;
+mod formulas;
 mod grid;
 mod history;
 mod latex;
@@ -24,8 +25,29 @@ use workspace::Tree;
 actions!(
     inkstone,
     [
-        Save, Open, Toggle, Finish, Folder, Sidebar, Quit, CloseNote, NextField, PrevField, Find,
-        Replace, FindNext, FindPrev, Bold, Italic, Link, Outline, NewTab, NextTab, PrevTab, Recent
+        Save,
+        Open,
+        Toggle,
+        Finish,
+        Folder,
+        Sidebar,
+        Quit,
+        CloseNote,
+        NextField,
+        PrevField,
+        Find,
+        Replace,
+        FindNext,
+        FindPrev,
+        Bold,
+        Italic,
+        Link,
+        Outline,
+        NewTab,
+        NextTab,
+        PrevTab,
+        Recent,
+        CompleteMath
     ]
 );
 #[derive(Clone, Copy)]
@@ -36,6 +58,7 @@ enum Exit {
 }
 
 struct Editor {
+    formulas: formulas::Book,
     media: media::Media,
     tabs: tabs::Tabs,
     tools: editing::Tools,
@@ -81,7 +104,13 @@ impl Editor {
             ));
         }
         if b.images.is_empty() || !b.text.is_empty() {
-            content = content.child(paragraph(b, i, &self.math_cache));
+            content = content.child(
+                if (!b.maths.is_empty() || !b.references.is_empty()) && b.rows.is_empty() {
+                    self.math_paragraph(b, i, base, cx)
+                } else {
+                    paragraph(b, i)
+                },
+            );
         }
         content
     }
@@ -157,6 +186,7 @@ impl Editor {
         window.focus(&focus);
         Self {
             tabs: Default::default(),
+            formulas: Default::default(),
             media: Default::default(),
             tools,
             tree: Tree::restore(),
@@ -183,62 +213,6 @@ impl Editor {
             autosave: Default::default(),
             message: "点击文字编辑 · ⌘E 切换源码".into(),
         }
-    }
-    fn schedule_math(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.raw {
-            return;
-        }
-        let bytes: usize = self
-            .math_cache
-            .values()
-            .flatten()
-            .filter_map(|pic| pic.image.as_bytes(0))
-            .map(|data| data.len())
-            .sum();
-        if bytes >= 96 * 1024 * 1024 {
-            return;
-        }
-        let mut next = None;
-        let draft = self.live.iter().flat_map(|l| l.preview.iter());
-        for b in draft.chain(self.blocks.iter()) {
-            for (_, tex, display) in &b.maths {
-                let key = (tex.clone(), *display);
-                if !self.math_cache.contains_key(&key) {
-                    next = Some(key);
-                    break;
-                }
-            }
-            if next.is_some() {
-                break;
-            }
-        }
-        let Some(key) = next else { return };
-        self.busy = true;
-        let (tex, display) = key.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { latex::render(&tex, display).ok() });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |s, cx| {
-                s.busy = false;
-                if !s
-                    .blocks
-                    .iter()
-                    .chain(s.live.iter().flat_map(|l| l.preview.iter()))
-                    .any(|b| b.maths.iter().any(|(_, t, d)| t == &key.0 && *d == key.1))
-                {
-                    cx.notify();
-                    return;
-                }
-                if result.is_none() {
-                    s.message = "部分公式无法编译，已使用备用显示".into();
-                }
-                s.math_cache.insert(key, result);
-                cx.notify();
-            });
-        })
-        .detach();
     }
     fn input(window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let entry = cx.new(|cx| InputState::new(window, cx).auto_grow(1, 40));
@@ -288,11 +262,7 @@ impl Editor {
         self.active = None;
         self.raw = false;
         self.blocks = blocks(&self.doc);
-        self.math_cache.retain(|(tex, display), _| {
-            self.blocks
-                .iter()
-                .any(|b| b.maths.iter().any(|(_, t, d)| t == tex && d == display))
-        });
+        self.formulas.end_edit();
         cx.notify();
     }
     fn edit(&mut self, index: usize, raw: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -307,6 +277,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let mut target = self.blocks[index].source.start;
+        self.formulas.invalidate();
         self.tools.close();
         self.span = None;
         if self.active.is_some() {
@@ -672,41 +643,7 @@ fn image_sources() {
     );
 }
 
-fn paragraph(
-    block: &Block,
-    index: usize,
-    cache: &std::collections::HashMap<(String, bool), Option<latex::Picture>>,
-) -> Div {
-    if !block.maths.is_empty() && block.rows.is_empty() {
-        let mut line = div()
-            .w_full()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .px_3()
-            .py_2()
-            .gap_y_1();
-        let mut pos = 0;
-        let mut any = false;
-        for (i, (range, tex, display)) in block.maths.iter().enumerate() {
-            if pos < range.start {
-                line = line.child(styled(block, pos..range.start));
-            }
-            if let Some(Some(pic)) = cache.get(&(tex.clone(), *display)) {
-                any = true;
-                line = line.child(pic.draw(i, *display));
-            } else {
-                line = line.child(styled(block, range.clone()));
-            }
-            pos = range.end;
-        }
-        if pos < block.text.len() {
-            line = line.child(styled(block, pos..block.text.len()));
-        }
-        if any {
-            return line;
-        }
-    }
+fn paragraph(block: &Block, index: usize) -> Div {
     if let Some(items) = &block.equation {
         return equation::draw(items, index);
     }
@@ -818,7 +755,8 @@ impl Render for Editor {
             } else if !self.raw && !b.fields.is_empty() {
                 page = page.child(self.list_view(i, cx));
             } else if !self.raw
-                && (b.inline.is_some() || self.active == Some(i) && self.live.is_some())
+                && ((b.inline.is_some() && b.references.is_empty())
+                    || self.active == Some(i) && self.live.is_some())
             {
                 page = page.child(self.inline_view(i, cx));
             } else if self.active == Some(i) || self.raw {
@@ -866,11 +804,18 @@ impl Render for Editor {
                     }
                 }),
             )
-            .when(self.live.as_ref().is_some_and(|l| l.part.is_some()), |d| {
-                d.key_context("InkstoneField")
-                    .on_action(cx.listener(|s, _: &NextField, w, cx| s.tab_field(false, w, cx)))
-                    .on_action(cx.listener(|s, _: &PrevField, w, cx| s.tab_field(true, w, cx)))
+            .when(self.proposing() && self.focus.is_focused(window), |d| {
+                d.key_context("MathChoices")
+                    .on_action(cx.listener(|s, _: &CompleteMath, _, cx| s.accept_choice(None, cx)))
             })
+            .when(
+                !self.proposing() && self.live.as_ref().is_some_and(|l| l.part.is_some()),
+                |d| {
+                    d.key_context("InkstoneField")
+                        .on_action(cx.listener(|s, _: &NextField, w, cx| s.tab_field(false, w, cx)))
+                        .on_action(cx.listener(|s, _: &PrevField, w, cx| s.tab_field(true, w, cx)))
+                },
+            )
             .on_key_down(cx.listener(Self::live_key))
             .flex()
             .flex_col()
@@ -895,7 +840,9 @@ impl Render for Editor {
             .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
             .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
             .on_action(cx.listener(|s, _: &Finish, w, cx| {
-                if s.tools.open {
+                if s.cancel_choices() {
+                    cx.notify();
+                } else if s.tools.open {
                     s.tools.close();
                     cx.notify();
                 } else if s.naming.take().is_none() {
@@ -1032,6 +979,7 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("tab", CompleteMath, Some("MathChoices")),
             KeyBinding::new("tab", NextField, Some("InkstoneField")),
             KeyBinding::new("shift-tab", PrevField, Some("InkstoneField")),
             KeyBinding::new("cmd-w", CloseNote, None),
@@ -1117,6 +1065,10 @@ fn open_editor(cx: &mut App) {
                 s.resume_session(window, cx);
                 s.offer_recovery(window, cx);
             });
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_FORMULA_TEST").is_some() {
+                formulas::smoke(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_MEDIA_TEST").is_some() {
                 media::smoke(editor.clone(), window, cx);

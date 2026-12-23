@@ -176,6 +176,7 @@ impl Editor {
             "\n"
         };
         self.math_cache.clear();
+        self.formulas = Default::default();
         w.focus(&self.focus);
         if let Some(path) = &self.path {
             if let Some(tree) = &mut self.tree {
