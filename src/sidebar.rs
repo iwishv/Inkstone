@@ -18,6 +18,8 @@ impl Editor {
                     Err(e) => format!("无法记住目录：{e}"),
                 };
                 self.tree = Some(tree);
+                self.tabs.recent_view = false;
+                self.tools.outline = false;
                 self.visible = true;
                 self.naming = None;
                 w.focus(&self.focus);
@@ -101,6 +103,7 @@ impl Editor {
             };
             t.expanded = t.expanded.iter().map(moved).collect();
             self.path = self.path.as_ref().map(moved);
+            self.tabs.rename(moved);
         } else {
             t.expanded.insert(target);
         }
@@ -113,7 +116,7 @@ impl Editor {
         );
         w.focus(&self.focus);
         self.refresh(cx);
-        if op == Op::File && !self.dirty {
+        if op == Op::File {
             self.load(new, w, cx);
             self.edit(0, false, w, cx);
         }
@@ -125,6 +128,11 @@ impl Editor {
             return;
         }
         let current = self.path.as_ref().is_some_and(|p| p.starts_with(&path));
+        if self.tabs.under(&path) {
+            self.message = "请先关闭该路径下的其他标签".into();
+            cx.notify();
+            return;
+        }
         if current && self.dirty {
             self.message = "请先保存当前笔记，再移到废纸篓".into();
             cx.notify();
@@ -151,7 +159,9 @@ impl Editor {
         }
         t.selected = t.root.clone();
         t.expanded.retain(|p| !p.starts_with(&path));
+        self.tabs.forget(&path);
         if current {
+            self.tabs.stats = None;
             self.tools.close();
             self.path = None;
             self.active = None;
@@ -181,6 +191,9 @@ impl Editor {
             .border_color(rgb(0xdce6e1))
             .text_sm()
             .child(self.side_tabs(cx));
+        if self.tabs.recent_view {
+            return bar.child(self.recent_list(cx));
+        }
         if self.tools.outline {
             return bar.child(self.outline_view(cx));
         }

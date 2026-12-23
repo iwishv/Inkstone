@@ -7,6 +7,7 @@ mod live;
 mod pdf;
 mod recovery;
 mod sidebar;
+mod tabs;
 mod termination;
 mod workspace;
 use document::{Block, blocks};
@@ -22,25 +23,18 @@ actions!(
     inkstone,
     [
         Save, Open, Toggle, Finish, Folder, Sidebar, Quit, CloseNote, NextField, PrevField, Find,
-        Replace, FindNext, FindPrev, Bold, Italic, Link, Outline
+        Replace, FindNext, FindPrev, Bold, Italic, Link, Outline, NewTab, NextTab, PrevTab, Recent
     ]
 );
 #[derive(Clone, Copy)]
 enum Exit {
+    Tab,
     Window,
     App,
 }
 
-impl Exit {
-    fn finish(self, window: &mut Window, cx: &App) {
-        termination::clear();
-        match self {
-            Exit::Window => window.remove_window(),
-            Exit::App => cx.quit(),
-        }
-    }
-}
 struct Editor {
+    tabs: tabs::Tabs,
     tools: editing::Tools,
     newline: &'static str,
     sheet: ScrollHandle,
@@ -161,6 +155,7 @@ impl Editor {
         let focus = cx.focus_handle();
         window.focus(&focus);
         Self {
+            tabs: Default::default(),
             tools,
             tree: Tree::restore(),
             newline: "\n",
@@ -245,8 +240,8 @@ impl Editor {
     }
     fn input(window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let entry = cx.new(|cx| InputState::new(window, cx).auto_grow(1, 40));
-        cx.subscribe(&entry, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) && this.active.is_some() {
+        cx.subscribe(&entry, |this, field, event: &InputEvent, cx| {
+            if field == this.entry && matches!(event, InputEvent::Change) && this.active.is_some() {
                 this.track_changes(this.snapshot(cx) != this.saved, cx);
                 this.message = if this.dirty {
                     "尚未保存"
@@ -383,14 +378,20 @@ impl Editor {
         }
         if !self.autosave.recovered && self.snapshot(cx) == self.saved {
             self.autosave.clear();
-            exit.finish(window, cx);
+            self.complete_exit(exit, window, cx);
             return;
         }
         self.pending = true;
         window.activate_window();
         let answer = window.prompt(
             PromptLevel::Warning,
-            "要保存对当前笔记的更改吗？",
+            &format!(
+                "要保存对「{}」的更改吗？",
+                self.path
+                    .as_ref()
+                    .map(|p| workspace::label(p))
+                    .unwrap_or("未命名笔记".into())
+            ),
             Some("选择“不保存”将丢失本次更改。"),
             &[
                 PromptButton::ok("保存"),
@@ -407,7 +408,8 @@ impl Editor {
                     Ok(0) => s.save_then(Some(exit), w, cx),
                     Ok(2) => {
                         s.autosave.clear();
-                        exit.finish(w, cx)
+                        s.discard_tab();
+                        s.complete_exit(exit, w, cx)
                     }
                     _ => {}
                 }
@@ -427,7 +429,7 @@ impl Editor {
         if let Some(path) = self.path.clone().filter(|_| !conflict) {
             if self.write_note(path, cx) {
                 if let Some(exit) = exit {
-                    exit.finish(window, cx);
+                    self.complete_exit(exit, window, cx);
                 }
             }
             return;
@@ -455,7 +457,7 @@ impl Editor {
                     Ok(Ok(Some(path))) if !conflict || s.path.as_ref() != Some(&path) => {
                         if s.write_note(path, cx) {
                             if let Some(exit) = exit {
-                                exit.finish(w, cx);
+                                s.complete_exit(exit, w, cx);
                             }
                         }
                     }
@@ -470,6 +472,11 @@ impl Editor {
         .detach();
     }
     fn write_note(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
+        if self.tabs.contains(&path) {
+            self.message = "此文件已在其他标签打开，请另选位置".into();
+            cx.notify();
+            return false;
+        }
         let text = self.snapshot(cx);
         let result = document::save(&path, &text);
         let success = result.is_ok();
@@ -478,6 +485,7 @@ impl Editor {
                 self.autosave.clear();
                 self.saved = text;
                 self.dirty = false;
+                self.tabs.remember(&path);
                 self.path = Some(path);
                 if let Some(tree) = &mut self.tree {
                     let _ = tree.refresh();
@@ -497,14 +505,14 @@ impl Editor {
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: !folder,
             directories: folder,
-            multiple: false,
+            multiple: !folder,
             prompt: Some(if folder { "打开目录" } else { "打开" }.into()),
         });
         cx.spawn_in(window, async move |editor, cx| {
             let result = picker.await;
             let _ = editor.update_in(cx, |s, w, cx| match result {
                 Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
+                    for path in paths {
                         if folder {
                             s.open_folder(path, w, cx)
                         } else if workspace::note(&path) {
@@ -523,66 +531,6 @@ impl Editor {
             });
         })
         .detach();
-    }
-    fn load(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending {
-            return;
-        }
-        if self.dirty {
-            self.pending = true;
-            let answer = window.prompt(
-                PromptLevel::Warning,
-                "当前笔记尚未保存",
-                Some("放弃更改并打开其他文件？"),
-                &["取消", "放弃更改"],
-                cx,
-            );
-            cx.spawn_in(window, async move |editor, cx| {
-                let choice = answer.await;
-                let _ = editor.update_in(cx, |s, w, cx| {
-                    s.pending = false;
-                    if let Ok(1) = choice {
-                        s.read_note(path, w, cx);
-                    }
-                });
-            })
-            .detach();
-            return;
-        }
-        self.read_note(path, window, cx);
-    }
-    fn read_note(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                self.tools.close();
-                self.autosave.clear();
-                self.naming = None;
-                if let Some(tree) = &mut self.tree {
-                    tree.selected = if path.starts_with(&tree.root) {
-                        path.clone()
-                    } else {
-                        tree.root.clone()
-                    };
-                }
-                self.saved = text.clone();
-                self.newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-                self.sheet.set_offset(point(px(0.), px(0.)));
-                self.history = Default::default();
-                self.span = None;
-                self.live = None;
-                self.active = None;
-                self.raw = false;
-                self.doc = text;
-                self.blocks = blocks(&self.doc);
-                self.math_cache.clear();
-                self.path = Some(path);
-                self.message = "已打开".into();
-                window.focus(&self.focus);
-                self.dirty = false;
-            }
-            Err(e) => self.message = e.to_string(),
-        }
-        cx.notify();
     }
 }
 
@@ -897,7 +845,11 @@ impl Render for Editor {
             .bg(rgb(0xfdfdfb))
             .text_color(rgb(0x203932))
             .on_action(cx.listener(Self::save))
-            .on_action(cx.listener(|s, _: &CloseNote, w, cx| s.request_exit(Exit::Window, w, cx)))
+            .on_action(cx.listener(|s, _: &CloseNote, w, cx| s.request_exit(Exit::Tab, w, cx)))
+            .on_action(cx.listener(|s, _: &NewTab, w, cx| s.new_tab(w, cx)))
+            .on_action(cx.listener(|s, _: &NextTab, w, cx| s.cycle(false, w, cx)))
+            .on_action(cx.listener(|s, _: &PrevTab, w, cx| s.cycle(true, w, cx)))
+            .on_action(cx.listener(|s, _: &Recent, w, cx| s.show_recent(w, cx)))
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::folder))
             .on_action(cx.listener(Self::sidebar_toggle))
@@ -966,6 +918,7 @@ impl Render for Editor {
                             ),
                     ),
             )
+            .child(self.tab_strip(cx))
             .when(self.tools.open, |d| d.child(self.search_bar(cx)))
             .child(
                 div()
@@ -992,7 +945,17 @@ impl Render for Editor {
                     .text_color(rgb(0x55756a))
                     .px_6()
                     .py_2()
-                    .child(self.message.clone()),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.message.clone()),
+                    )
+                    .child(self.statistics(cx)),
             )
             .children(self.toolbar(window, cx))
     }
@@ -1038,6 +1001,10 @@ fn main() {
             KeyBinding::new("tab", NextField, Some("InkstoneField")),
             KeyBinding::new("shift-tab", PrevField, Some("InkstoneField")),
             KeyBinding::new("cmd-w", CloseNote, None),
+            KeyBinding::new("cmd-t", NewTab, None),
+            KeyBinding::new("ctrl-tab", NextTab, None),
+            KeyBinding::new("ctrl-shift-tab", PrevTab, None),
+            KeyBinding::new("cmd-shift-r", Recent, None),
             KeyBinding::new("cmd-s", Save, None),
             KeyBinding::new("cmd-o", Open, None),
             KeyBinding::new("cmd-shift-o", Folder, None),
@@ -1062,10 +1029,14 @@ fn main() {
                 name: "文件".into(),
                 items: vec![
                     MenuItem::action("打开…", Open),
+                    MenuItem::action("新建标签", NewTab),
+                    MenuItem::action("最近打开", Recent),
                     MenuItem::action("打开目录…", Folder),
                     MenuItem::action("保存", Save),
                     MenuItem::separator(),
-                    MenuItem::action("关闭窗口", CloseNote),
+                    MenuItem::action("上一标签", PrevTab),
+                    MenuItem::action("下一标签", NextTab),
+                    MenuItem::action("关闭标签", CloseNote),
                 ],
             },
             Menu {
@@ -1108,7 +1079,14 @@ fn open_editor(cx: &mut App) {
         },
         |window, cx| {
             let editor = cx.new(|cx| Editor::new(window, cx));
-            editor.update(cx, |s, cx| s.offer_recovery(window, cx));
+            editor.update(cx, |s, cx| {
+                s.resume_session(window, cx);
+                s.offer_recovery(window, cx);
+            });
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_TABS_TEST").is_some() {
+                tabs::smoke(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_TOOLS_TEST").is_some() {
                 editing::smoke(editor.clone(), window, cx);
@@ -1128,7 +1106,7 @@ fn open_editor(cx: &mut App) {
             #[cfg(feature = "layout-test")]
             if let Some(path) = std::env::var_os("INKSTONE_LAYOUT_TEST") {
                 editor.update(cx, |s, cx| {
-                    s.read_note(path.into(), window, cx);
+                    s.load(path.into(), window, cx);
                     s.edit(0, false, window, cx);
                 });
                 window
@@ -1165,10 +1143,11 @@ fn open_editor(cx: &mut App) {
                     if editor.read(cx).pending {
                         return false;
                     }
-                    if editor.read(cx).dirty {
+                    if editor.read(cx).dirty || editor.read(cx).tabs.has_dirty() {
                         editor.update(cx, |s, cx| s.request_exit(Exit::Window, w, cx));
                         return false;
                     }
+                    editor.update(cx, |s, cx| s.persist(cx));
                 }
                 termination::clear();
                 true

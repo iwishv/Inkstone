@@ -295,6 +295,7 @@ impl Editor {
     pub(super) fn show_outline(&mut self, on: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.visible = true;
         self.tools.outline = on;
+        self.tabs.recent_view = false;
         if self.naming.take().is_some() {
             w.focus(&self.focus);
         }
@@ -305,7 +306,7 @@ impl Editor {
             .flex()
             .gap_1()
             .child(
-                toggle_button("文件", !self.tools.outline)
+                toggle_button("文件", !self.tools.outline && !self.tabs.recent_view)
                     .flex_1()
                     .text_center()
                     .on_click(cx.listener(|s, _, w, cx| s.show_outline(false, w, cx))),
@@ -315,6 +316,12 @@ impl Editor {
                     .flex_1()
                     .text_center()
                     .on_click(cx.listener(|s, _, w, cx| s.show_outline(true, w, cx))),
+            )
+            .child(
+                toggle_button("最近", self.tabs.recent_view)
+                    .flex_1()
+                    .text_center()
+                    .on_click(cx.listener(|s, _, w, cx| s.show_recent(w, cx))),
             )
     }
     pub(super) fn outline_view(&self, cx: &mut Context<Self>) -> Stateful<Div> {
