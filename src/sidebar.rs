@@ -152,6 +152,7 @@ impl Editor {
         t.selected = t.root.clone();
         t.expanded.retain(|p| !p.starts_with(&path));
         if current {
+            self.tools.close();
             self.path = None;
             self.active = None;
             self.live = None;
@@ -179,19 +180,23 @@ impl Editor {
             .border_r_1()
             .border_color(rgb(0xdce6e1))
             .text_sm()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        button("打开目录")
-                            .on_click(cx.listener(|s, _, w, cx| s.folder(&Folder, w, cx))),
-                    )
-                    .when(self.tree.is_some(), |d| {
-                        d.child(button("刷新").on_click(cx.listener(|s, _, _, cx| s.refresh(cx))))
-                    }),
-            );
+            .child(self.side_tabs(cx));
+        if self.tools.outline {
+            return bar.child(self.outline_view(cx));
+        }
+        bar = bar.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    button("打开目录")
+                        .on_click(cx.listener(|s, _, w, cx| s.folder(&Folder, w, cx))),
+                )
+                .when(self.tree.is_some(), |d| {
+                    d.child(button("刷新").on_click(cx.listener(|s, _, _, cx| s.refresh(cx))))
+                }),
+        );
         let Some(t) = &self.tree else {
             return bar.child(
                 div()
