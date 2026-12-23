@@ -166,9 +166,7 @@ impl Editor {
             r.start + insert.len() + usize::from(r.is_empty())
         };
         self.history.observe(&self.doc, &next);
-        self.doc = next;
-        self.blocks = blocks(&self.doc);
-        self.math_cache.clear();
+        self.update_document(next);
         self.track_changes(self.doc != self.saved, cx);
         self.message = format!("已替换 {} 处", if all { self.tools.hits.len() } else { 1 });
         self.search(from, cx);
@@ -192,7 +190,7 @@ impl Editor {
             .gap_1()
             .px_4()
             .py_2()
-            .bg(rgb(0xf3f6f3))
+            .bg(ink::sidebar())
             .text_sm()
             .child(
                 div()
@@ -266,7 +264,12 @@ impl Editor {
                     h.start.saturating_sub(r.start)..h.end.min(r.end) - r.start,
                     HighlightStyle {
                         background_color: Some(
-                            rgb(if n == t.current { 0xffbe64 } else { 0xffecaa }).into(),
+                            (if n == t.current {
+                                ink::hit()
+                            } else {
+                                ink::match_bg()
+                            })
+                            .into(),
                         ),
                         ..Default::default()
                     },
@@ -283,7 +286,7 @@ impl Editor {
                 .px_3()
                 .py_2()
                 .rounded_md()
-                .bg(rgb(0xfffbef))
+                .bg(ink::search())
                 .child(StyledText::new(self.doc[r].to_owned()).with_highlights(marks))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -326,13 +329,27 @@ impl Editor {
     }
     pub(super) fn outline_view(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let mut list = div().id("outline").flex_1().min_h_0().overflow_y_scroll();
-        let fresh = self.active.map(|_| blocks(&self.snapshot(cx)));
+        // A live paragraph can change its heading level while typing. Avoid
+        // reparsing the entire manuscript on every scroll or caret repaint.
+        let live = self.live.as_ref().filter(|l| l.part.is_none());
+        let fresh = (self.raw
+            || live.is_some_and(|l| l.text().contains('\n'))
+            || (self.active.is_some() && self.live.is_none()))
+        .then(|| blocks(&self.snapshot(cx)));
+        let edited = live.filter(|_| fresh.is_none()).map(|l| blocks(l.text()));
         let mut empty = true;
         for (i, b) in fresh
             .as_ref()
             .unwrap_or(&self.blocks)
             .iter()
             .enumerate()
+            .map(|(i, b)| {
+                let updated = edited
+                    .as_ref()
+                    .filter(|_| self.active == Some(i))
+                    .and_then(|v| v.first());
+                (i, updated.unwrap_or(b))
+            })
             .filter(|(_, b)| b.heading > 0)
         {
             empty = false;
@@ -347,9 +364,9 @@ impl Editor {
                     .pl(px(10. + 12. * (b.heading - 1) as f32))
                     .when(b.heading <= 2, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .when(self.tools.section == Some(i), |d| {
-                        d.bg(rgb(0xd7ebe2)).text_color(rgb(0x105943))
+                        d.bg(ink::active()).text_color(ink::accent())
                     })
-                    .hover(|d| d.bg(rgb(0xe1eee7)))
+                    .hover(|d| d.bg(ink::hover()))
                     .child(if label.is_empty() {
                         "无标题".to_string()
                     } else {
@@ -369,7 +386,7 @@ impl Editor {
             d.child(
                 div()
                     .p_2()
-                    .text_color(rgb(0x647870))
+                    .text_color(ink::muted())
                     .child("使用 # 标题生成大纲"),
             )
         })
@@ -382,23 +399,31 @@ impl Editor {
     ) {
         self.media.centers = items.iter().map(|r| r.top() + r.size.height / 2.).collect();
         let top = self.sheet.bounds().top();
+        let start = self.layout_cache.range.start;
+        let y = -f32::from(self.sheet.offset().y) - 32.;
+        let delta = self.layout_cache.measure(items, y);
         if let Some(i) = self.tools.jump.take()
-            && let Some(item) = items.get(i)
+            && let Some(item) = i.checked_sub(start).and_then(|j| items.get(j))
         {
             self.sheet
                 .set_offset(self.sheet.offset() + point(px(0.), top + px(16.) - item.top()));
-            w.request_animation_frame();
+            cx.notify();
             return;
         }
+        if delta.abs() > 0.25 {
+            self.sheet
+                .set_offset(self.sheet.offset() - point(px(0.), px(delta)));
+        }
+        if delta.abs() > 0.25
+            || self
+                .layout_cache
+                .needs_refresh(y + delta, f32::from(w.viewport_size().height))
+        {
+            cx.notify();
+        }
         if self.visible && self.tools.outline && !self.raw {
-            let current = items
-                .iter()
-                .zip(&self.blocks)
-                .enumerate()
-                .filter(|(_, (_, b))| b.heading > 0)
-                .take_while(|(_, (r, _))| r.top() <= top + px(48.))
-                .last()
-                .map(|(i, _)| i);
+            let at = self.layout_cache.index(y + delta + 48.);
+            let current = self.blocks[..=at].iter().rposition(|b| b.heading > 0);
             if self.tools.section != current {
                 self.tools.section = current;
                 cx.notify();
@@ -502,9 +527,9 @@ fn toggle_button(label: &'static str, on: bool) -> Stateful<Div> {
         return button(label);
     }
     button_base(label)
-        .bg(rgb(0x196954))
-        .text_color(rgb(0xffffff))
-        .hover(|d| d.bg(rgb(0x125440)))
+        .bg(ink::active())
+        .font_weight(FontWeight::SEMIBOLD)
+        .hover(|d| d.bg(ink::hover()))
 }
 
 fn formatted(text: &str, r: Range<usize>, mark: &str) -> (Range<usize>, String, Range<usize>) {

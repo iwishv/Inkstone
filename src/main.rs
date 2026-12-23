@@ -4,14 +4,19 @@ mod equation;
 mod formulas;
 mod grid;
 mod history;
+mod icons;
+mod incremental;
+mod ink;
 mod latex;
 mod live;
 mod media;
 mod pdf;
 mod recovery;
+mod settings;
 mod sidebar;
 mod tabs;
 mod termination;
+mod viewport;
 mod workspace;
 use document::{Block, blocks};
 use gpui::{prelude::*, *};
@@ -32,6 +37,7 @@ actions!(
         Folder,
         Sidebar,
         Quit,
+        Preferences,
         CloseNote,
         NextField,
         PrevField,
@@ -58,12 +64,14 @@ enum Exit {
 }
 
 struct Editor {
+    settings: settings::Settings,
     formulas: formulas::Book,
     media: media::Media,
     tabs: tabs::Tabs,
     tools: editing::Tools,
     newline: &'static str,
     sheet: ScrollHandle,
+    layout_cache: viewport::Layout,
     follow: bool,
     history: history::History,
     span: Option<(usize, usize)>,
@@ -108,7 +116,7 @@ impl Editor {
                 if (!b.maths.is_empty() || !b.references.is_empty()) && b.rows.is_empty() {
                     self.math_paragraph(b, i, base, cx)
                 } else {
-                    paragraph(b, i)
+                    paragraph(b, i, &self.settings.values)
                 },
             );
         }
@@ -130,7 +138,7 @@ impl Editor {
                     div()
                         .cursor_pointer()
                         .py_2()
-                        .text_color(rgb(0x14715d))
+                        .text_color(ink::accent())
                         .child(if checked { "☑" } else { "☐" })
                         .on_mouse_down(
                             MouseButton::Left,
@@ -160,7 +168,7 @@ impl Editor {
                         ),
                 );
             } else {
-                line = line.child(div().py_2().text_color(rgb(0x14715d)).child(
+                line = line.child(div().py_2().text_color(ink::accent()).child(
                     if mark.len() == 1 {
                         "•".to_owned()
                     } else {
@@ -182,9 +190,16 @@ impl Editor {
         );
         let entry = Self::input(window, cx);
         let tools = editing::Tools::new(window, cx);
+        let settings = settings::Settings::new(window, cx);
+        cx.observe_window_appearance(window, |s, w, cx| {
+            s.settings.apply_theme(w, cx);
+            cx.notify();
+        })
+        .detach();
         let focus = cx.focus_handle();
         window.focus(&focus);
         Self {
+            settings,
             tabs: Default::default(),
             formulas: Default::default(),
             media: Default::default(),
@@ -192,6 +207,7 @@ impl Editor {
             tree: Tree::restore(),
             newline: "\n",
             sheet: ScrollHandle::new(),
+            layout_cache: Default::default(),
             follow: false,
             math_cache: Default::default(),
             busy: false,
@@ -256,12 +272,11 @@ impl Editor {
     fn finish(&mut self, cx: &mut Context<Self>) {
         let next = self.snapshot(cx);
         self.history.observe(&self.doc, &next);
-        self.doc = next;
+        self.update_document(next);
         self.span = None;
         self.live = None;
         self.active = None;
         self.raw = false;
-        self.blocks = blocks(&self.doc);
         self.formulas.end_edit();
         cx.notify();
     }
@@ -511,8 +526,9 @@ impl Editor {
     }
 }
 
-fn styled(block: &Block, part: Range<usize>) -> StyledText {
-    StyledText::new(block.text[part.clone()].to_owned()).with_highlights(
+fn styled(block: &Block, part: Range<usize>, prefs: &settings::Values) -> StyledText {
+    prefs.text(
+        block.text[part.clone()].to_owned(),
         block
             .spans
             .iter()
@@ -526,10 +542,18 @@ fn styled(block: &Block, part: Range<usize>) -> StyledText {
                         ..Default::default()
                     },
                 )
-            }),
+            })
+            .collect(),
+        block.heading > 0,
+        block.code,
     )
 }
-fn table(block: &Block, index: usize, mut editor: Option<(&Editor, &mut Context<Editor>)>) -> Div {
+fn table(
+    block: &Block,
+    index: usize,
+    mut editor: Option<(&Editor, &mut Context<Editor>)>,
+    prefs: &settings::Values,
+) -> Div {
     use pulldown_cmark::Alignment;
     let widths: Vec<_> = (0..block.align.len())
         .map(|i| {
@@ -552,27 +576,25 @@ fn table(block: &Block, index: usize, mut editor: Option<(&Editor, &mut Context<
         .w_full()
         .min_w(px(widths.iter().sum::<f32>() + 2.))
         .border_1()
-        .border_color(rgb(0xd4e2db))
+        .border_color(ink::line())
         .rounded_md()
         .overflow_hidden()
-        .text_size(px(14.))
-        .line_height(px(23.));
+        .text_size(px((prefs.size() - 2.).max(12.)))
+        .line_height(px(prefs.height(0)));
     for (n, row) in block.rows.iter().enumerate() {
         let mut line = div()
             .flex()
             .w_full()
-            .when(n == 0, |d| {
-                d.bg(rgb(0xe5efe9)).font_weight(FontWeight::BOLD)
-            })
-            .when(n > 0, |d| d.border_t_1().border_color(rgb(0xd4e2db)))
-            .when(n > 0 && n % 2 == 0, |d| d.bg(rgb(0xf5f8f6)));
+            .when(n == 0, |d| d.bg(ink::code()).font_weight(FontWeight::BOLD))
+            .when(n > 0, |d| d.border_t_1().border_color(ink::line()))
+            .when(n > 0 && n % 2 == 0, |d| d.bg(ink::current()));
         for (i, range) in row.iter().enumerate() {
             let p = n * widths.len() + i;
             let mut cell = div()
                 .w(px(widths[i]))
                 .flex_grow()
                 .flex_shrink_0()
-                .when(i > 0, |d| d.border_l_1().border_color(rgb(0xd4e2db)))
+                .when(i > 0, |d| d.border_l_1().border_color(ink::line()))
                 .when(block.align[i] == Alignment::Center, |d| d.text_center())
                 .when(block.align[i] == Alignment::Right, |d| d.text_right());
             if let Some((s, cx)) = editor.as_mut()
@@ -580,7 +602,10 @@ fn table(block: &Block, index: usize, mut editor: Option<(&Editor, &mut Context<
             {
                 cell = cell.child(s.field_view(index, Some(p), cx));
             } else {
-                cell = cell.px_3().py_2().child(styled(block, range.clone()));
+                cell = cell
+                    .px_3()
+                    .py_2()
+                    .child(styled(block, range.clone(), prefs));
             }
             if let Some((_, cx)) = editor.as_mut() {
                 use gpui_component::menu::ContextMenuExt;
@@ -643,14 +668,14 @@ fn image_sources() {
     );
 }
 
-fn paragraph(block: &Block, index: usize) -> Div {
+fn paragraph(block: &Block, index: usize, prefs: &settings::Values) -> Div {
     if let Some(items) = &block.equation {
         return equation::draw(items, index);
     }
     if !block.rows.is_empty() {
-        return table(block, index, None);
+        return table(block, index, None, prefs);
     }
-    let text = styled(block, 0..block.text.len());
+    let text = styled(block, 0..block.text.len(), prefs);
     div()
         .w_full()
         .min_h(px(40.))
@@ -659,27 +684,23 @@ fn paragraph(block: &Block, index: usize) -> Div {
         .rounded_md()
         .when(block.heading > 0, |d| {
             d.font_weight(FontWeight::BOLD)
-                .text_size(px(match block.heading {
-                    1 => 34.,
-                    2 => 25.,
-                    _ => 20.,
-                }))
-                .line_height(px(48.))
+                .text_size(px(prefs.heading(block.heading)))
+                .line_height(px(prefs.height(block.heading)))
         })
         .when(block.code, |d| {
-            d.bg(rgb(0xeaf2ee))
-                .font_family("Menlo")
-                .text_size(px(15.))
+            d.bg(ink::code())
+                .font_family(prefs.fonts[2].clone())
+                .text_size(px(prefs.size() - 1.))
                 .p_4()
         })
         .when(block.centered, |d| d.text_center())
         .when(block.formula, |d| {
-            d.text_center().text_size(px(24.)).text_color(rgb(0x126655))
+            d.text_center().text_size(px(24.)).text_color(ink::accent())
         })
         .child(text)
 }
 fn button(name: &'static str) -> Stateful<Div> {
-    button_base(name).hover(|d| d.bg(rgb(0xd4e9de)))
+    button_base(name).hover(|d| d.bg(ink::hover()))
 }
 fn button_base(name: &'static str) -> Stateful<Div> {
     div()
@@ -691,43 +712,63 @@ fn button_base(name: &'static str) -> Stateful<Div> {
         .px_3()
         .rounded_md()
         .text_sm()
-        .bg(rgb(0xe7f2ec))
-        .text_color(rgb(0x165c51))
+        .text_color(ink::accent())
         .child(name)
 }
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prepare_layout(window);
         self.schedule_math(cx);
+        let visible = self.layout_cache.range.clone();
+        let total = if self.raw { 1 } else { self.blocks.len() };
+        // Keep the focused input mounted for IME and keyboard events.
+        let pinned = self.active.filter(|i| *i < total && !visible.contains(i));
+        let leading = match pinned.filter(|i| *i < visible.start) {
+            Some(i) => usize::from(i > 0) + 1 + usize::from(i + 1 < visible.start),
+            None => usize::from(visible.start > 0),
+        };
+        let count = visible.len();
+        let prefs = &self.settings.values;
         let entity = cx.entity();
         let mut page = div()
             .w_full()
-            .max_w(px(820.))
+            .max_w(px(prefs.width()))
             .flex_shrink_0()
             .p_8()
-            .text_size(px(17.))
-            .line_height(px(30.))
+            .font_family(prefs.fonts[1].clone())
+            .text_size(px(prefs.size()))
+            .line_height(px(prefs.height(0)))
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(prefs.spacing()))
             .on_children_prepainted(move |items, w, cx| {
-                entity.update(cx, |s, cx| s.page_layout(&items, w, cx))
-            });
-        #[cfg(feature = "layout-test")]
-        if std::env::var_os("INKSTONE_LAYOUT_TEST").is_some() {
-            page = page.on_children_prepainted(|items, w, _| {
-                let width = items[0].size.width;
-                let viewport = w.viewport_size().width;
-                eprintln!("layout: viewport={viewport:?} content={width:?}");
-                let expected = (viewport - px(248.)).min(px(820.)) - px(64.);
-                if (width - expected).abs() > px(2.) {
-                    std::process::exit(1);
+                let items = &items[leading..leading + count];
+                entity.update(cx, |s, cx| s.page_layout(items, w, cx));
+                #[cfg(feature = "layout-test")]
+                if std::env::var_os("INKSTONE_LAYOUT_TEST").is_some() {
+                    let width = items[0].size.width;
+                    let viewport = w.viewport_size().width;
+                    eprintln!(
+                        "layout: viewport={viewport:?} content={width:?} rendered={count}/{total}"
+                    );
+                    let expected = (viewport - px(248.)).min(px(820.)) - px(64.);
+                    if (width - expected).abs() > px(2.) {
+                        std::process::exit(1);
+                    }
                 }
             });
-        }
-        for (i, b) in self.blocks.iter().enumerate() {
-            if self.raw && i != 0 {
-                continue;
+        let mut from = 0;
+        for i in pinned
+            .filter(|i| *i < visible.start)
+            .into_iter()
+            .chain(visible.clone())
+            .chain(pinned.filter(|i| *i >= visible.end))
+        {
+            if from < i {
+                page = page.child(self.layout_cache.spacer(from..i));
             }
+            from = i + 1;
+            let b = &self.blocks[i];
             let covered = !self.raw
                 && b.inline.is_none()
                 && self.selected_doc().is_some_and(|r| {
@@ -741,7 +782,7 @@ impl Render for Editor {
                     div()
                         .w_full()
                         .flex_shrink_0()
-                        .bg(rgb(0xbfe6da))
+                        .bg(ink::selection())
                         .px_3()
                         .py_2()
                         .child(self.doc[b.source.clone()].to_owned())
@@ -751,7 +792,7 @@ impl Render for Editor {
                         ),
                 );
             } else if !self.raw && !b.rows.is_empty() {
-                page = page.child(table(b, i, Some((self, cx))));
+                page = page.child(table(b, i, Some((self, cx)), prefs));
             } else if !self.raw && !b.fields.is_empty() {
                 page = page.child(self.list_view(i, cx));
             } else if !self.raw
@@ -760,7 +801,11 @@ impl Render for Editor {
             {
                 page = page.child(self.inline_view(i, cx));
             } else if self.active == Some(i) || self.raw {
-                page = page.child(Input::new(&self.entry));
+                page = page.child(
+                    div()
+                        .font_family(prefs.fonts[2].clone())
+                        .child(Input::new(&self.entry)),
+                );
             } else {
                 let content = self.preview_block(b, i, self.block_start(i), cx);
                 page = page.child(
@@ -771,7 +816,7 @@ impl Render for Editor {
                         .flex_shrink_0()
                         .cursor_text()
                         .rounded_md()
-                        .hover(|d| d.bg(rgb(0xf1f6f3)))
+                        .hover(|d| d.bg(ink::hover()))
                         .child(content)
                         .on_mouse_down(
                             MouseButton::Left,
@@ -779,6 +824,9 @@ impl Render for Editor {
                         ),
                 );
             }
+        }
+        if from < total {
+            page = page.child(self.layout_cache.spacer(from..total));
         }
         let name = self
             .path
@@ -819,9 +867,10 @@ impl Render for Editor {
             .on_key_down(cx.listener(Self::live_key))
             .flex()
             .flex_col()
-            .bg(rgb(0xfdfdfb))
-            .text_color(rgb(0x203932))
+            .bg(ink::paper())
+            .text_color(ink::text())
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(|s, _: &Preferences, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|s, _: &CloseNote, w, cx| s.request_exit(Exit::Tab, w, cx)))
             .on_action(cx.listener(|s, _: &NewTab, w, cx| s.new_tab(w, cx)))
             .on_action(cx.listener(|s, _: &NextTab, w, cx| s.cycle(false, w, cx)))
@@ -840,7 +889,10 @@ impl Render for Editor {
             .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
             .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
             .on_action(cx.listener(|s, _: &Finish, w, cx| {
-                if s.cancel_choices() {
+                if s.settings.open {
+                    s.toggle_settings(w, cx);
+                    return;
+                } else if s.cancel_choices() {
                     cx.notify();
                 } else if s.tools.open {
                     s.tools.close();
@@ -857,8 +909,8 @@ impl Render for Editor {
                     .h(px(48.))
                     .pl(px(if window.is_fullscreen() { 4. } else { 88. }))
                     .pr_4()
-                    .bg(rgb(0xfdfdfb))
-                    .border_color(rgb(0xdce6e1))
+                    .bg(ink::paper())
+                    .border_color(ink::line())
                     .child(
                         div()
                             .flex()
@@ -866,7 +918,7 @@ impl Render for Editor {
                             .w_full()
                             .min_w_0()
                             .gap_2()
-                            .child(button("目录").on_click(
+                            .child(icons::tool("panel", "目录", self.visible).on_click(
                                 cx.listener(|s, _, w, cx| s.sidebar_toggle(&Sidebar, w, cx)),
                             ))
                             .child(
@@ -875,25 +927,33 @@ impl Render for Editor {
                                     .min_w_0()
                                     .truncate()
                                     .text_sm()
-                                    .text_color(rgb(0x55756a))
+                                    .text_color(ink::muted())
                                     .child(name),
                             )
                             .child(
-                                button("查找").on_click(
+                                icons::tool("search", "查找", self.tools.open).on_click(
                                     cx.listener(|s, _, w, cx| s.show_search(false, w, cx)),
                                 ),
                             )
                             .child(
-                                button(if self.raw { "即时渲染" } else { "源码" })
-                                    .on_click(cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx))),
+                                icons::tool(
+                                    "code",
+                                    if self.raw { "预览" } else { "源码" },
+                                    self.raw,
+                                )
+                                .on_click(cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx))),
                             )
                             .child(
-                                button("打开")
+                                icons::tool("folder", "打开", false)
                                     .on_click(cx.listener(|s, _, w, cx| s.open(&Open, w, cx))),
                             )
                             .child(
-                                button("保存")
+                                icons::tool("save", "保存", self.dirty)
                                     .on_click(cx.listener(|s, _, w, cx| s.save(&Save, w, cx))),
+                            )
+                            .child(
+                                icons::tool("prefs", "设置", self.settings.open)
+                                    .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
                             ),
                     ),
             )
@@ -909,7 +969,7 @@ impl Render for Editor {
                         div()
                             .id("sheet")
                             .on_drop(cx.listener(Self::drop_images))
-                            .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(rgb(0xe7f2ec)))
+                            .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(ink::active()))
                             .flex()
                             .flex_col()
                             .items_center()
@@ -922,9 +982,11 @@ impl Render for Editor {
             )
             .child(
                 div()
-                    .text_sm()
-                    .text_color(rgb(0x55756a))
-                    .px_6()
+                    .text_xs()
+                    .text_color(ink::muted())
+                    .border_t_1()
+                    .border_color(ink::line())
+                    .px_4()
                     .py_2()
                     .flex()
                     .items_center()
@@ -939,6 +1001,7 @@ impl Render for Editor {
                     .child(self.statistics(cx)),
             )
             .children(self.toolbar(window, cx))
+            .when(self.settings.open, |d| d.child(self.preferences_panel(cx)))
     }
 }
 fn set_dock_icon() {
@@ -968,7 +1031,7 @@ fn set_dock_icon() {
 
 fn main() {
     termination::install();
-    let app = Application::new();
+    let app = Application::new().with_assets(icons::Icons);
     app.on_reopen(|cx| {
         if cx.windows().is_empty() {
             open_editor(cx);
@@ -979,6 +1042,7 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-,", Preferences, None),
             KeyBinding::new("tab", CompleteMath, Some("MathChoices")),
             KeyBinding::new("tab", NextField, Some("InkstoneField")),
             KeyBinding::new("shift-tab", PrevField, Some("InkstoneField")),
@@ -1005,7 +1069,11 @@ fn main() {
         cx.set_menus(vec![
             Menu {
                 name: "墨页".into(),
-                items: vec![MenuItem::action("退出墨页", Quit)],
+                items: vec![
+                    MenuItem::action("设置…", Preferences),
+                    MenuItem::separator(),
+                    MenuItem::action("退出墨页", Quit),
+                ],
             },
             Menu {
                 name: "文件".into(),
@@ -1065,6 +1133,14 @@ fn open_editor(cx: &mut App) {
                 s.resume_session(window, cx);
                 s.offer_recovery(window, cx);
             });
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_VIEWPORT_TEST").is_some() {
+                viewport::smoke(editor.clone(), window, cx);
+            }
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_SETTINGS_TEST").is_some() {
+                settings::smoke(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_FORMULA_TEST").is_some() {
                 formulas::smoke(editor.clone(), window, cx);

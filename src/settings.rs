@@ -1,0 +1,599 @@
+use super::*;
+use gpui_component::theme::{Theme, ThemeMode};
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::Path};
+use unicode_segmentation::UnicodeSegmentation;
+
+const SCALES: [(&str, i32, i32, i32); 4] = [
+    ("正文字号", 12, 32, 1),
+    ("行距", 125, 230, 5),
+    ("段间距", 0, 36, 2),
+    ("正文宽度", 520, 1240, 40),
+];
+const ROLES: [&str; 3] = ["中文字体", "英文字体", "代码字体"];
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+enum Mode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+impl Mode {
+    fn resolve(self, system: WindowAppearance) -> ThemeMode {
+        match self {
+            Self::System => system.into(),
+            Self::Light => ThemeMode::Light,
+            Self::Dark => ThemeMode::Dark,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(super) struct Values {
+    mode: Mode,
+    pub fonts: [String; 3],
+    metrics: [i32; 4],
+}
+impl Default for Values {
+    fn default() -> Self {
+        Self {
+            mode: Mode::System,
+            fonts: ["PingFang SC".into(), ".SystemUIFont".into(), "Menlo".into()],
+            metrics: [17, 175, 12, 820],
+        }
+    }
+}
+impl Values {
+    fn clamp_metrics(&mut self) {
+        for (i, (_, min, max, _)) in SCALES.iter().copied().enumerate() {
+            self.metrics[i] = self.metrics[i].clamp(min, max);
+        }
+    }
+    fn normalize(&mut self, names: &[String]) {
+        self.clamp_metrics();
+        let defaults = Self::default();
+        for (i, f) in self.fonts.iter_mut().enumerate() {
+            if !names.contains(f) {
+                *f = defaults.fonts[i].clone();
+            }
+        }
+    }
+    fn save(&self, path: &Path) -> io::Result<()> {
+        fs::create_dir_all(path.parent().unwrap())?;
+        document::save(path, &serde_json::to_string_pretty(self)?)
+    }
+    pub fn width(&self) -> f32 {
+        self.metrics[3] as f32
+    }
+    pub fn spacing(&self) -> f32 {
+        self.metrics[2] as f32
+    }
+    pub fn size(&self) -> f32 {
+        self.metrics[0] as f32
+    }
+    pub fn heading(&self, level: u8) -> f32 {
+        (self.size()
+            * match level {
+                1 => 2.,
+                2 => 1.48,
+                3.. => 1.2,
+                _ => 1.,
+            })
+        .round()
+    }
+    pub fn height(&self, level: u8) -> f32 {
+        let body = (self.size() * self.metrics[1] as f32 / 100.).round();
+        if level == 0 {
+            body
+        } else {
+            body.max((self.heading(level) * 1.42).round())
+        }
+    }
+    // Keep grapheme clusters intact, including combining marks and emoji.
+    pub fn text(
+        &self,
+        text: String,
+        marks: Vec<(Range<usize>, HighlightStyle)>,
+        bold: bool,
+        code: bool,
+    ) -> StyledText {
+        let runs = self.runs(&text, marks, bold, code);
+        StyledText::new(text).with_runs(runs)
+    }
+    pub fn runs(
+        &self,
+        text: &str,
+        marks: Vec<(Range<usize>, HighlightStyle)>,
+        bold: bool,
+        code: bool,
+    ) -> Vec<TextRun> {
+        let base = TextStyle {
+            color: ink::text().into(),
+            font_weight: if bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::NORMAL
+            },
+            ..Default::default()
+        };
+        let mut runs = Vec::new();
+        let mut add = |r: Range<usize>, highlight: HighlightStyle| {
+            let mono = code || highlight.background_color == Some(ink::code().into());
+            let mut style = base.clone().highlight(highlight);
+            let mut last = None;
+            let mut len = 0;
+            for cluster in text[r].graphemes(true) {
+                let c = cluster.chars().next().unwrap() as u32;
+                let role = if mono {
+                    2
+                } else if matches!(c,0x2e80..=0x9fff|0xf900..=0xfaff|0xff00..=0xffef|0x20000..=0x323af)
+                {
+                    0
+                } else {
+                    1
+                };
+                if last != Some(role) {
+                    if len > 0 {
+                        runs.push(style.to_run(len));
+                    }
+                    style.font_family = self.fonts[role].clone().into();
+                    last = Some(role);
+                    len = 0;
+                }
+                len += cluster.len();
+            }
+            if len > 0 {
+                runs.push(style.to_run(len));
+            }
+        };
+        let mut start = 0;
+        for (r, h) in marks {
+            if r.start > start {
+                add(start..r.start, Default::default());
+            }
+            start = r.end;
+            add(r, h);
+        }
+        if start < text.len() {
+            add(start..text.len(), Default::default());
+        }
+        runs
+    }
+}
+pub(super) struct Settings {
+    pub open: bool,
+    pub values: Values,
+    names: Vec<String>,
+    file: Option<PathBuf>,
+    picker: Option<usize>,
+    query: Entity<InputState>,
+    focus: FocusHandle,
+    error: Option<String>,
+}
+impl Settings {
+    pub fn new(w: &mut Window, cx: &mut Context<Editor>) -> Self {
+        let file = if cfg!(feature = "layout-test") {
+            None
+        } else {
+            std::env::var_os("HOME").map(|home| {
+                PathBuf::from(home).join("Library/Application Support/Inkstone/preferences.json")
+            })
+        };
+        let mut values: Values = file
+            .as_ref()
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default();
+        // Keep saved choices until the picker actually needs the full catalogue.
+        values.clamp_metrics();
+        for (name, default) in values.fonts.iter_mut().zip(Values::default().fonts) {
+            if name.trim().is_empty() || name.contains('\0') {
+                *name = default;
+            }
+        }
+        let query = cx.new(|cx| InputState::new(w, cx).placeholder("搜索本机字体"));
+        cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify())
+            .detach();
+        let s = Self {
+            values,
+            open: false,
+            names: Vec::new(),
+            file,
+            picker: None,
+            query,
+            focus: cx.focus_handle(),
+            error: None,
+        };
+        s.apply_theme(w, cx);
+        s
+    }
+    pub fn apply_theme(&self, w: &mut Window, cx: &mut App) {
+        let mode = self.values.mode.resolve(w.appearance());
+        ink::set_dark(mode.is_dark());
+        Theme::change(mode, Some(w), cx);
+    }
+}
+fn font_label(name: &str) -> &str {
+    if name == ".SystemUIFont" {
+        "系统字体"
+    } else {
+        name
+    }
+}
+fn section(s: &'static str) -> Div {
+    div()
+        .mt_3()
+        .mb_1()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(ink::muted())
+        .child(s)
+}
+fn row() -> Div {
+    div().flex().items_center().justify_between().gap_2().py_1()
+}
+impl Editor {
+    pub(super) fn toggle_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
+        self.settings.open = !self.settings.open;
+        self.settings.picker = None;
+        if self.settings.open {
+            if self.settings.names.is_empty() {
+                let mut names = cx.text_system().all_font_names();
+                names.retain(|n| !n.starts_with('.') || n == ".SystemUIFont");
+                names.sort_by_cached_key(|n| n.to_lowercase());
+                self.settings.values.normalize(&names);
+                self.settings.names = names;
+            }
+            w.focus(&self.settings.focus);
+        } else if self.active.is_some() && self.live.is_none() {
+            self.entry.update(cx, |field, cx| field.focus(w, cx));
+        } else {
+            w.focus(&self.focus);
+        }
+        cx.notify();
+    }
+    fn apply_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let s = &mut self.settings;
+        s.values.normalize(&s.names);
+        s.apply_theme(w, cx);
+        s.error = s
+            .file
+            .as_ref()
+            .and_then(|file| s.values.save(file).err())
+            .map(|e| format!("设置未保存：{e}"));
+        s.picker = None;
+        w.focus(&s.focus);
+        cx.notify();
+    }
+    fn font_list(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let s = &self.settings;
+        let q = s.query.read(cx).value().to_lowercase();
+        let mut list = div()
+            .id(("font-list", i))
+            .min_h_0()
+            .flex_1()
+            .overflow_y_scroll();
+        let mut any = false;
+        for (idx, name) in s.names.iter().enumerate() {
+            if !font_label(name).to_lowercase().contains(q.trim()) {
+                continue;
+            }
+            any = true;
+            let selected = s.values.fonts[i] == *name;
+            list = list.child(
+                div()
+                    .id(("font", idx))
+                    .cursor_pointer()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .truncate()
+                    .when(selected, |d| d.bg(ink::active()).text_color(ink::accent()))
+                    .hover(|d| d.bg(ink::hover()))
+                    .child(font_label(name).to_owned())
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.settings.values.fonts[i] = s.settings.names[idx].clone();
+                        s.apply_settings(w, cx);
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .min_h_0()
+            .flex_1()
+            .child(
+                row()
+                    .child(button("‹ 返回").on_click(cx.listener(|s, _, w, cx| {
+                        s.settings.picker = None;
+                        w.focus(&s.settings.focus);
+                        cx.notify();
+                    })))
+                    .child(ROLES[i]),
+            )
+            .child(Input::new(&s.query))
+            .child(list.when(!any, |d| {
+                d.child(
+                    div()
+                        .p_3()
+                        .text_color(ink::muted())
+                        .child("未找到匹配的字体"),
+                )
+            }))
+    }
+
+    pub(super) fn preferences_panel(&self, cx: &mut Context<Self>) -> Div {
+        let s = &self.settings;
+        let v = &s.values;
+        let top = row()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("设置"),
+            )
+            .child(
+                button("完成")
+                    .bg(ink::active())
+                    .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
+            );
+        let pane = div()
+            .absolute()
+            .right_0()
+            .top(px(48.))
+            .bottom_0()
+            .w(px(344.))
+            .occlude()
+            .track_focus(&s.focus)
+            .flex()
+            .flex_col()
+            .p_4()
+            .text_sm()
+            .bg(ink::paper())
+            .text_color(ink::text())
+            .border_l_1()
+            .border_color(ink::line())
+            .shadow_lg()
+            .child(top);
+        if let Some(i) = s.picker {
+            return pane.child(self.font_list(i, cx));
+        }
+        let mut modes = div().flex().p_1().gap_1().rounded_lg().bg(ink::sidebar());
+        for (label, mode) in [
+            ("跟随系统", Mode::System),
+            ("浅色", Mode::Light),
+            ("深色", Mode::Dark),
+        ] {
+            modes = modes.child(
+                button(label)
+                    .flex_1()
+                    .text_center()
+                    .when(v.mode == mode, |d| {
+                        d.bg(ink::active()).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.settings.values.mode = mode;
+                        s.apply_settings(w, cx);
+                    })),
+            );
+        }
+        let mut body = div()
+            .id("preferences-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(section("外观"))
+            .child(modes)
+            .child(section("字体"))
+            .child(
+                div()
+                    .rounded_lg()
+                    .p_3()
+                    .bg(ink::current())
+                    .text_size(px(v.size()))
+                    .line_height(px(v.height(0)))
+                    .child(v.text("墨页 · Inkstone".into(), vec![], false, false))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_family(v.fonts[2].clone())
+                            .text_color(ink::accent())
+                            .child("let page = 1;"),
+                    ),
+            );
+        for (i, label) in ROLES.iter().enumerate() {
+            body = body.child(
+                row().child(*label).child(
+                    div()
+                        .id(("role", i))
+                        .rounded_md()
+                        .hover(|d| d.bg(ink::hover()))
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .max_w(px(208.))
+                        .truncate()
+                        .text_color(ink::accent())
+                        .child(format!("{}  ›", font_label(&v.fonts[i])))
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.settings.picker = Some(i);
+                            s.settings.query.update(cx, |q, cx| {
+                                q.set_value("", w, cx);
+                                q.focus(w, cx);
+                            });
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
+        body = body.child(section("排版"));
+        for (i, (label, min, max, step)) in SCALES.iter().copied().enumerate() {
+            let value = v.metrics[i];
+            let stepper = |symbol: &'static str, delta: i32, cx: &mut Context<Self>| {
+                button(symbol)
+                    .bg(ink::sidebar())
+                    .when(!(min..=max).contains(&(value + delta)), |d| d.opacity(0.4))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.settings.values.metrics[i] += delta;
+                        s.apply_settings(w, cx);
+                    }))
+            };
+            body = body.child(
+                row().id(("setting", i)).child(label).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(stepper("−", -step, cx))
+                        .child(div().w(px(78.)).text_center().child(if i == 1 {
+                            format!("{:.2} 倍", value as f32 / 100.)
+                        } else {
+                            format!("{value} px")
+                        }))
+                        .child(stepper("+", step, cx)),
+                ),
+            );
+        }
+        pane.child(
+            body.child(
+                row()
+                    .mt_3()
+                    .border_t_1()
+                    .border_color(ink::line())
+                    .pt_3()
+                    .child(button("恢复默认值").on_click(cx.listener(|s, _, w, cx| {
+                        s.settings.values = Values::default();
+                        s.apply_settings(w, cx);
+                    })))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(ink::muted())
+                            .child("更改即时生效"),
+                    ),
+            ),
+        )
+        .when_some(s.error.clone(), |d, e| {
+            d.child(div().text_color(ink::danger()).child(e))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mode, ThemeMode, Values, WindowAppearance};
+    #[test]
+    fn theme_selection() {
+        assert_eq!(
+            Mode::System.resolve(WindowAppearance::VibrantDark),
+            ThemeMode::Dark
+        );
+        assert_eq!(
+            Mode::Light.resolve(WindowAppearance::Dark),
+            ThemeMode::Light
+        );
+        assert_eq!(Mode::Dark.resolve(WindowAppearance::Light), ThemeMode::Dark);
+    }
+    #[test]
+    fn preferences_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("墨页/preferences.json");
+        let mut v = Values::default();
+        v.metrics = [999, 10, -3, 820];
+        v.mode = Mode::Dark;
+        v.fonts[1] = "Missing".into();
+        v.normalize(&[]);
+        assert_eq!(v.fonts, Values::default().fonts);
+        assert_eq!(v.metrics, [32, 125, 0, 820]);
+        v.save(&file).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Values>(&std::fs::read(&file).unwrap()).unwrap(),
+            v
+        );
+    }
+}
+
+#[cfg(feature = "layout-test")]
+pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("prefs.json");
+    let sample = "# 墨页 Inkstone\n\n中文 **bold** 和 `inline`。\n\n$$E=mc^2$$\n\n~~~rust\nlet x=1;\n~~~\n\n| Name | 日期 |\n|---|---|\n| A | 周一 |";
+    editor.update(cx, |s, cx| {
+        s.settings.file = Some(file.clone());
+        assert!(s.settings.names.is_empty());
+        s.doc = sample.into();
+        s.saved = s.doc.clone();
+        s.blocks = blocks(&s.doc);
+        s.edit(1, false, w, cx);
+    });
+    w.to_async(cx)
+        .spawn(async move |cx| {
+            for i in 0..8 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(480))
+                    .await;
+                cx.update(|w, cx| {
+                    if i == 0 || i == 6 {
+                        w.dispatch_keystroke(Keystroke::parse("cmd-,").unwrap(), cx);
+                    }
+                    if i == 5 {
+                        w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                    }
+                    if i == 2 {
+                        w.resize(size(px(640.), px(430.)));
+                    }
+                    editor.update(cx, |s, cx| {
+                        eprintln!(
+                            "settings {i} open={} dark={} fonts={}",
+                            s.settings.open,
+                            ink::dark(),
+                            s.settings.names.len()
+                        );
+                        match i {
+                            0 => assert!(s.settings.open),
+                            1 => {
+                                s.settings.values.mode = Mode::Dark;
+                                s.settings.values.metrics = [21, 190, 18, 720];
+                                s.settings.values.fonts[1] = "Georgia".into();
+                                s.apply_settings(w, cx);
+                            }
+                            2 => {
+                                assert!(ink::dark());
+                                assert_eq!(s.settings.values.height(0), 40.);
+                                s.settings.picker = Some(0);
+                                cx.notify();
+                            }
+                            3 => {
+                                assert_eq!(
+                                    s.settings.values,
+                                    serde_json::from_slice::<Values>(&fs::read(&file).unwrap())
+                                        .unwrap()
+                                );
+                                s.settings.values.mode = Mode::Light;
+                                s.apply_settings(w, cx);
+                            }
+                            4 => assert!(!ink::dark()),
+                            5 => assert!(!s.settings.open),
+                            6 => {
+                                assert!(s.settings.open);
+                                s.settings.values = Values::default();
+                                s.apply_settings(w, cx);
+                            }
+                            _ => {
+                                assert_eq!(s.snapshot(cx), sample);
+                                assert!(!s.dirty);
+                            }
+                        }
+                    })
+                })
+                .unwrap();
+            }
+            drop(dir);
+            std::process::exit(0)
+        })
+        .detach();
+}

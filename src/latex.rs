@@ -10,15 +10,42 @@ use std::{
 
 #[derive(Clone)]
 pub struct Picture {
+    night: Arc<std::sync::OnceLock<Arc<RenderImage>>>,
     pub image: Arc<RenderImage>,
     pub w: f32,
     pub h: f32,
 }
 impl Picture {
+    pub fn bytes(&self) -> usize {
+        self.image.as_bytes(0).map_or(0, |b| b.len())
+            * (1 + usize::from(self.night.get().is_some()))
+    }
+    fn themed(&self) -> Arc<RenderImage> {
+        if !crate::ink::dark() {
+            return self.image.clone();
+        }
+        self.night
+            .get_or_init(|| {
+                let size = self.image.size(0);
+                let mut data = self.image.as_bytes(0).unwrap().to_vec();
+                // Quartz supplies premultiplied BGRA, so invert within the alpha channel.
+                for pixel in data.chunks_exact_mut(4) {
+                    let alpha = pixel[3];
+                    for c in &mut pixel[..3] {
+                        *c = alpha.saturating_sub(*c);
+                    }
+                }
+                let buffer =
+                    image::RgbaImage::from_raw(size.width.into(), size.height.into(), data)
+                        .unwrap();
+                Arc::new(RenderImage::new([image::Frame::new(buffer)]))
+            })
+            .clone()
+    }
     pub fn draw(&self, id: usize, display: bool) -> Div {
         let width = px(self.w);
         let h = px(self.h);
-        let inner = img(self.image.clone()).flex_shrink_0().w(width).h(h);
+        let inner = img(self.themed()).flex_shrink_0().w(width).h(h);
         if !display {
             return div().flex_shrink_0().child(inner);
         }
@@ -146,6 +173,7 @@ pub fn render(tex: &str, display: bool) -> io::Result<Picture> {
     let bytes = fs::read(work.join("math.pdf"))?;
     let pixels = crate::pdf::raster(&bytes).ok_or(io::ErrorKind::InvalidData)?;
     Ok(Picture {
+        night: Default::default(),
         w: pixels.width() as f32 / 2.,
         h: pixels.height() as f32 / 2.,
         image: Arc::new(RenderImage::new([image::Frame::new(pixels)])),
@@ -156,21 +184,34 @@ pub fn render(tex: &str, display: bool) -> io::Result<Picture> {
 mod tests {
     use super::*;
     #[test]
-    #[ignore="requires the local offline bundle and macOS sandbox"]
-    fn offline_math(){
-        for (tex,display) in [
-            (r"\mathbf{V}_t=\sum_{i=1}^{R_t} f(t)_i\cdot\hat{\mathbf{V}}_i\quad\text{(2)}",true),
-            (r"\begin{pmatrix}a&b\\c&d\end{pmatrix}\frac{1}{\sqrt{2}}",true),
-            (r"\begin{aligned}a&=b+c\\d&=e\end{aligned}",true),
-            (r"\begin{align*}f(x)&=x^2\\f'(x)&=2x\end{align*}",true),
-            (r"\mathbb{R}^{3}\times\mathcal{X}",false),
-            (r"E=mc^2",true)
-        ]{
-            let picture=render(tex,display).unwrap_or_else(|e|panic!("{tex}: {e}"));
-            assert!(picture.w>4. && picture.h>4.);
-            assert!(picture.image.as_bytes(0).unwrap().chunks_exact(4).any(|px|px[3]>80));
-            println!("{} x {}: {tex}",picture.w,picture.h);
+    #[ignore = "requires the local offline bundle and macOS sandbox"]
+    fn offline_math() {
+        for (tex, display) in [
+            (
+                r"\mathbf{V}_t=\sum_{i=1}^{R_t} f(t)_i\cdot\hat{\mathbf{V}}_i\quad\text{(2)}",
+                true,
+            ),
+            (
+                r"\begin{pmatrix}a&b\\c&d\end{pmatrix}\frac{1}{\sqrt{2}}",
+                true,
+            ),
+            (r"\begin{aligned}a&=b+c\\d&=e\end{aligned}", true),
+            (r"\begin{align*}f(x)&=x^2\\f'(x)&=2x\end{align*}", true),
+            (r"\mathbb{R}^{3}\times\mathcal{X}", false),
+            (r"E=mc^2", true),
+        ] {
+            let picture = render(tex, display).unwrap_or_else(|e| panic!("{tex}: {e}"));
+            assert!(picture.w > 4. && picture.h > 4.);
+            assert!(
+                picture
+                    .image
+                    .as_bytes(0)
+                    .unwrap()
+                    .chunks_exact(4)
+                    .any(|px| px[3] > 80)
+            );
+            println!("{} x {}: {tex}", picture.w, picture.h);
         }
-        assert!(render(r"\unknowncommand{}",true).is_err());
+        assert!(render(r"\unknowncommand{}", true).is_err());
     }
 }

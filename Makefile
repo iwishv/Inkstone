@@ -24,10 +24,10 @@ target/Inkstone.icns: Inkstone.png
 	iconutil -c icns target/Inkstone.iconset -o $@
 
 app: target/Inkstone.icns
-	cargo build --locked -j 4
+	cargo build --release --locked -j 4
 	mkdir -p "target/墨页.app/Contents/MacOS"
 	install -m 644 Info.plist "target/墨页.app/Contents/Info.plist"
-	install -m 755 target/debug/inkstone "target/墨页.app/Contents/MacOS/inkstone"
+	install -m 755 target/release/inkstone "target/墨页.app/Contents/MacOS/inkstone"
 	install -m 755 target/tectonic "target/墨页.app/Contents/MacOS/tectonic"
 	mkdir -p "target/墨页.app/Contents/Resources"
 	install -m 644 target/Inkstone.icns "target/墨页.app/Contents/Resources/Inkstone.icns"

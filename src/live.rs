@@ -283,8 +283,7 @@ impl Editor {
         self.active = None;
         self.live = None;
         self.raw = false;
-        self.doc = text;
-        self.blocks = blocks(&self.doc);
+        self.update_document(text);
         let pos = self.doc.floor_char_boundary(pos.min(self.doc.len()));
         let idx = self
             .blocks
@@ -815,16 +814,16 @@ fn style(flags: u8) -> HighlightStyle {
         font_weight: (flags & BOLD != 0).then_some(FontWeight::BOLD),
         font_style: (flags & ITALIC != 0).then_some(FontStyle::Italic),
         color: if flags & MARK != 0 {
-            Some(rgb(0x73938a).into())
+            Some(ink::muted().into())
         } else if flags & (CODE | LINK) != 0 {
-            Some(rgb(0x126655).into())
+            Some(ink::accent().into())
         } else {
             None
         },
         background_color: if flags & SELECT != 0 {
-            Some(rgb(0xbfe6da).into())
+            Some(ink::selection().into())
         } else if flags & CODE != 0 {
-            Some(rgb(0xeaf2ee).into())
+            Some(ink::code().into())
         } else {
             None
         },
@@ -902,12 +901,27 @@ impl Editor {
                 None => self.blocks[i].inline.as_ref().unwrap().clone(),
             },
         };
-        let height = px(if view.heading > 0 { 48. } else { 30. });
-        let mut label = view.text.clone();
-        if label.is_empty() || label.ends_with('\n') {
-            label.push('\u{200b}');
-        }
-        let text = StyledText::new(label).with_highlights(math_input::highlights(&view, live));
+        let prefs = &self.settings.values;
+        let height = px(prefs.height(view.heading));
+        let build = || {
+            let mut label = view.text.clone();
+            if label.is_empty() || label.ends_with('\n') {
+                label.push('\u{200b}');
+            }
+            let runs = prefs.runs(
+                &label,
+                math_input::highlights(&view, live),
+                view.heading > 0,
+                false,
+            );
+            (SharedString::from(label), runs)
+        };
+        let text = if part.is_none() && !active && self.span.is_none() {
+            self.layout_cache.styled(i, &view, build)
+        } else {
+            let (label, runs) = build();
+            StyledText::new(label).with_runs(runs)
+        };
         let frame = Frame {
             layout: text.layout().clone(),
             view: view.clone(),
@@ -930,11 +944,7 @@ impl Editor {
             .line_height(height)
             .when(view.heading > 0, |d| {
                 d.font_weight(FontWeight::BOLD)
-                    .text_size(px(match view.heading {
-                        1 => 34.,
-                        2 => 25.,
-                        _ => 20.,
-                    }))
+                    .text_size(px(prefs.heading(view.heading)))
             })
             .child(text)
             .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
@@ -991,7 +1001,7 @@ impl Editor {
             let focus = self.focus.clone();
             let entity = cx.entity();
             row = row
-                .bg(rgb(0xf3f8f5))
+                .bg(ink::current())
                 .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                     if let Some(l) = s.live.as_mut()
                         && l.drag
@@ -1027,7 +1037,7 @@ impl Editor {
                                         p + point(px(0.), px(3.)),
                                         size(px(1.5), height - px(6.)),
                                     ),
-                                    rgb(0x16735d),
+                                    ink::accent(),
                                 ));
                             }
                             entity.update(cx, |s, cx| {

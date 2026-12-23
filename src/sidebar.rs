@@ -187,9 +187,9 @@ impl Editor {
             .flex_col()
             .gap_2()
             .p_3()
-            .bg(rgb(0xf3f6f3))
+            .bg(ink::sidebar())
             .border_r_1()
-            .border_color(rgb(0xdce6e1))
+            .border_color(ink::line())
             .text_sm()
             .child(self.side_tabs(cx));
         if self.tabs.recent_view {
@@ -215,7 +215,7 @@ impl Editor {
             return bar.child(
                 div()
                     .p_2()
-                    .text_color(rgb(0x647870))
+                    .text_color(ink::muted())
                     .child("选择笔记文件夹开始浏览\n⌘ ⇧ O"),
             );
         };
@@ -284,34 +284,38 @@ impl Editor {
             rows = rows.child(
                 div()
                     .py_3()
-                    .text_color(rgb(0x657771))
+                    .text_color(ink::muted())
                     .child("暂无可显示的笔记"),
             )
         }
         for (i, (path, is_dir, depth)) in t.rows.iter().enumerate() {
             let icon = if !is_dir {
-                "·"
+                "file"
             } else if t.expanded.contains(path) {
-                "▾"
+                "down"
             } else {
-                "▸"
+                "right"
             };
             let p = path.clone();
             let dir = *is_dir;
             rows = rows.child(
                 div()
                     .id(("item", i))
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .cursor_pointer()
                     .py_1()
                     .pl(px(8. + 14. * (*depth).min(8) as f32))
                     .pr_1()
                     .rounded_md()
                     .truncate()
-                    .hover(|d| d.bg(rgb(0xe8efea)))
+                    .hover(|d| d.bg(ink::hover()))
                     .when(path == &t.selected, |d| {
-                        d.bg(rgb(0xd8ebe2)).text_color(rgb(0x125440))
+                        d.bg(ink::active()).text_color(ink::accent())
                     })
-                    .child(format!("{icon}  {}", label(path)))
+                    .child(icons::icon(icon))
+                    .child(div().flex_1().min_w_0().truncate().child(label(path)))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         let Some(t) = &mut s.tree else { return };
                         if let Err(e) = t.verify(&p) {
@@ -349,7 +353,7 @@ impl Editor {
                             )
                             .child(
                                 button("移到废纸篓")
-                                    .text_color(rgb(0x9a453b))
+                                    .text_color(ink::danger())
                                     .on_click(cx.listener(|s, _, w, cx| s.trash(w, cx))),
                             ),
                     )

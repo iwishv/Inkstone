@@ -160,10 +160,11 @@ impl Editor {
             }
         };
         let before = self.snapshot(cx);
-        let i = self
-            .media
-            .centers
-            .partition_point(|y| *y < w.mouse_position().y);
+        let i = self.layout_cache.range.start
+            + self
+                .media
+                .centers
+                .partition_point(|y| *y < w.mouse_position().y);
         let at = if i < self.blocks.len() {
             self.block_start(i)
         } else {
@@ -301,7 +302,8 @@ impl Editor {
         if let Some(r) = &mut self.media.resize
             && e.pressed_button == Some(MouseButton::Left)
         {
-            let limit = f32::from(self.sheet.bounds().size.width).min(820.) - 64.;
+            let limit =
+                f32::from(self.sheet.bounds().size.width).min(self.settings.values.width()) - 64.;
             r.width = (r.original + 2. * f32::from(e.position.x - r.start))
                 .round()
                 .clamp(32., limit.max(32.)) as u32;
