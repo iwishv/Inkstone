@@ -380,6 +380,7 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.media.centers = items.iter().map(|r| r.top() + r.size.height / 2.).collect();
         let top = self.sheet.bounds().top();
         if let Some(i) = self.tools.jump.take()
             && let Some(item) = items.get(i)
@@ -405,7 +406,7 @@ impl Editor {
         }
     }
 
-    fn selection_range(&self) -> Option<Range<usize>> {
+    pub(super) fn selection_range(&self) -> Option<Range<usize>> {
         if let Some(r) = self.selected_doc() {
             return Some(r);
         }

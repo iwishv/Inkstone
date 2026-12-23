@@ -1,9 +1,11 @@
 mod document;
 mod editing;
 mod equation;
+mod grid;
 mod history;
 mod latex;
 mod live;
+mod media;
 mod pdf;
 mod recovery;
 mod sidebar;
@@ -34,6 +36,7 @@ enum Exit {
 }
 
 struct Editor {
+    media: media::Media,
     tabs: tabs::Tabs,
     tools: editing::Tools,
     newline: &'static str,
@@ -62,22 +65,20 @@ struct Editor {
 }
 
 impl Editor {
-    fn preview_block(&self, b: &Block, i: usize) -> Div {
+    fn preview_block(&self, b: &Block, i: usize, base: usize, cx: &mut Context<Self>) -> Div {
         let mut content = div().w_full().min_w_0();
-        for url in &b.images {
+        for (n, url) in b.images.iter().enumerate() {
             let Some(path) = image_path(self.path.as_deref(), url) else {
                 content = content.child("仅支持本地图片，请检查图片路径");
                 continue;
             };
-            let label = format!("图片无法加载：{}", path.display());
-            content = content.child(
-                div().w_full().flex().justify_center().child(
-                    img(path)
-                        .max_w_full()
-                        .max_h(px(560.))
-                        .with_fallback(move || div().child(label.clone()).into_any_element()),
-                ),
-            );
+            content = content.child(self.picture(
+                path,
+                b.sizes.get(n).and_then(Option::as_ref),
+                base,
+                b.source.start,
+                cx,
+            ));
         }
         if b.images.is_empty() || !b.text.is_empty() {
             content = content.child(paragraph(b, i, &self.math_cache));
@@ -156,6 +157,7 @@ impl Editor {
         window.focus(&focus);
         Self {
             tabs: Default::default(),
+            media: Default::default(),
             tools,
             tree: Tree::restore(),
             newline: "\n",
@@ -453,9 +455,13 @@ impl Editor {
             let result = picker.await;
             let _ = editor.update_in(cx, |s, w, cx| {
                 s.pending = false;
+                let pending_import = s.media.pending.take();
                 match result {
                     Ok(Ok(Some(path))) if !conflict || s.path.as_ref() != Some(&path) => {
                         if s.write_note(path, cx) {
+                            if let Some(import) = pending_import {
+                                s.import_images(import, w, cx);
+                            }
                             if let Some(exit) = exit {
                                 s.complete_exit(exit, w, cx);
                             }
@@ -605,7 +611,24 @@ fn table(block: &Block, index: usize, mut editor: Option<(&Editor, &mut Context<
             } else {
                 cell = cell.px_3().py_2().child(styled(block, range.clone()));
             }
-            line = line.child(cell);
+            if let Some((_, cx)) = editor.as_mut() {
+                use gpui_component::menu::ContextMenuExt;
+                let entity = cx.weak_entity();
+                let shape = (block.rows.len(), block.align.len());
+                let alignment = block.align[i];
+                line = line.child(
+                    div()
+                        .id(("table-cell", p))
+                        .w(px(widths[i]))
+                        .flex_grow()
+                        .flex_shrink_0()
+                        .child(cell.w_full().context_menu(move |m, _, _| {
+                            grid::menu(m, entity.clone(), index, n, i, shape, alignment)
+                        })),
+                );
+            } else {
+                line = line.child(cell);
+            }
         }
         grid = grid.child(line);
     }
@@ -801,7 +824,7 @@ impl Render for Editor {
             } else if self.active == Some(i) || self.raw {
                 page = page.child(Input::new(&self.entry));
             } else {
-                let content = self.preview_block(b, i);
+                let content = self.preview_block(b, i, self.block_start(i), cx);
                 page = page.child(
                     div()
                         .id(("paragraph", i))
@@ -812,7 +835,10 @@ impl Render for Editor {
                         .rounded_md()
                         .hover(|d| d.bg(rgb(0xf1f6f3)))
                         .child(content)
-                        .on_click(cx.listener(move |s, _, w, cx| s.edit(i, false, w, cx))),
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _, w, cx| s.edit(i, false, w, cx)),
+                        ),
                 );
             }
         }
@@ -825,9 +851,15 @@ impl Render for Editor {
         div()
             .size_full()
             .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(Self::resize_move))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, _, w, cx| s.resize_end(w, cx)),
+            )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|s, _, _, cx| {
+                cx.listener(|s, _, w, cx| {
+                    s.resize_end(w, cx);
                     if let Some(l) = &mut s.live {
                         l.drag = false;
                         cx.notify();
@@ -929,6 +961,8 @@ impl Render for Editor {
                     .child(
                         div()
                             .id("sheet")
+                            .on_drop(cx.listener(Self::drop_images))
+                            .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(rgb(0xe7f2ec)))
                             .flex()
                             .flex_col()
                             .items_center()
@@ -1083,6 +1117,10 @@ fn open_editor(cx: &mut App) {
                 s.resume_session(window, cx);
                 s.offer_recovery(window, cx);
             });
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_MEDIA_TEST").is_some() {
+                media::smoke(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_TABS_TEST").is_some() {
                 tabs::smoke(editor.clone(), window, cx);
