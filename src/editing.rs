@@ -1,0 +1,639 @@
+use super::*;
+use regex::{NoExpand, Regex, RegexBuilder};
+
+pub(super) struct Tools {
+    query: Entity<InputState>,
+    replacement: Entity<InputState>,
+    pub open: bool,
+    replace: bool,
+    regex: bool,
+    case_sensitive: bool,
+    hits: Vec<Range<usize>>,
+    current: usize,
+    invalid: bool,
+    pub outline: bool,
+    section: Option<usize>,
+    jump: Option<usize>,
+    pub anchor: Option<Point<Pixels>>,
+}
+
+fn pattern(q: &str, regex: bool, case: bool) -> Result<Regex, regex::Error> {
+    let p = if regex {
+        q.to_owned()
+    } else {
+        regex::escape(q)
+    };
+    RegexBuilder::new(&p)
+        .case_insensitive(!case)
+        .multi_line(true)
+        .build()
+}
+
+impl Tools {
+    pub fn new(w: &mut Window, cx: &mut Context<Editor>) -> Self {
+        let query = cx.new(|cx| InputState::new(w, cx).placeholder("查找 Markdown"));
+        let replacement = cx.new(|cx| InputState::new(w, cx).placeholder("替换为"));
+        cx.subscribe_in(&query, w, |s, _, ev: &InputEvent, _, cx| {
+            if !s.tools.open {
+                return;
+            }
+            match ev {
+                InputEvent::Change => s.search(0, cx),
+                InputEvent::PressEnter { .. } => s.step_match(false, cx),
+                _ => {}
+            }
+        })
+        .detach();
+        cx.subscribe_in(&replacement, w, |s, _, ev: &InputEvent, w, cx| {
+            if s.tools.open && matches!(ev, InputEvent::PressEnter { .. }) {
+                s.replace_hit(false, w, cx);
+            }
+        })
+        .detach();
+        Self {
+            query,
+            replacement,
+            open: false,
+            replace: false,
+            regex: false,
+            case_sensitive: false,
+            hits: vec![],
+            current: 0,
+            invalid: false,
+            outline: false,
+            section: None,
+            jump: None,
+            anchor: None,
+        }
+    }
+    pub fn close(&mut self) {
+        self.open = false;
+        self.hits.clear();
+        self.jump = None;
+        self.anchor = None;
+    }
+    fn pattern(&self, cx: &App) -> Option<Result<Regex, regex::Error>> {
+        let q = self.query.read(cx).value();
+        (!q.is_empty()).then(|| pattern(&q, self.regex, self.case_sensitive))
+    }
+}
+
+impl Editor {
+    pub(super) fn show_search(&mut self, replace: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
+        let seed = self
+            .selection_range()
+            .filter(|r| !r.is_empty() && r.len() < 256)
+            .map(|r| self.snapshot(cx)[r].to_owned());
+        self.finish(cx);
+        self.naming = None;
+        self.tools.open = true;
+        self.tools.replace = replace;
+        self.tools.query.update(cx, |q, cx| {
+            if let Some(seed) = seed.filter(|t| !t.contains('\n')) {
+                q.set_value(
+                    if self.tools.regex {
+                        regex::escape(&seed)
+                    } else {
+                        seed
+                    },
+                    w,
+                    cx,
+                );
+            }
+            q.focus(w, cx);
+        });
+        self.search(0, cx);
+    }
+
+    fn search(&mut self, from: usize, cx: &mut Context<Self>) {
+        let p = self.tools.pattern(cx);
+        self.tools.invalid = matches!(p, Some(Err(_)));
+        self.tools.hits = match p {
+            Some(Ok(re)) => re.find_iter(&self.doc).map(|m| m.range()).collect(),
+            _ => vec![],
+        };
+        let n = self.tools.hits.partition_point(|r| r.start < from);
+        self.tools.current = if n == self.tools.hits.len() { 0 } else { n };
+        self.reveal(cx);
+    }
+    fn reveal(&mut self, cx: &mut Context<Self>) {
+        self.tools.jump = self.tools.hits.get(self.tools.current).map(|r| {
+            self.blocks
+                .partition_point(|b| b.source.end <= r.start)
+                .min(self.blocks.len().saturating_sub(1))
+        });
+        self.follow = false;
+        cx.notify();
+    }
+    pub(super) fn step_match(&mut self, back: bool, cx: &mut Context<Self>) {
+        let n = self.tools.hits.len();
+        if n > 0 {
+            self.tools.current = (self.tools.current + if back { n - 1 } else { 1 }) % n;
+            self.reveal(cx);
+        }
+    }
+    fn replace_hit(&mut self, all: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = self.tools.hits.get(self.tools.current).cloned() else {
+            return;
+        };
+        let Some(Ok(re)) = self.tools.pattern(cx) else {
+            return;
+        };
+        let value = self.tools.replacement.read(cx).value();
+        let mut next = self.doc.clone();
+        let from = if all {
+            next = if self.tools.regex {
+                re.replace_all(&self.doc, value.as_str())
+            } else {
+                re.replace_all(&self.doc, NoExpand(&value))
+            }
+            .into_owned();
+            0
+        } else {
+            let mut insert = String::new();
+            if self.tools.regex {
+                let Some(c) = re.captures_at(&self.doc, r.start) else {
+                    return;
+                };
+                c.expand(&value, &mut insert);
+            } else {
+                insert.push_str(&value);
+            }
+            next.replace_range(r.clone(), &insert);
+            r.start + insert.len() + usize::from(r.is_empty())
+        };
+        self.history.observe(&self.doc, &next);
+        self.doc = next;
+        self.blocks = blocks(&self.doc);
+        self.math_cache.clear();
+        self.track_changes(self.doc != self.saved, cx);
+        self.message = format!("已替换 {} 处", if all { self.tools.hits.len() } else { 1 });
+        self.search(from, cx);
+        self.tools.query.update(cx, |q, cx| q.focus(w, cx));
+    }
+
+    pub(super) fn search_bar(&self, cx: &mut Context<Self>) -> Div {
+        let t = &self.tools;
+        let count = if t.invalid {
+            "正则有误".into()
+        } else {
+            format!(
+                "{} / {}",
+                if t.hits.is_empty() { 0 } else { t.current + 1 },
+                t.hits.len()
+            )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_4()
+            .py_2()
+            .bg(rgb(0xf3f6f3))
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(Input::new(&t.query)))
+                    .child(toggle_button("Aa", t.case_sensitive).on_click(cx.listener(
+                        |s, _, _, cx| {
+                            s.tools.case_sensitive ^= true;
+                            s.search(0, cx);
+                        },
+                    )))
+                    .child(
+                        toggle_button(".*", t.regex).on_click(cx.listener(|s, _, _, cx| {
+                            s.tools.regex ^= true;
+                            s.search(0, cx);
+                        })),
+                    )
+                    .child(count)
+                    .child(button("↑").on_click(cx.listener(|s, _, _, cx| s.step_match(true, cx))))
+                    .child(button("↓").on_click(cx.listener(|s, _, _, cx| s.step_match(false, cx))))
+                    .child(
+                        toggle_button("替换", t.replace).on_click(cx.listener(|s, _, _, cx| {
+                            s.tools.replace ^= true;
+                            cx.notify();
+                        })),
+                    )
+                    .child(button("关闭").on_click(cx.listener(|s, _, w, cx| {
+                        s.tools.close();
+                        w.focus(&s.focus);
+                        cx.notify();
+                    }))),
+            )
+            .when(t.replace, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().flex_1().child(Input::new(&t.replacement)))
+                        .child(
+                            button("替换当前")
+                                .on_click(cx.listener(|s, _, w, cx| s.replace_hit(false, w, cx))),
+                        )
+                        .child(
+                            button("全部替换")
+                                .on_click(cx.listener(|s, _, w, cx| s.replace_hit(true, w, cx))),
+                        ),
+                )
+            })
+    }
+
+    pub(super) fn search_block(&self, i: usize, cx: &mut Context<Self>) -> Option<Div> {
+        let t = &self.tools;
+        if !t.open {
+            return None;
+        }
+        let r = self.blocks[i].source.clone();
+        let first = t
+            .hits
+            .partition_point(|h| h.end <= r.start && h.start < r.start);
+        let marks = t
+            .hits
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take_while(|(_, h)| h.start < r.end)
+            .map(|(n, h)| {
+                (
+                    h.start.saturating_sub(r.start)..h.end.min(r.end) - r.start,
+                    HighlightStyle {
+                        background_color: Some(
+                            rgb(if n == t.current { 0xffbe64 } else { 0xffecaa }).into(),
+                        ),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        if marks.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(rgb(0xfffbef))
+                .child(StyledText::new(self.doc[r].to_owned()).with_highlights(marks))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, _, w, cx| s.edit(i, false, w, cx)),
+                ),
+        )
+    }
+
+    pub(super) fn show_outline(&mut self, on: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.visible = true;
+        self.tools.outline = on;
+        if self.naming.take().is_some() {
+            w.focus(&self.focus);
+        }
+        cx.notify();
+    }
+    pub(super) fn side_tabs(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .gap_1()
+            .child(
+                toggle_button("文件", !self.tools.outline)
+                    .flex_1()
+                    .text_center()
+                    .on_click(cx.listener(|s, _, w, cx| s.show_outline(false, w, cx))),
+            )
+            .child(
+                toggle_button("大纲", self.tools.outline)
+                    .flex_1()
+                    .text_center()
+                    .on_click(cx.listener(|s, _, w, cx| s.show_outline(true, w, cx))),
+            )
+    }
+    pub(super) fn outline_view(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut list = div().id("outline").flex_1().min_h_0().overflow_y_scroll();
+        let fresh = self.active.map(|_| blocks(&self.snapshot(cx)));
+        let mut empty = true;
+        for (i, b) in fresh
+            .as_ref()
+            .unwrap_or(&self.blocks)
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.heading > 0)
+        {
+            empty = false;
+            let label = b.text.trim().to_owned();
+            list = list.child(
+                div()
+                    .id(("section", i))
+                    .truncate()
+                    .cursor_pointer()
+                    .rounded_md()
+                    .py_2()
+                    .pl(px(10. + 12. * (b.heading - 1) as f32))
+                    .when(b.heading <= 2, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(self.tools.section == Some(i), |d| {
+                        d.bg(rgb(0xd7ebe2)).text_color(rgb(0x105943))
+                    })
+                    .hover(|d| d.bg(rgb(0xe1eee7)))
+                    .child(if label.is_empty() {
+                        "无标题".to_string()
+                    } else {
+                        label
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.finish(cx);
+                        s.tools.jump = Some(i);
+                        s.tools.section = Some(i);
+                        s.follow = false;
+                        w.focus(&s.focus);
+                        cx.notify();
+                    })),
+            );
+        }
+        list.when(empty, |d| {
+            d.child(
+                div()
+                    .p_2()
+                    .text_color(rgb(0x647870))
+                    .child("使用 # 标题生成大纲"),
+            )
+        })
+    }
+    pub(super) fn page_layout(
+        &mut self,
+        items: &[Bounds<Pixels>],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let top = self.sheet.bounds().top();
+        if let Some(i) = self.tools.jump.take()
+            && let Some(item) = items.get(i)
+        {
+            self.sheet
+                .set_offset(self.sheet.offset() + point(px(0.), top + px(16.) - item.top()));
+            w.request_animation_frame();
+            return;
+        }
+        if self.visible && self.tools.outline && !self.raw {
+            let current = items
+                .iter()
+                .zip(&self.blocks)
+                .enumerate()
+                .filter(|(_, (_, b))| b.heading > 0)
+                .take_while(|(_, (r, _))| r.top() <= top + px(48.))
+                .last()
+                .map(|(i, _)| i);
+            if self.tools.section != current {
+                self.tools.section = current;
+                cx.notify();
+            }
+        }
+    }
+
+    fn selection_range(&self) -> Option<Range<usize>> {
+        if let Some(r) = self.selected_doc() {
+            return Some(r);
+        }
+        let r = self.live.as_ref()?.selection();
+        let start = self.range().start;
+        Some(start + r.start..start + r.end)
+    }
+    pub(super) fn format_selection(&mut self, mark: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(w)
+            || self.tools.open
+            || self.live.as_ref().is_some_and(|l| l.marked.is_some())
+        {
+            return;
+        }
+        let Some(r) = self.selection_range() else {
+            return;
+        };
+        let text = self.snapshot(cx);
+        if text[r.clone()].contains('\n') {
+            self.message = "请选择单行文字设置行内格式".into();
+            cx.notify();
+            return;
+        }
+        if self.span.is_none()
+            && let Some(l) = &mut self.live
+        {
+            let (replace, value, sel) = formatted(l.text(), l.selection(), mark);
+            l.apply_format(replace, &value, sel);
+            self.changed(cx);
+        } else {
+            let (replace, value, _) = formatted(&text, r, mark);
+            self.splice_doc(replace, &value, w, cx);
+        }
+    }
+    pub(super) fn toolbar(&self, w: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let l = self.live.as_ref()?;
+        if l.drag
+            || l.marked.is_some()
+            || l.selection().is_empty()
+            || self.span.is_some()
+            || !self.focus.is_focused(w)
+            || l.text()[l.selection()].contains('\n')
+        {
+            return None;
+        }
+        let anchor = self.tools.anchor?;
+        let bounds = self.sheet.bounds();
+        if anchor.y < bounds.top() || anchor.y > bounds.bottom() {
+            return None;
+        }
+        let x = (anchor.x - px(90.))
+            .min(bounds.right() - px(245.))
+            .max(bounds.left() + px(6.));
+        let y = if anchor.y < bounds.top() + px(46.) {
+            anchor.y + px(44.)
+        } else {
+            anchor.y - px(44.)
+        };
+        let mut bar = div()
+            .absolute()
+            .left(x)
+            .top(y)
+            .flex()
+            .gap_1()
+            .p_1()
+            .rounded_lg()
+            .shadow_md()
+            .bg(rgb(0x183c34))
+            .occlude();
+        for (name, mark) in [
+            ("B", "**"),
+            ("I", "*"),
+            ("S", "~~"),
+            ("</>", "`"),
+            ("链接", "["),
+        ] {
+            bar = bar.child(
+                button_base(name)
+                    .bg(rgb(0x183c34))
+                    .text_color(rgb(0xf2f9f6))
+                    .hover(|d| d.bg(rgb(0x386256)))
+                    .when(name == "B", |d| d.font_weight(FontWeight::BOLD))
+                    .when(name == "I", |d| d.italic())
+                    .when(name == "S", |d| d.line_through())
+                    .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
+            );
+        }
+        Some(bar)
+    }
+}
+fn toggle_button(label: &'static str, on: bool) -> Stateful<Div> {
+    if !on {
+        return button(label);
+    }
+    button_base(label)
+        .bg(rgb(0x196954))
+        .text_color(rgb(0xffffff))
+        .hover(|d| d.bg(rgb(0x125440)))
+}
+
+fn formatted(text: &str, r: Range<usize>, mark: &str) -> (Range<usize>, String, Range<usize>) {
+    let body = &text[r.clone()];
+    let start = r.start;
+    if mark == "[" {
+        let label = if body.is_empty() {
+            "链接文字"
+        } else {
+            body
+        };
+        let url = start + label.len() + 3;
+        return (r, format!("[{label}](https://)"), url..url + 8);
+    }
+    let n = mark.len();
+    let surrounds = |left: &str, right: &str| {
+        left.ends_with(mark)
+            && right.starts_with(mark)
+            && (mark != "*" || !left.ends_with("**") || left.ends_with("***"))
+    };
+    if surrounds(&text[..start], &text[r.end..]) {
+        return (start - n..r.end + n, body.into(), start - n..r.end - n);
+    }
+    if body.len() >= 2 * n
+        && body.starts_with(mark)
+        && body.ends_with(mark)
+        && !(mark == "*" && body.starts_with("**"))
+    {
+        let inner = &body[n..body.len() - n];
+        return (r, inner.into(), start..start + inner.len());
+    }
+    let sel = start + n..r.end + n;
+    (r, format!("{mark}{body}{mark}"), sel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{formatted, pattern};
+    #[test]
+    fn format_chinese_and_unicode() {
+        let (_, value, sel) = formatted("🌱甲", 4..7, "**");
+        assert_eq!(value, "**甲**");
+        assert_eq!(formatted("🌱**甲**", sel, "**"), (4..11, "甲".into(), 4..7));
+        let (_, link, url) = formatted("甲", 0..3, "[");
+        assert_eq!(&link[url], "https://");
+        assert_eq!(formatted("甲", 3..3, "*").2, 4..4);
+    }
+    #[test]
+    fn literal_and_regex() {
+        assert_eq!(
+            pattern("a.", false, false)
+                .unwrap()
+                .find_iter("a. A. aa")
+                .count(),
+            2
+        );
+        assert!(pattern("[", true, true).is_err());
+        assert_eq!(
+            pattern("第([0-9]+)章", true, true)
+                .unwrap()
+                .replace_all("第12章", "章$1"),
+            "章12"
+        );
+    }
+}
+
+#[cfg(feature = "layout-test")]
+pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
+    editor.update(cx, |s, cx| {
+        s.doc = format!("甲乙\n\n{}## 第二节\n\n甲乙", "示例段落\n\n".repeat(32));
+        s.saved = s.doc.clone();
+        s.blocks = blocks(&s.doc);
+        s.edit(0, false, w, cx);
+    });
+    w.to_async(cx)
+        .spawn(async move |cx| {
+            for (i, key) in [
+                "shift-right",
+                "cmd-b",
+                "cmd-b",
+                "cmd-i",
+                "cmd-z",
+                "cmd-shift-l",
+                "cmd-alt-f",
+                "",
+                "cmd-g",
+                "",
+                "escape",
+                "cmd-z",
+                "cmd-k",
+                "",
+            ]
+            .iter()
+            .enumerate()
+            {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(320))
+                    .await;
+                cx.update(|w, cx| {
+                    eprintln!("step {i}: {key}");
+                    if i == 1 {
+                        assert!(editor.read(cx).tools.anchor.is_some());
+                    }
+                    if !key.is_empty() {
+                        w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                    }
+                    editor.update(cx, |s, cx| match i {
+                        0 => assert_eq!(s.selection_range(), Some(0..3)),
+                        1 => {
+                            assert!(s.snapshot(cx).starts_with("**甲**乙"));
+                        }
+                        2 | 4 => assert_eq!(s.snapshot(cx), s.saved),
+                        3 => assert!(s.snapshot(cx).starts_with("*甲*乙")),
+                        5 => assert!(s.tools.outline),
+                        6 => {
+                            assert!(s.tools.open && s.tools.replace);
+                            s.tools.query.update(cx, |q, cx| q.set_value("甲", w, cx));
+                            s.tools
+                                .replacement
+                                .update(cx, |q, cx| q.set_value("丙", w, cx));
+                        }
+                        7 => assert_eq!(s.tools.hits.len(), 2),
+                        8 => assert_eq!(s.tools.current, 1),
+                        9 => {
+                            assert!(s.sheet.offset().y < px(-200.));
+                            s.replace_hit(true, w, cx);
+                            assert_eq!(s.doc.matches("丙").count(), 2);
+                        }
+                        10 => assert!(!s.tools.open),
+                        11 => assert_eq!(s.snapshot(cx), s.saved),
+                        12 => assert_eq!(&s.snapshot(cx)[s.selection_range().unwrap()], "https://"),
+                        _ => {}
+                    })
+                })
+                .unwrap();
+            }
+            std::process::exit(0)
+        })
+        .detach();
+}

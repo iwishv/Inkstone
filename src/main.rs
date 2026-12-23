@@ -1,4 +1,5 @@
 mod document;
+mod editing;
 mod equation;
 mod history;
 mod latex;
@@ -20,7 +21,8 @@ use workspace::Tree;
 actions!(
     inkstone,
     [
-        Save, Open, Toggle, Finish, Folder, Sidebar, Quit, CloseNote, NextField, PrevField
+        Save, Open, Toggle, Finish, Folder, Sidebar, Quit, CloseNote, NextField, PrevField, Find,
+        Replace, FindNext, FindPrev, Bold, Italic, Link, Outline
     ]
 );
 #[derive(Clone, Copy)]
@@ -39,6 +41,7 @@ impl Exit {
     }
 }
 struct Editor {
+    tools: editing::Tools,
     newline: &'static str,
     sheet: ScrollHandle,
     follow: bool,
@@ -154,9 +157,11 @@ impl Editor {
             "# 墨页\n\n点击任意段落，编辑 **Markdown** 原文。按 *Esc* 恢复排版。\n\n## 从一个公式开始\n\n$$E=mc^2$$\n\n~~~rust\nfn main() {\n    println!(\"你好，世界！\");\n}\n~~~\n",
         );
         let entry = Self::input(window, cx);
+        let tools = editing::Tools::new(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
         Self {
+            tools,
             tree: Tree::restore(),
             newline: "\n",
             sheet: ScrollHandle::new(),
@@ -305,6 +310,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let mut target = self.blocks[index].source.start;
+        self.tools.close();
         self.span = None;
         if self.active.is_some() {
             let old = self.range();
@@ -548,6 +554,7 @@ impl Editor {
     fn read_note(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match std::fs::read_to_string(&path) {
             Ok(text) => {
+                self.tools.close();
                 self.autosave.clear();
                 self.naming = None;
                 if let Some(tree) = &mut self.tree {
@@ -764,6 +771,9 @@ fn paragraph(
         .child(text)
 }
 fn button(name: &'static str) -> Stateful<Div> {
+    button_base(name).hover(|d| d.bg(rgb(0xd4e9de)))
+}
+fn button_base(name: &'static str) -> Stateful<Div> {
     div()
         .id(name)
         .flex_shrink_0()
@@ -775,12 +785,12 @@ fn button(name: &'static str) -> Stateful<Div> {
         .text_sm()
         .bg(rgb(0xe7f2ec))
         .text_color(rgb(0x165c51))
-        .hover(|d| d.bg(rgb(0xd4e9de)))
         .child(name)
 }
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.schedule_math(cx);
+        let entity = cx.entity();
         let mut page = div()
             .w_full()
             .max_w(px(820.))
@@ -790,7 +800,10 @@ impl Render for Editor {
             .line_height(px(30.))
             .flex()
             .flex_col()
-            .gap_3();
+            .gap_3()
+            .on_children_prepainted(move |items, w, cx| {
+                entity.update(cx, |s, cx| s.page_layout(&items, w, cx))
+            });
         #[cfg(feature = "layout-test")]
         if std::env::var_os("INKSTONE_LAYOUT_TEST").is_some() {
             page = page.on_children_prepainted(|items, w, _| {
@@ -813,7 +826,9 @@ impl Render for Editor {
                     let at = self.block_start(i);
                     r.start < at + b.source.len() && r.end > at
                 });
-            if covered && self.active != Some(i) {
+            if let Some(hit) = self.search_block(i, cx) {
+                page = page.child(hit);
+            } else if covered && self.active != Some(i) {
                 page = page.child(
                     div()
                         .w_full()
@@ -864,9 +879,10 @@ impl Render for Editor {
             .track_focus(&self.focus)
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|s, _, _, _| {
+                cx.listener(|s, _, _, cx| {
                     if let Some(l) = &mut s.live {
                         l.drag = false;
+                        cx.notify();
                     }
                 }),
             )
@@ -886,8 +902,19 @@ impl Render for Editor {
             .on_action(cx.listener(Self::folder))
             .on_action(cx.listener(Self::sidebar_toggle))
             .on_action(cx.listener(Self::toggle))
+            .on_action(cx.listener(|s, _: &Find, w, cx| s.show_search(false, w, cx)))
+            .on_action(cx.listener(|s, _: &Replace, w, cx| s.show_search(true, w, cx)))
+            .on_action(cx.listener(|s, _: &FindNext, _, cx| s.step_match(false, cx)))
+            .on_action(cx.listener(|s, _: &FindPrev, _, cx| s.step_match(true, cx)))
+            .on_action(cx.listener(|s, _: &Outline, w, cx| s.show_outline(true, w, cx)))
+            .on_action(cx.listener(|s, _: &Bold, w, cx| s.format_selection("**", w, cx)))
+            .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
+            .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
             .on_action(cx.listener(|s, _: &Finish, w, cx| {
-                if s.naming.take().is_none() {
+                if s.tools.open {
+                    s.tools.close();
+                    cx.notify();
+                } else if s.naming.take().is_none() {
                     s.finish(cx);
                 } else {
                     cx.notify();
@@ -921,6 +948,11 @@ impl Render for Editor {
                                     .child(name),
                             )
                             .child(
+                                button("查找").on_click(
+                                    cx.listener(|s, _, w, cx| s.show_search(false, w, cx)),
+                                ),
+                            )
+                            .child(
                                 button(if self.raw { "即时渲染" } else { "源码" })
                                     .on_click(cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx))),
                             )
@@ -934,6 +966,7 @@ impl Render for Editor {
                             ),
                     ),
             )
+            .when(self.tools.open, |d| d.child(self.search_bar(cx)))
             .child(
                 div()
                     .flex()
@@ -961,6 +994,7 @@ impl Render for Editor {
                     .py_2()
                     .child(self.message.clone()),
             )
+            .children(self.toolbar(window, cx))
     }
 }
 fn set_dock_icon() {
@@ -1007,7 +1041,15 @@ fn main() {
             KeyBinding::new("cmd-s", Save, None),
             KeyBinding::new("cmd-o", Open, None),
             KeyBinding::new("cmd-shift-o", Folder, None),
-            KeyBinding::new("cmd-b", Sidebar, None),
+            KeyBinding::new("cmd-shift-b", Sidebar, None),
+            KeyBinding::new("cmd-b", Bold, None),
+            KeyBinding::new("cmd-i", Italic, None),
+            KeyBinding::new("cmd-k", Link, None),
+            KeyBinding::new("cmd-f", Find, None),
+            KeyBinding::new("cmd-alt-f", Replace, None),
+            KeyBinding::new("cmd-g", FindNext, None),
+            KeyBinding::new("cmd-shift-g", FindPrev, None),
+            KeyBinding::new("cmd-shift-l", Outline, None),
             KeyBinding::new("cmd-e", Toggle, None),
             KeyBinding::new("escape", Finish, None),
         ]);
@@ -1024,6 +1066,22 @@ fn main() {
                     MenuItem::action("保存", Save),
                     MenuItem::separator(),
                     MenuItem::action("关闭窗口", CloseNote),
+                ],
+            },
+            Menu {
+                name: "编辑".into(),
+                items: vec![
+                    MenuItem::action("查找", Find),
+                    MenuItem::action("查找与替换", Replace),
+                    MenuItem::action("下一处", FindNext),
+                    MenuItem::action("上一处", FindPrev),
+                    MenuItem::separator(),
+                    MenuItem::action("加粗", Bold),
+                    MenuItem::action("斜体", Italic),
+                    MenuItem::action("链接", Link),
+                    MenuItem::separator(),
+                    MenuItem::action("文档大纲", Outline),
+                    MenuItem::action("切换侧栏", Sidebar),
                 ],
             },
         ]);
@@ -1051,6 +1109,10 @@ fn open_editor(cx: &mut App) {
         |window, cx| {
             let editor = cx.new(|cx| Editor::new(window, cx));
             editor.update(cx, |s, cx| s.offer_recovery(window, cx));
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_TOOLS_TEST").is_some() {
+                editing::smoke(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_CONTINUOUS_TEST").is_some() {
                 live::continuous_test(editor.clone(), window, cx);

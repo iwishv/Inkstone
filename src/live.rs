@@ -61,6 +61,23 @@ pub(super) struct Live {
     pub(super) drag: bool,
 }
 impl Live {
+    pub(super) fn selection(&self) -> Range<usize> {
+        self.state.selection()
+    }
+    pub(super) fn select(&mut self, r: Range<usize>) {
+        self.place(r.start, false);
+        self.place(r.end, true);
+    }
+    pub(super) fn apply_format(
+        &mut self,
+        range: Range<usize>,
+        value: &str,
+        selection: Range<usize>,
+    ) {
+        self.select(range);
+        self.insert(None, value, false, None);
+        self.select(selection);
+    }
     pub fn new(text: String) -> Self {
         let cursor = text
             .find("](")
@@ -160,7 +177,13 @@ impl Editor {
     pub(super) fn selected_doc(&self) -> Option<Range<usize>> {
         self.span.map(|(a, b)| a.min(b)..a.max(b))
     }
-    fn restore_doc(&mut self, text: String, pos: usize, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn restore_doc(
+        &mut self,
+        text: String,
+        pos: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.span = None;
         self.active = None;
         self.live = None;
@@ -199,7 +222,7 @@ impl Editor {
         }
         self.changed(cx);
     }
-    fn splice_doc(
+    pub(super) fn splice_doc(
         &mut self,
         range: Range<usize>,
         insert: &str,
@@ -355,7 +378,7 @@ impl Editor {
             }
         }
     }
-    fn changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
         self.follow = true;
         let current = self.snapshot(cx);
         if self.live.as_ref().is_none_or(|l| l.marked.is_none()) {
@@ -377,6 +400,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if !self.focus.is_focused(w) {
+            return;
+        }
+        if self.tools.open {
             return;
         }
         if self.doc_key(event, w, cx) {
@@ -889,6 +915,15 @@ impl Editor {
                                     }
                                 }
                                 if let Some(l) = s.live.as_mut() {
+                                    if !l.drag
+                                        && (!l.state.selection().is_empty() || s.span.is_some())
+                                    {
+                                        let point = frame.point(l.state.selection().start);
+                                        if s.tools.anchor != Some(point) {
+                                            s.tools.anchor = Some(point);
+                                            cx.notify();
+                                        }
+                                    }
                                     l.frame = Some(frame.clone());
                                 }
                             });
