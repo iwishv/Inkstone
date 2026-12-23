@@ -140,6 +140,7 @@ impl Autosave {
 
 impl Editor {
     pub(super) fn track_changes(&mut self, dirty: bool, cx: &mut Context<Self>) {
+        self.formulas.invalidate();
         self.tabs.stats = None;
         self.dirty = dirty || self.autosave.recovered;
         if cfg!(feature = "layout-test") {
@@ -251,6 +252,7 @@ impl Editor {
                         s.newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
                         s.doc = text;
                         s.blocks = blocks(&s.doc);
+                        s.formulas = Default::default();
                         s.history = Default::default();
                         s.live = None;
                         s.active = None;

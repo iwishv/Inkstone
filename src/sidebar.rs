@@ -172,6 +172,7 @@ impl Editor {
             self.span = None;
             self.saved.clear();
             self.blocks = blocks("");
+            self.formulas = Default::default();
             w.focus(&self.focus);
         }
         self.message = "已移到废纸篓".into();
