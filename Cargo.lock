@@ -2940,6 +2940,7 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "rfd",
+ "serde_json",
  "tempfile",
  "unicode-segmentation",
 ]

@@ -325,6 +325,14 @@ fn math(input: &str) -> String {
         .unwrap_or_else(|| input.to_string())
 }
 pub fn save(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    save_checked(path, text, None)
+}
+
+pub fn save_checked(
+    path: &std::path::Path,
+    text: &str,
+    baseline: Option<&str>,
+) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     use std::{fs, io::Write};
     let target = if path.exists() {
@@ -351,6 +359,16 @@ pub fn save(path: &std::path::Path, text: &str) -> std::io::Result<()> {
             file.set_permissions(meta.permissions())?;
         }
         file.sync_all()?;
+        if let Some(expected) = baseline {
+            let meta = fs::symlink_metadata(path)?;
+            if !meta.is_file()
+                || meta.permissions().readonly()
+                || path.canonicalize()? != target
+                || fs::read_to_string(path)? != expected
+            {
+                return Err(std::io::Error::other("原文件已更改或不可写"));
+            }
+        }
         fs::rename(&tmp, &target)
     })();
     if result.is_err() {
