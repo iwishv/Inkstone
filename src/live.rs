@@ -56,11 +56,9 @@ pub(super) struct Live {
     pub cell: bool,
     pub preview: Vec<Block>,
     state: State,
-    undo: Vec<State>,
-    redo: Vec<State>,
-    marked: Option<Range<usize>>,
+    pub(super) marked: Option<Range<usize>>,
     frame: Option<Frame>,
-    drag: bool,
+    pub(super) drag: bool,
 }
 impl Live {
     pub fn new(text: String) -> Self {
@@ -104,13 +102,6 @@ impl Live {
             .map(|r| self.state.bytes(r))
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.state.selection());
-        if self.marked.is_none() {
-            if self.undo.len() == 128 {
-                self.undo.remove(0);
-            }
-            self.undo.push(self.state.clone());
-            self.redo.clear();
-        }
         let escaped;
         let s = if self.cell && !composing && s.contains(['|', '\n', '\r']) {
             escaped = document::cell_input(&self.text()[..range.start], s);
@@ -143,6 +134,209 @@ fn preview(text: &str) -> Vec<Block> {
     }
 }
 impl Editor {
+    fn drag_to(&mut self, index: usize, frame: &Frame, p: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(l) = self.live.as_ref().filter(|l| l.drag && l.part.is_none()) else {
+            return;
+        };
+        if self.active == Some(index) {
+            self.span = None;
+            return;
+        }
+        self.span = Some((
+            self.range().start + l.state.anchor,
+            self.block_start(index) + frame.hit(p),
+        ));
+        cx.notify();
+    }
+    pub(super) fn block_start(&self, n: usize) -> usize {
+        let at = self.blocks[n].source.start;
+        if let (Some(index), Some(l)) = (self.active, &self.live)
+            && index < n
+        {
+            return at - self.range().len() + l.text().len();
+        }
+        at
+    }
+    pub(super) fn selected_doc(&self) -> Option<Range<usize>> {
+        self.span.map(|(a, b)| a.min(b)..a.max(b))
+    }
+    fn restore_doc(&mut self, text: String, pos: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.span = None;
+        self.active = None;
+        self.live = None;
+        self.raw = false;
+        self.doc = text;
+        self.blocks = blocks(&self.doc);
+        let pos = self.doc.floor_char_boundary(pos.min(self.doc.len()));
+        let idx = self
+            .blocks
+            .iter()
+            .position(|b| b.source.start <= pos && pos <= b.source.end)
+            .unwrap_or_else(|| {
+                let n = self.blocks.partition_point(|b| b.source.end < pos);
+                let mut blank = blocks("").remove(0);
+                blank.source = pos..pos;
+                self.blocks.insert(n, blank);
+                n
+            });
+        let block = &self.blocks[idx];
+        let part = block
+            .fields
+            .iter()
+            .position(|f| f.editable && f.source.start <= pos && pos <= f.source.end);
+        if part.is_some()
+            || block.inline.is_some()
+            || !block.maths.is_empty()
+            || !block.images.is_empty()
+        {
+            self.edit_part(idx, part, false, w, cx);
+            let start = self.range().start;
+            if let Some(l) = &mut self.live {
+                l.place(pos.saturating_sub(start), false);
+            }
+        } else {
+            w.focus(&self.focus);
+        }
+        self.changed(cx);
+    }
+    fn splice_doc(
+        &mut self,
+        range: Range<usize>,
+        insert: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.snapshot(cx);
+        let mut after = before.clone();
+        let pos = range.start + insert.len();
+        after.replace_range(range, insert);
+        self.history.observe(&before, &after);
+        self.restore_doc(after, pos, w, cx);
+    }
+    fn doc_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = event.keystroke.key.as_str();
+        let m = event.keystroke.modifiers;
+        if self.raw || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+            return false;
+        }
+        if m.platform && key == "z" {
+            let current = self.snapshot(cx);
+            if let Some((s, at)) = self.history.step(m.shift, &current) {
+                self.restore_doc(s, at, w, cx);
+            }
+            return true;
+        }
+        if m.platform && key == "a" && self.live.as_ref().is_none_or(|l| l.part.is_none()) {
+            if self.active.is_none()
+                && let Some(i) = self.blocks.iter().position(|b| {
+                    b.inline.is_some()
+                        || !b.fields.is_empty()
+                        || !b.maths.is_empty()
+                        || !b.images.is_empty()
+                })
+            {
+                self.edit(i, false, w, cx);
+            }
+            self.span = Some((0, self.snapshot(cx).len()));
+            cx.notify();
+            return true;
+        }
+        let nl = self.newline;
+        if let Some(r) = self.selected_doc() {
+            match (m.platform, key) {
+                (true, "c" | "x") => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        self.snapshot(cx)[r.clone()].to_owned(),
+                    ));
+                    if key == "x" {
+                        self.splice_doc(r, "", w, cx);
+                    }
+                }
+                (true, "v") => {
+                    if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
+                        self.splice_doc(r, &t, w, cx);
+                    }
+                }
+                (false, "backspace" | "delete") => self.splice_doc(r, "", w, cx),
+                (false, "enter") => {
+                    self.splice_doc(r, &nl.repeat(if m.shift { 1 } else { 2 }), w, cx)
+                }
+                (_, "left" | "up" | "right" | "down") => {
+                    let back = matches!(key, "left" | "up");
+                    let doc = self.snapshot(cx);
+                    if m.shift {
+                        let (a, b) = self.span.unwrap();
+                        let tip = if back {
+                            doc[..b]
+                                .grapheme_indices(true)
+                                .next_back()
+                                .map_or(0, |(p, _)| p)
+                        } else {
+                            b + doc[b..].graphemes(true).next().map_or(0, str::len)
+                        };
+                        if a == tip {
+                            self.restore_doc(doc, a, w, cx);
+                        } else {
+                            self.span = Some((a, tip));
+                            cx.notify();
+                        }
+                    } else {
+                        self.restore_doc(doc, if back { r.start } else { r.end }, w, cx);
+                    }
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        let (Some(n), Some(l)) = (self.active, &self.live) else {
+            return false;
+        };
+        if m.platform || l.part.is_some() || self.blocks[n].inline.is_none() {
+            return false;
+        }
+        let start = self.range().start;
+        let cur = l.state.cursor;
+        let sel = l.state.selection();
+        if key == "enter"
+            && !m.shift
+            && l.preview
+                .iter()
+                .all(|b| b.fields.is_empty() && b.maths.is_empty() && b.images.is_empty())
+        {
+            self.splice_doc(start + sel.start..start + sel.end, &nl.repeat(2), w, cx);
+            return true;
+        }
+        let back = matches!(key, "left" | "up" | "backspace") && cur == 0;
+        let forward = matches!(key, "right" | "down" | "delete") && cur == l.text().len();
+        if !back && !forward {
+            return false;
+        }
+        let Some(next) = n
+            .checked_add_signed(if back { -1 } else { 1 })
+            .filter(|i| self.blocks.get(*i).is_some_and(|b| b.inline.is_some()))
+        else {
+            return false;
+        };
+        let other = self.block_start(next)
+            + if back {
+                self.blocks[next].source.len()
+            } else {
+                0
+            };
+        if matches!(key, "backspace" | "delete") && sel.is_empty() {
+            let here = start + cur;
+            let gap = here.min(other)..here.max(other);
+            if self.snapshot(cx)[gap.clone()].trim().is_empty() {
+                self.splice_doc(gap, "", w, cx);
+                return true;
+            }
+        } else if m.shift && !matches!(key, "backspace" | "delete") {
+            self.span = Some((start + l.state.anchor, other));
+            cx.notify();
+            return true;
+        }
+        false
+    }
     pub(super) fn tab_field(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
         let (Some(index), Some(l)) = (self.active, &self.live) else {
             return;
@@ -162,7 +356,12 @@ impl Editor {
         }
     }
     fn changed(&mut self, cx: &mut Context<Self>) {
-        self.dirty = self.snapshot(cx) != self.saved;
+        self.follow = true;
+        let current = self.snapshot(cx);
+        if self.live.as_ref().is_none_or(|l| l.marked.is_none()) {
+            self.history.observe(&self.doc, &current);
+        }
+        self.track_changes(current != self.saved, cx);
         self.message = if self.dirty {
             "尚未保存"
         } else {
@@ -178,6 +377,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if !self.focus.is_focused(w) {
+            return;
+        }
+        if self.doc_key(event, w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
             return;
         }
         let Some(l) = self.live.as_mut() else { return };
@@ -217,14 +421,12 @@ impl Editor {
                     let prefix = self.doc[b.source.clone()].lines().next().unwrap_or("");
                     let indent =
                         &prefix[..prefix.len() - prefix.trim_start_matches(['>', ' ', '\t']).len()];
-                    let nl = if self.doc.contains("\r\n") {
-                        "\r\n"
-                    } else {
-                        "\n"
-                    };
+                    let nl = self.newline;
                     let row = format!("{nl}{indent}|{}", "   |".repeat(columns as usize));
                     self.finish(cx);
+                    let before = self.doc.clone();
                     self.doc.insert_str(end, &row);
+                    self.history.observe(&before, &self.doc);
                     self.blocks = blocks(&self.doc);
                     if let Some(n) = self
                         .blocks
@@ -252,11 +454,7 @@ impl Editor {
                 } else {
                     mark.to_owned()
                 };
-                let nl = if self.doc.contains("\r\n") {
-                    "\r\n"
-                } else {
-                    "\n"
-                };
+                let nl = self.newline;
                 let task = if f.task.is_some() { "[ ] " } else { "" };
                 let prefix = format!("{nl}{indent}{bullet} {task}");
                 let target = f.source.start + sel.start + prefix.len();
@@ -319,18 +517,6 @@ impl Editor {
                     l.insert(None, &t, false, None);
                 }
             }
-            (true, "z") => {
-                let (from, to) = if m.shift {
-                    (&mut l.redo, &mut l.undo)
-                } else {
-                    (&mut l.undo, &mut l.redo)
-                };
-                if let Some(old) = from.pop() {
-                    to.push(std::mem::replace(&mut l.state, old));
-                    l.frame = None;
-                    l.preview = preview(l.text());
-                }
-            }
             (true, "left") | (_, "home") => l.place(0, m.shift),
             (true, "right") | (_, "end") => l.place(l.text().len(), m.shift),
             (false, "left") => l.place(
@@ -368,11 +554,7 @@ impl Editor {
                 l.insert(None, "", false, None);
             }
             (false, "enter") => {
-                let newline = if self.doc.contains("\r\n") {
-                    "\r\n"
-                } else {
-                    "\n"
-                };
+                let newline = self.newline;
                 l.insert(None, newline, false, None)
             }
             _ => return,
@@ -414,16 +596,20 @@ impl EntityInputHandler for Editor {
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(l) = &mut self.live {
             l.marked = None;
-            cx.notify();
+            self.changed(cx);
         }
     }
     fn replace_text_in_range(
         &mut self,
         r: Option<Range<usize>>,
         text: &str,
-        _: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(sel) = self.selected_doc() {
+            self.splice_doc(sel, text, w, cx);
+            return;
+        }
         if let Some(l) = &mut self.live {
             l.insert(r, text, false, None);
             self.changed(cx);
@@ -434,9 +620,15 @@ impl EntityInputHandler for Editor {
         r: Option<Range<usize>>,
         text: &str,
         sel: Option<Range<usize>>,
-        _: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(range) = self.selected_doc() {
+            let mut doc = self.snapshot(cx);
+            let pos = range.start;
+            doc.replace_range(range, "");
+            self.restore_doc(doc, pos, w, cx);
+        }
         if let Some(l) = &mut self.live {
             l.insert(r, text, true, sel);
             self.changed(cx);
@@ -523,12 +715,23 @@ impl Editor {
                 );
             }
         }
+        let start = self.block_start(i);
+        let selected = self.selected_doc().filter(|_| part.is_none()).map(|r| {
+            let len = live.map_or(self.blocks[i].source.len(), |l| l.text().len());
+            r.start.saturating_sub(start).min(len)..r.end.saturating_sub(start).min(len)
+        });
         let view = match live {
             Some(l) => Rc::new(project(
                 l.text(),
                 Some(l.state.cursor),
-                l.state.selection(),
+                selected.clone().unwrap_or_else(|| l.state.selection()),
                 l.marked.clone(),
+            )),
+            None if selected.as_ref().is_some_and(|r| !r.is_empty()) => Rc::new(project(
+                &self.doc[self.blocks[i].source.clone()],
+                None,
+                selected.unwrap(),
+                None,
             )),
             None => match part {
                 Some(p) => Rc::new(project(
@@ -553,6 +756,11 @@ impl Editor {
             height,
         };
         let click = frame.clone();
+        let drag_frame = frame.clone();
+        #[cfg(feature = "layout-test")]
+        if i == 1 && part.is_none() {
+            SECOND.with(|target| *target.borrow_mut() = Some(frame.clone()));
+        }
         let mut row = div()
             .w_full()
             .min_w_0()
@@ -571,10 +779,26 @@ impl Editor {
                     }))
             })
             .child(text)
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                if e.pressed_button != Some(MouseButton::Left) || part.is_some() {
+                    return;
+                }
+                s.drag_to(i, &drag_frame, e.position, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                     let at = click.hit(e.position);
+                    if e.modifiers.shift
+                        && !active
+                        && part.is_none()
+                        && let Some(l) = s.live.as_ref().filter(|l| l.part.is_none())
+                    {
+                        s.span = Some((s.range().start + l.state.anchor, start + at));
+                        cx.notify();
+                        return;
+                    }
+                    s.span = None;
                     if !active {
                         s.edit_part(i, part, false, w, cx);
                     }
@@ -605,6 +829,7 @@ impl Editor {
             );
         if let Some(l) = live {
             let cursor = l.state.cursor;
+            let caret = self.span.is_none();
             let focus = self.focus.clone();
             let entity = cx.entity();
             row = row
@@ -637,7 +862,7 @@ impl Editor {
                                 ElementInputHandler::new(bounds, entity.clone()),
                                 cx,
                             );
-                            if focus.is_focused(w) {
+                            if caret && focus.is_focused(w) {
                                 let p = frame.point(cursor);
                                 w.paint_quad(fill(
                                     Bounds::new(
@@ -647,7 +872,22 @@ impl Editor {
                                     rgb(0x16735d),
                                 ));
                             }
-                            entity.update(cx, |s, _| {
+                            entity.update(cx, |s, cx| {
+                                if std::mem::take(&mut s.follow) && caret {
+                                    let bounds = s.sheet.bounds();
+                                    let y = frame.point(cursor).y;
+                                    let dy = if y < bounds.top() {
+                                        bounds.top() - y + px(12.)
+                                    } else if y + height > bounds.bottom() {
+                                        bounds.bottom() - y - height - px(12.)
+                                    } else {
+                                        px(0.)
+                                    };
+                                    if dy != px(0.) && bounds.size.height > height {
+                                        s.sheet.set_offset(s.sheet.offset() + point(px(0.), dy));
+                                        cx.notify();
+                                    }
+                                }
                                 if let Some(l) = s.live.as_mut() {
                                     l.frame = Some(frame.clone());
                                 }
@@ -687,6 +927,75 @@ impl Editor {
         }
         row
     }
+}
+#[cfg(feature = "layout-test")]
+thread_local! {static SECOND:std::cell::RefCell<Option<Frame>>=Default::default();}
+#[cfg(feature = "layout-test")]
+pub(super) fn continuous_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
+    editor.update(cx, |s, cx| {
+        s.doc = "甲😀乙\r\n\r\n末".into();
+        s.newline = "\r\n";
+        s.saved = s.doc.clone();
+        s.blocks = blocks(&s.doc);
+        s.edit(0, false, w, cx);
+    });
+    w.to_async(cx)
+        .spawn(async move |cx| {
+            for (keys, expected) in [
+                ("right enter", "甲\r\n\r\n😀乙\r\n\r\n末"),
+                ("backspace", "甲😀乙\r\n\r\n末"),
+                ("cmd-right shift-right shift-right x", "甲😀乙x"),
+                ("cmd-z", "甲😀乙\r\n\r\n末"),
+                ("cmd-shift-z", "甲😀乙x"),
+                ("cmd-right enter", "甲😀乙x\r\n\r\n"),
+                ("y", "甲😀乙x\r\n\r\ny"),
+                ("cmd-left left z", "甲😀乙xz\r\n\r\ny"),
+                ("cmd-z cmd-z", "甲😀乙x\r\n\r\n"),
+                ("cmd-a x", "x"),
+                ("cmd-z", "甲😀乙x\r\n\r\n"),
+            ] {
+                for k in keys.split_whitespace() {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(220))
+                        .await;
+                    cx.update(|w, cx| {
+                        w.dispatch_keystroke(Keystroke::parse(k).unwrap(), cx);
+                    })
+                    .unwrap();
+                }
+                cx.update(|_, cx| {
+                    let s = editor.read(cx);
+                    eprintln!("{keys}: {:?}", s.snapshot(cx));
+                    assert_eq!(s.snapshot(cx), expected);
+                    assert_eq!(s.dirty, expected != s.saved);
+                })
+                .unwrap();
+            }
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| s.restore_doc("abc\n\ndef".into(), 0, w, cx));
+            })
+            .unwrap();
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(350))
+                .await;
+            cx.update(|_, cx| {
+                editor.update(cx, |s, cx| {
+                    s.live.as_mut().unwrap().drag = true;
+                    SECOND.with(|target| {
+                        let f = target.borrow();
+                        let f = f.as_ref().unwrap();
+                        let p = f.point(3) + point(px(10.), px(10.));
+                        s.drag_to(1, f, p, cx);
+                    });
+                });
+                let range = editor.read(cx).selected_doc();
+                eprintln!("drag: {range:?}");
+                assert_eq!(range, Some(0..8));
+            })
+            .unwrap();
+            std::process::exit(0);
+        })
+        .detach();
 }
 #[cfg(feature = "layout-test")]
 pub(super) fn smoke(editor: Entity<Editor>, window: &mut Window, cx: &mut App) {
@@ -831,7 +1140,7 @@ mod tests {
         l.insert(None, "zh", true, Some(2..2));
         l.insert(None, "中", false, None);
         assert_eq!(l.text(), "😀中**字**");
-        assert_eq!(l.undo.len(), 1);
+        assert!(l.marked.is_none());
         assert_eq!(l.state.utf16(l.state.cursor), 3);
         assert_eq!(byte(l.text(), 2), 4);
     }

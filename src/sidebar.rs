@@ -157,6 +157,8 @@ impl Editor {
             self.live = None;
             self.raw = false;
             self.doc.clear();
+            self.history = Default::default();
+            self.span = None;
             self.saved.clear();
             self.blocks = blocks("");
             w.focus(&self.focus);

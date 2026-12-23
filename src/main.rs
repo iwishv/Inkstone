@@ -1,8 +1,10 @@
 mod document;
 mod equation;
+mod history;
 mod latex;
 mod live;
 mod pdf;
+mod recovery;
 mod sidebar;
 mod termination;
 mod workspace;
@@ -37,6 +39,11 @@ impl Exit {
     }
 }
 struct Editor {
+    newline: &'static str,
+    sheet: ScrollHandle,
+    follow: bool,
+    history: history::History,
+    span: Option<(usize, usize)>,
     math_cache: std::collections::HashMap<(String, bool), Option<latex::Picture>>,
     busy: bool,
     tree: Option<Tree>,
@@ -54,6 +61,7 @@ struct Editor {
     message: String,
     dirty: bool,
     pending: bool,
+    autosave: recovery::Autosave,
 }
 
 impl Editor {
@@ -106,11 +114,13 @@ impl Editor {
                                     .and_then(|n| s.blocks[n].fields.get(p))
                                     .and_then(|f| f.task)
                                 {
+                                    let before = s.snapshot(cx);
                                     s.doc.replace_range(
                                         offset..offset + 1,
                                         if checked { " " } else { "x" },
                                     );
-                                    s.dirty = s.snapshot(cx) != s.saved;
+                                    s.history.observe(&before, &s.snapshot(cx));
+                                    s.track_changes(s.snapshot(cx) != s.saved, cx);
                                     s.message = if s.dirty {
                                         "尚未保存"
                                     } else {
@@ -148,6 +158,9 @@ impl Editor {
         window.focus(&focus);
         Self {
             tree: Tree::restore(),
+            newline: "\n",
+            sheet: ScrollHandle::new(),
+            follow: false,
             math_cache: Default::default(),
             busy: false,
             visible: true,
@@ -158,11 +171,14 @@ impl Editor {
             doc,
             entry,
             live: None,
+            history: Default::default(),
+            span: None,
             active: None,
             raw: false,
             path: None,
             dirty: false,
             pending: false,
+            autosave: Default::default(),
             message: "点击文字编辑 · ⌘E 切换源码".into(),
         }
     }
@@ -226,7 +242,7 @@ impl Editor {
         let entry = cx.new(|cx| InputState::new(window, cx).auto_grow(1, 40));
         cx.subscribe(&entry, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) && this.active.is_some() {
-                this.dirty = this.snapshot(cx) != this.saved;
+                this.track_changes(this.snapshot(cx) != this.saved, cx);
                 this.message = if this.dirty {
                     "尚未保存"
                 } else {
@@ -262,7 +278,10 @@ impl Editor {
         text
     }
     fn finish(&mut self, cx: &mut Context<Self>) {
-        self.doc = self.snapshot(cx);
+        let next = self.snapshot(cx);
+        self.history.observe(&self.doc, &next);
+        self.doc = next;
+        self.span = None;
         self.live = None;
         self.active = None;
         self.raw = false;
@@ -286,9 +305,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let mut target = self.blocks[index].source.start;
+        self.span = None;
         if self.active.is_some() {
             let old = self.range();
-            if old.end <= target {
+            if old.end <= target && self.active != Some(index) {
                 let len = self
                     .live
                     .as_ref()
@@ -355,7 +375,8 @@ impl Editor {
         if self.pending {
             return;
         }
-        if self.snapshot(cx) == self.saved {
+        if !self.autosave.recovered && self.snapshot(cx) == self.saved {
+            self.autosave.clear();
             exit.finish(window, cx);
             return;
         }
@@ -378,7 +399,10 @@ impl Editor {
                 s.pending = false;
                 match choice {
                     Ok(0) => s.save_then(Some(exit), w, cx),
-                    Ok(2) => exit.finish(w, cx),
+                    Ok(2) => {
+                        s.autosave.clear();
+                        exit.finish(w, cx)
+                    }
                     _ => {}
                 }
             });
@@ -445,6 +469,7 @@ impl Editor {
         let success = result.is_ok();
         match result {
             Ok(()) => {
+                self.autosave.clear();
                 self.saved = text;
                 self.dirty = false;
                 self.path = Some(path);
@@ -494,7 +519,11 @@ impl Editor {
         .detach();
     }
     fn load(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
         if self.dirty {
+            self.pending = true;
             let answer = window.prompt(
                 PromptLevel::Warning,
                 "当前笔记尚未保存",
@@ -503,9 +532,13 @@ impl Editor {
                 cx,
             );
             cx.spawn_in(window, async move |editor, cx| {
-                if let Ok(1) = answer.await {
-                    let _ = editor.update_in(cx, |s, w, cx| s.read_note(path, w, cx));
-                }
+                let choice = answer.await;
+                let _ = editor.update_in(cx, |s, w, cx| {
+                    s.pending = false;
+                    if let Ok(1) = choice {
+                        s.read_note(path, w, cx);
+                    }
+                });
             })
             .detach();
             return;
@@ -515,6 +548,7 @@ impl Editor {
     fn read_note(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match std::fs::read_to_string(&path) {
             Ok(text) => {
+                self.autosave.clear();
                 self.naming = None;
                 if let Some(tree) = &mut self.tree {
                     tree.selected = if path.starts_with(&tree.root) {
@@ -524,6 +558,10 @@ impl Editor {
                     };
                 }
                 self.saved = text.clone();
+                self.newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+                self.sheet.set_offset(point(px(0.), px(0.)));
+                self.history = Default::default();
+                self.span = None;
                 self.live = None;
                 self.active = None;
                 self.raw = false;
@@ -769,7 +807,27 @@ impl Render for Editor {
             if self.raw && i != 0 {
                 continue;
             }
-            if !self.raw && !b.rows.is_empty() {
+            let covered = !self.raw
+                && b.inline.is_none()
+                && self.selected_doc().is_some_and(|r| {
+                    let at = self.block_start(i);
+                    r.start < at + b.source.len() && r.end > at
+                });
+            if covered && self.active != Some(i) {
+                page = page.child(
+                    div()
+                        .w_full()
+                        .flex_shrink_0()
+                        .bg(rgb(0xbfe6da))
+                        .px_3()
+                        .py_2()
+                        .child(self.doc[b.source.clone()].to_owned())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _, w, cx| s.edit(i, false, w, cx)),
+                        ),
+                );
+            } else if !self.raw && !b.rows.is_empty() {
                 page = page.child(table(b, i, Some((self, cx))));
             } else if !self.raw && !b.fields.is_empty() {
                 page = page.child(self.list_view(i, cx));
@@ -804,6 +862,14 @@ impl Render for Editor {
         div()
             .size_full()
             .track_focus(&self.focus)
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _, _, _| {
+                    if let Some(l) = &mut s.live {
+                        l.drag = false;
+                    }
+                }),
+            )
             .when(self.live.as_ref().is_some_and(|l| l.part.is_some()), |d| {
                 d.key_context("InkstoneField")
                     .on_action(cx.listener(|s, _: &NextField, w, cx| s.tab_field(false, w, cx)))
@@ -883,6 +949,7 @@ impl Render for Editor {
                             .min_w_0()
                             .flex_1()
                             .overflow_y_scroll()
+                            .track_scroll(&self.sheet)
                             .child(page),
                     ),
             )
@@ -983,6 +1050,11 @@ fn open_editor(cx: &mut App) {
         },
         |window, cx| {
             let editor = cx.new(|cx| Editor::new(window, cx));
+            editor.update(cx, |s, cx| s.offer_recovery(window, cx));
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_CONTINUOUS_TEST").is_some() {
+                live::continuous_test(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_BLOCK_TEST").is_some() {
                 live::block_test(editor.clone(), window, cx);
