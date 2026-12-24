@@ -22,14 +22,15 @@ fn shift(b: &mut Block, delta: isize) {
     }
 }
 
-// Fast path for an isolated paragraph. Structural changes and reference
-// definitions can alter other blocks and must use the full Markdown parser.
-fn patch(old: &str, next: &str, parsed: &mut [Block]) -> bool {
-    let first = old
-        .bytes()
+fn common_prefix(old: &str, next: &str) -> usize {
+    old.bytes()
         .zip(next.bytes())
         .position(|(a, b)| a != b)
-        .unwrap_or(old.len().min(next.len()));
+        .unwrap_or(old.len().min(next.len()))
+}
+// Fast path for an isolated paragraph. Structural changes and reference
+// definitions can alter other blocks and must use the full Markdown parser.
+fn patch(old: &str, next: &str, parsed: &mut [Block], first: usize) -> bool {
     let i = parsed.partition_point(|b| b.source.end < first);
     let Some(b) = parsed.get(i) else { return false };
     let r = b.source.clone();
@@ -77,9 +78,20 @@ impl Editor {
         if self.doc == next {
             return;
         }
-        if !patch(&self.doc, &next, &mut self.blocks) {
-            self.blocks = blocks(&next);
-            self.layout_cache = Default::default();
+        let first = common_prefix(&self.doc, &next);
+        if !patch(&self.doc, &next, &mut self.blocks, first) {
+            let parsed = blocks(&next);
+            // Only carry measurements across matching Markdown boundaries.
+            let unchanged = self
+                .blocks
+                .iter()
+                .zip(&parsed)
+                .take_while(|(a, b)| {
+                    a.source.end <= first && a.source == b.source && a.text == b.text
+                })
+                .count();
+            self.layout_cache.invalidate_from(unchanged);
+            self.blocks = parsed;
         }
         self.doc = next;
         self.formulas.invalidate();
@@ -96,7 +108,7 @@ mod tests {
             let mut parsed = blocks(old);
             let tail = parsed.last().unwrap().inline.clone().unwrap();
             let next = old.replace("文字", value);
-            assert!(patch(old, &next, &mut parsed));
+            assert!(patch(old, &next, &mut parsed, common_prefix(old, &next)));
             assert!(std::rc::Rc::ptr_eq(
                 &tail,
                 parsed.last().unwrap().inline.as_ref().unwrap()
@@ -107,7 +119,12 @@ mod tests {
     #[test]
     fn structural_edits_reparse() {
         for input in ["~~~", "x\n\n新段", "[ref]: url", "- 新项目", ""] {
-            assert!(!patch("abc", input, &mut blocks("abc")));
+            assert!(!patch(
+                "abc",
+                input,
+                &mut blocks("abc"),
+                common_prefix("abc", input)
+            ));
         }
     }
 }

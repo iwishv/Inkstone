@@ -37,6 +37,7 @@ fn byte(s: &str, n: usize) -> usize {
 }
 #[derive(Clone)]
 struct Frame {
+    ghost: Range<usize>,
     layout: TextLayout,
     view: Rc<Projection>,
     height: Pixels,
@@ -44,11 +45,17 @@ struct Frame {
 impl Frame {
     fn hit(&self, p: Point<Pixels>) -> usize {
         let i = self.layout.index_for_position(p).unwrap_or_else(|i| i);
-        self.view.source(i)
+        let offset = i.saturating_sub(self.ghost.start).min(self.ghost.len());
+        self.view.source(i - offset)
     }
     fn point(&self, i: usize) -> Point<Pixels> {
+        let index = self.view.visible(i);
         self.layout
-            .position_for_index(self.view.visible(i))
+            .position_for_index(if index > self.ghost.start {
+                index + self.ghost.len()
+            } else {
+                index
+            })
             .unwrap_or(self.layout.bounds().origin)
     }
 }
@@ -279,6 +286,7 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_ai_hint();
         self.span = None;
         self.active = None;
         self.live = None;
@@ -293,6 +301,7 @@ impl Editor {
                 let n = self.blocks.partition_point(|b| b.source.end < pos);
                 let mut blank = blocks("").remove(0);
                 blank.source = pos..pos;
+                self.layout_cache.invalidate_from(n);
                 self.blocks.insert(n, blank);
                 n
             });
@@ -473,6 +482,7 @@ impl Editor {
         }
     }
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
+        let mut typed = false;
         if let Some(l) = &mut self.live
             && std::mem::take(&mut l.input_changed)
         {
@@ -480,7 +490,9 @@ impl Editor {
             if l.text().contains('$') {
                 self.defer_math(cx);
             }
+            typed = true;
         }
+        self.prediction_changed(typed, cx);
         self.follow = true;
         let current = self.snapshot(cx);
         if self.live.as_ref().is_none_or(|l| l.marked.is_none()) {
@@ -495,6 +507,28 @@ impl Editor {
         .into();
         cx.notify();
     }
+    pub(super) fn accept_hint(&mut self, partial: bool, cx: &mut Context<Self>) {
+        let Some(text) = self
+            .hint()
+            .map(|s| if partial { prediction::piece(s) } else { s })
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        let complete = self.hint() == Some(text.as_str());
+        if let Some(l) = &mut self.live
+            && l.selection().is_empty()
+            && l.marked.is_none()
+            && self.span.is_none()
+        {
+            l.insert(None, &text, false, None);
+            self.changed(cx);
+            if complete {
+                self.cancel_ai_hint();
+            }
+        }
+        cx.notify();
+    }
     pub(super) fn live_key(
         &mut self,
         event: &KeyDownEvent,
@@ -505,6 +539,12 @@ impl Editor {
             return;
         }
         if self.tools.open {
+            return;
+        }
+        if event.keystroke.key == "tab" && self.hint().is_some() {
+            self.accept_hint(event.keystroke.modifiers.shift, cx);
+            cx.stop_propagation();
+            w.prevent_default();
             return;
         }
         if !event.keystroke.modifiers.platform && self.choice_key(&event.keystroke.key, cx) {
@@ -742,7 +782,7 @@ impl EntityInputHandler for Editor {
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(l) = &mut self.live {
-            l.marked = None;
+            l.input_changed |= l.marked.take().is_some();
             self.changed(cx);
         }
     }
@@ -903,17 +943,37 @@ impl Editor {
         };
         let prefs = &self.settings.values;
         let height = px(prefs.height(view.heading));
+        let ghost = live.and_then(|l| self.hint().map(|g| (view.visible(l.cursor()), g)));
+        let ghost_range = ghost.map_or(0..0, |(at, g)| at..at + g.len());
         let build = || {
             let mut label = view.text.clone();
             if label.is_empty() || label.ends_with('\n') {
                 label.push('\u{200b}');
             }
-            let runs = prefs.runs(
-                &label,
-                math_input::highlights(&view, live),
-                view.heading > 0,
-                false,
-            );
+            let mut marks = math_input::highlights(&view, live);
+            if let Some((at, g)) = ghost {
+                label.insert_str(at, g);
+                let mut right = Vec::new();
+                for (r, style) in &mut marks {
+                    if r.start >= at {
+                        r.start += g.len();
+                        r.end += g.len();
+                    } else if r.end > at {
+                        right.push((at + g.len()..r.end + g.len(), style.clone()));
+                        r.end = at;
+                    }
+                }
+                marks.extend(right);
+                marks.push((
+                    ghost_range.clone(),
+                    HighlightStyle {
+                        color: Some(ink::muted().into()),
+                        ..Default::default()
+                    },
+                ));
+                marks.sort_by_key(|(r, _)| r.start);
+            }
+            let runs = prefs.runs(&label, marks, view.heading > 0, false);
             (SharedString::from(label), runs)
         };
         let text = if part.is_none() && !active && self.span.is_none() {
@@ -923,6 +983,7 @@ impl Editor {
             StyledText::new(label).with_runs(runs)
         };
         let frame = Frame {
+            ghost: ghost_range,
             layout: text.layout().clone(),
             view: view.clone(),
             height,
@@ -957,6 +1018,7 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                     let at = click.hit(e.position);
+                    s.cancel_ai_hint();
                     if e.modifiers.shift
                         && !active
                         && part.is_none()

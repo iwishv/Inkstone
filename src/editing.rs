@@ -519,7 +519,13 @@ impl Editor {
                     .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
             );
         }
-        Some(bar)
+        Some(
+            bar.child(
+                button_base("AI")
+                    .text_color(rgb(0xf2f9f6))
+                    .on_click(cx.listener(|s, _, w, cx| s.toggle_ai(true, true, w, cx))),
+            ),
+        )
     }
 }
 fn toggle_button(label: &'static str, on: bool) -> Stateful<Div> {

@@ -1,3 +1,4 @@
+mod agent;
 mod document;
 mod editing;
 mod equation;
@@ -11,6 +12,7 @@ mod latex;
 mod live;
 mod media;
 mod pdf;
+mod prediction;
 mod recovery;
 mod settings;
 mod sidebar;
@@ -31,6 +33,9 @@ actions!(
     inkstone,
     [
         Save,
+        Assistant,
+        AskSelection,
+        RewriteSelection,
         Open,
         Toggle,
         Finish,
@@ -53,7 +58,9 @@ actions!(
         NextTab,
         PrevTab,
         Recent,
-        CompleteMath
+        CompleteMath,
+        AcceptGhost,
+        AcceptPiece
     ]
 );
 #[derive(Clone, Copy)]
@@ -64,6 +71,8 @@ enum Exit {
 }
 
 struct Editor {
+    prediction: prediction::Engine,
+    agent: Option<agent::Agent>,
     settings: settings::Settings,
     formulas: formulas::Book,
     media: media::Media,
@@ -200,6 +209,8 @@ impl Editor {
         window.focus(&focus);
         Self {
             settings,
+            agent: None,
+            prediction: Default::default(),
             tabs: Default::default(),
             formulas: Default::default(),
             media: Default::default(),
@@ -270,6 +281,7 @@ impl Editor {
         text
     }
     fn finish(&mut self, cx: &mut Context<Self>) {
+        self.cancel_ai_hint();
         let next = self.snapshot(cx);
         self.history.observe(&self.doc, &next);
         self.update_document(next);
@@ -852,6 +864,14 @@ impl Render for Editor {
                     }
                 }),
             )
+            .when(
+                self.hint().is_some() && self.focus.is_focused(window),
+                |d| {
+                    d.key_context("GhostSuggestion")
+                        .on_action(cx.listener(|s, _: &AcceptGhost, _, cx| s.accept_hint(false, cx)))
+                        .on_action(cx.listener(|s, _: &AcceptPiece, _, cx| s.accept_hint(true, cx)))
+                },
+            )
             .when(self.proposing() && self.focus.is_focused(window), |d| {
                 d.key_context("MathChoices")
                     .on_action(cx.listener(|s, _: &CompleteMath, _, cx| s.accept_choice(None, cx)))
@@ -870,6 +890,9 @@ impl Render for Editor {
             .bg(ink::paper())
             .text_color(ink::text())
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(|s, _: &Assistant, w, cx| s.toggle_ai(false, false, w, cx)))
+            .on_action(cx.listener(|s, _: &AskSelection, w, cx| s.toggle_ai(true, false, w, cx)))
+            .on_action(cx.listener(|s, _: &RewriteSelection, w, cx| s.toggle_ai(true, true, w, cx)))
             .on_action(cx.listener(|s, _: &Preferences, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|s, _: &CloseNote, w, cx| s.request_exit(Exit::Tab, w, cx)))
             .on_action(cx.listener(|s, _: &NewTab, w, cx| s.new_tab(w, cx)))
@@ -889,8 +912,15 @@ impl Render for Editor {
             .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
             .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
             .on_action(cx.listener(|s, _: &Finish, w, cx| {
+                if s.cancel_ai_hint() && s.focus.is_focused(w) {
+                    cx.notify();
+                    return;
+                }
                 if s.settings.open {
                     s.toggle_settings(w, cx);
+                    return;
+                } else if s.ai_open() {
+                    s.toggle_ai(false, false, w, cx);
                     return;
                 } else if s.cancel_choices() {
                     cx.notify();
@@ -951,6 +981,9 @@ impl Render for Editor {
                                 icons::tool("save", "保存", self.dirty)
                                     .on_click(cx.listener(|s, _, w, cx| s.save(&Save, w, cx))),
                             )
+                            .child(icons::tool("agent", "AI", self.ai_open()).on_click(
+                                cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx)),
+                            ))
                             .child(
                                 icons::tool("prefs", "设置", self.settings.open)
                                     .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
@@ -964,7 +997,11 @@ impl Render for Editor {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .when(self.visible, |d| d.child(self.sidebar(cx)))
+                    .when(
+                        self.visible
+                            && (!self.ai_open() || window.viewport_size().width >= px(990.)),
+                        |d| d.child(self.sidebar(cx)),
+                    )
                     .child(
                         div()
                             .id("sheet")
@@ -978,7 +1015,8 @@ impl Render for Editor {
                             .overflow_y_scroll()
                             .track_scroll(&self.sheet)
                             .child(page),
-                    ),
+                    )
+                    .when(self.ai_open(), |d| d.child(self.ai_panel(cx))),
             )
             .child(
                 div()
@@ -1001,6 +1039,7 @@ impl Render for Editor {
                     .child(self.statistics(cx)),
             )
             .children(self.toolbar(window, cx))
+            .children(self.inline_review(cx))
             .when(self.settings.open, |d| d.child(self.preferences_panel(cx)))
     }
 }
@@ -1042,8 +1081,13 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-j", Assistant, None),
+            KeyBinding::new("cmd-l", AskSelection, None),
+            KeyBinding::new("cmd-shift-i", RewriteSelection, None),
             KeyBinding::new("cmd-,", Preferences, None),
             KeyBinding::new("tab", CompleteMath, Some("MathChoices")),
+            KeyBinding::new("tab", AcceptGhost, Some("GhostSuggestion")),
+            KeyBinding::new("shift-tab", AcceptPiece, Some("GhostSuggestion")),
             KeyBinding::new("tab", NextField, Some("InkstoneField")),
             KeyBinding::new("shift-tab", PrevField, Some("InkstoneField")),
             KeyBinding::new("cmd-w", CloseNote, None),
@@ -1090,6 +1134,14 @@ fn main() {
                 ],
             },
             Menu {
+                name: "AI".into(),
+                items: vec![
+                    MenuItem::action("AI 助手", Assistant),
+                    MenuItem::action("询问选区", AskSelection),
+                    MenuItem::action("改写选区", RewriteSelection),
+                ],
+            },
+            Menu {
                 name: "编辑".into(),
                 items: vec![
                     MenuItem::action("查找", Find),
@@ -1133,6 +1185,10 @@ fn open_editor(cx: &mut App) {
                 s.resume_session(window, cx);
                 s.offer_recovery(window, cx);
             });
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_AGENT_TEST").is_some() {
+                agent::smoke(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_VIEWPORT_TEST").is_some() {
                 viewport::smoke(editor.clone(), window, cx);
