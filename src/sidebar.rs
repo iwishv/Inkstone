@@ -161,6 +161,9 @@ impl Editor {
         t.expanded.retain(|p| !p.starts_with(&path));
         self.tabs.forget(&path);
         if current {
+            if let Some(ai) = &mut self.agent {
+                ai.reset_document(w, cx);
+            }
             self.tabs.stats = None;
             self.tools.close();
             self.path = None;

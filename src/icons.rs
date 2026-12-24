@@ -5,6 +5,10 @@ use std::borrow::Cow;
 pub struct Icons;
 const PATHS: &[(&str, &str)] = &[
     (
+        "agent",
+        "M10 4Q10 12 2 13Q10 14 10 22Q11 14 19 13Q11 12 10 4Z M19 2V8 M16 5H22",
+    ),
+    (
         "panel",
         "M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4Z M9 4V20 M5 8H6 M5 12H6",
     ),

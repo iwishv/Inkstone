@@ -154,8 +154,12 @@ impl Editor {
         true
     }
     fn activate(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ai) = &mut self.agent {
+            ai.reset_document(w, cx);
+        }
         let t = self.tabs.parked.remove(i);
         self.media = Default::default();
+        self.cancel_ai_hint();
         self.layout_cache = Default::default();
         self.tabs.index = i;
         self.tabs.welcome = false;
@@ -288,6 +292,7 @@ impl Editor {
     }
 
     pub(super) fn discard_tab(&mut self) {
+        self.cancel_ai_hint();
         self.active = None;
         self.raw = false;
         self.live = None;

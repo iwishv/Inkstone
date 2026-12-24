@@ -21,6 +21,11 @@ pub(super) struct Layout {
     text: RefCell<HashMap<usize, CachedText>>,
 }
 impl Layout {
+    pub(super) fn invalidate_from(&mut self, first: usize) {
+        self.heights.truncate(first);
+        self.starts.truncate(first + 1);
+        self.text.get_mut().retain(|&i, _| i < first);
+    }
     pub fn styled(
         &self,
         i: usize,
@@ -84,20 +89,25 @@ impl Layout {
 impl Editor {
     pub(super) fn prepare_layout(&mut self, w: &Window) {
         let prefs = &self.settings.values;
-        let width = (w.viewport_size().width - px(if self.visible { 248. } else { 0. }))
-            .min(px(prefs.width()));
+        let sidebar = self.visible && (!self.ai_open() || w.viewport_size().width >= px(990.));
+        let width = (w.viewport_size().width
+            - px(if sidebar { 248. } else { 0. })
+            - px(if self.ai_open() { 338. } else { 0. }))
+        .min(px(prefs.width()));
         let key = (width, prefs.clone(), self.raw);
         let n = if self.raw { 1 } else { self.blocks.len() };
         let cache = &mut self.layout_cache;
-        if cache.key.as_ref() != Some(&key) || cache.heights.len() != n {
+        if cache.key.as_ref() != Some(&key) {
+            cache.invalidate_from(0);
             cache.key = Some(key);
-            cache.text.get_mut().clear();
             cache.gap = prefs.spacing();
-            cache.heights = self
-                .blocks
-                .iter()
-                .take(n)
-                .map(|b| {
+        }
+        if cache.heights.len() != n {
+            cache.invalidate_from(n);
+            let first = cache.heights.len();
+            cache
+                .heights
+                .extend(self.blocks.iter().take(n).skip(first).map(|b| {
                     let lines = if !b.rows.is_empty() {
                         b.rows.len()
                     } else if !b.fields.is_empty() {
@@ -106,10 +116,9 @@ impl Editor {
                         1
                     };
                     (prefs.height(b.heading) + 16.) * lines as f32 + 180. * b.images.len() as f32
-                })
-                .collect();
-            cache.starts = vec![0.; n + 1];
-            cache.rebuild(0);
+                }));
+            cache.starts.resize(n + 1, 0.);
+            cache.rebuild(first);
         }
         let h = f32::from(w.viewport_size().height);
         let mut y = -f32::from(self.sheet.offset().y) - 32.;
@@ -150,11 +159,22 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for step in 0..5 {
+            let mut before = px(0.);
+            let mut paragraph = 0;
+            for step in 0..10 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(650))
                     .await;
                 cx.update(|w, cx| {
+                    if step == 7 {
+                        w.dispatch_keystroke(Keystroke::parse("cmd-right").unwrap(), cx);
+                        return;
+                    }
+                    if step == 8 {
+                        before = editor.read(cx).sheet.offset().y;
+                        w.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+                        return;
+                    }
                     editor.update(cx, |s, cx| {
                         let rows = s.layout_cache.range.clone();
                         eprintln!("viewport {step} {rows:?} scroll={:?}", s.sheet.offset().y);
@@ -181,7 +201,40 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 s.replace_text_in_range(None, "追加", w, cx);
                                 s.finish(cx);
                             }
-                            _ => assert_eq!(s.doc, format!("追加{}", s.saved)),
+                            4 => {
+                                assert_eq!(s.doc, format!("追加{}", s.saved));
+                                s.doc = format!(
+                                    "{}{}",
+                                    "论文段落".repeat(1400),
+                                    "\n\n正文内容".repeat(180)
+                                );
+                                s.saved = s.doc.clone();
+                                s.blocks = blocks(&s.doc);
+                                s.sheet.set_offset(point(px(0.), px(0.)));
+                            }
+                            5 => {
+                                s.sheet
+                                    .set_offset(point(px(0.), -px(s.layout_cache.starts[90])));
+                            }
+                            6 => {
+                                paragraph =
+                                    s.layout_cache.index(f32::from(-s.sheet.offset().y) + 180.);
+                                s.edit(paragraph, false, w, cx);
+                            }
+                            _ => {
+                                eprintln!(
+                                    "Enter: {paragraph} -> {:?}, focused={}, before={before:?}",
+                                    s.active,
+                                    s.focus.is_focused(w)
+                                );
+                                assert!(s.focus.is_focused(w));
+                                assert_eq!(s.active, Some(paragraph + 1));
+                                assert!((s.sheet.offset().y - before).abs() < px(100.));
+                                s.replace_text_in_range(None, "新增正文", w, cx);
+                                assert!(
+                                    s.snapshot(cx).contains("正文内容\n\n新增正文\n\n正文内容")
+                                );
+                            }
                         }
                         cx.notify();
                     })
