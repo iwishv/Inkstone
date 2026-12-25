@@ -17,7 +17,7 @@ pub(super) struct Tools {
     pub anchor: Option<Point<Pixels>>,
 }
 
-fn pattern(q: &str, regex: bool, case: bool) -> Result<Regex, regex::Error> {
+pub(super) fn pattern(q: &str, regex: bool, case: bool) -> Result<Regex, regex::Error> {
     let p = if regex {
         q.to_owned()
     } else {
@@ -79,6 +79,30 @@ impl Tools {
 }
 
 impl Editor {
+    pub(super) fn locate(
+        &mut self,
+        query: String,
+        regex: bool,
+        case: bool,
+        at: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish(cx);
+        self.tools.regex = regex;
+        self.tools.case_sensitive = case;
+        self.tools.open = true;
+        self.tools.replace = false;
+        self.tools
+            .query
+            .update(cx, |v, cx| v.set_value(query, w, cx));
+        cx.defer_in(w, move |s, _, cx| {
+            if s.tools.open {
+                s.search(at, cx)
+            }
+        });
+        w.focus(&self.focus);
+    }
     pub(super) fn show_search(&mut self, replace: bool, w: &mut Window, cx: &mut Context<Self>) {
         if self.pending {
             return;
@@ -211,6 +235,10 @@ impl Editor {
                         })),
                     )
                     .child(count)
+                    .child(
+                        button("目录")
+                            .on_click(cx.listener(|s, _, w, cx| s.show_library(false, w, cx))),
+                    )
                     .child(button("↑").on_click(cx.listener(|s, _, _, cx| s.step_match(true, cx))))
                     .child(button("↓").on_click(cx.listener(|s, _, _, cx| s.step_match(false, cx))))
                     .child(

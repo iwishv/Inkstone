@@ -9,6 +9,7 @@ mod icons;
 mod incremental;
 mod ink;
 mod latex;
+mod library;
 mod live;
 mod media;
 mod pdf;
@@ -19,6 +20,7 @@ mod shortcuts;
 mod sidebar;
 mod tabs;
 mod termination;
+mod versions;
 mod viewport;
 mod workspace;
 use document::{Block, blocks};
@@ -48,6 +50,8 @@ actions!(
         NextField,
         PrevField,
         Find,
+        FindFolder,
+        Versions,
         Replace,
         FindNext,
         FindPrev,
@@ -72,6 +76,7 @@ enum Exit {
 }
 
 struct Editor {
+    library: library::Panel,
     prediction: prediction::Engine,
     agent: Option<agent::Agent>,
     settings: settings::Settings,
@@ -210,6 +215,7 @@ impl Editor {
         window.focus(&focus);
         Self {
             settings,
+            library: library::Panel::new(window, cx),
             agent: None,
             prediction: Default::default(),
             tabs: Default::default(),
@@ -483,7 +489,7 @@ impl Editor {
             return false;
         }
         let text = self.snapshot(cx);
-        let result = document::save(&path, &text);
+        let result = versions::save(&path, &text, None);
         let success = result.is_ok();
         match result {
             Ok(()) => {
@@ -846,9 +852,11 @@ impl Render for Editor {
             page = page.child(self.layout_cache.spacer(from..total));
         }
         let title_left = px(if window.is_fullscreen() { 4. } else { 88. });
-        let title_width = window.viewport_size().width - title_left
+        let title_width = window.viewport_size().width
+            - title_left
             - px(if window.is_fullscreen() { 20. } else { 8. });
-        let tool = |name, label, selected| icons::tool(name, label, selected, title_width >= px(800.));
+        let tool =
+            |name, label, selected| icons::tool(name, label, selected, title_width >= px(800.));
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -871,7 +879,9 @@ impl Render for Editor {
                 self.hint().is_some() && self.focus.is_focused(window),
                 |d| {
                     d.key_context("GhostSuggestion")
-                        .on_action(cx.listener(|s, _: &AcceptGhost, _, cx| s.accept_hint(false, cx)))
+                        .on_action(
+                            cx.listener(|s, _: &AcceptGhost, _, cx| s.accept_hint(false, cx)),
+                        )
                         .on_action(cx.listener(|s, _: &AcceptPiece, _, cx| s.accept_hint(true, cx)))
                 },
             )
@@ -907,6 +917,8 @@ impl Render for Editor {
             .on_action(cx.listener(Self::sidebar_toggle))
             .on_action(cx.listener(Self::toggle))
             .on_action(cx.listener(|s, _: &Find, w, cx| s.show_search(false, w, cx)))
+            .on_action(cx.listener(|s, _: &FindFolder, w, cx| s.show_library(false, w, cx)))
+            .on_action(cx.listener(|s, _: &Versions, w, cx| s.show_library(true, w, cx)))
             .on_action(cx.listener(|s, _: &Replace, w, cx| s.show_search(true, w, cx)))
             .on_action(cx.listener(|s, _: &FindNext, _, cx| s.step_match(false, cx)))
             .on_action(cx.listener(|s, _: &FindPrev, _, cx| s.step_match(true, cx)))
@@ -915,6 +927,10 @@ impl Render for Editor {
             .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
             .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
             .on_action(cx.listener(|s, _: &Finish, w, cx| {
+                if s.library.open {
+                    s.close_library(w, cx);
+                    return;
+                }
                 if s.cancel_ai_hint() && s.focus.is_focused(w) {
                     cx.notify();
                     return;
@@ -953,10 +969,13 @@ impl Render for Editor {
                             .min_w_0()
                             .gap_1()
                             .when(cfg!(feature = "layout-test"), |bar| {
-                                bar.on_children_prepainted(|items,w,_| {
+                                bar.on_children_prepainted(|items, w, _| {
                                     if std::env::var_os("INKSTONE_TABS_TEST").is_some() {
                                         let right = items.last().unwrap().right();
-                                        assert!(right <= w.viewport_size().width, "tools clipped at {right:?}");
+                                        assert!(
+                                            right <= w.viewport_size().width,
+                                            "tools clipped at {right:?}"
+                                        );
                                     }
                                 })
                             })
@@ -972,12 +991,8 @@ impl Render for Editor {
                                 ),
                             )
                             .child(
-                                tool(
-                                    "code",
-                                    if self.raw { "预览" } else { "源码" },
-                                    self.raw,
-                                )
-                                .on_click(cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx))),
+                                tool("code", if self.raw { "预览" } else { "源码" }, self.raw)
+                                    .on_click(cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx))),
                             )
                             .child(
                                 tool("folder", "打开", false)
@@ -1042,11 +1057,22 @@ impl Render for Editor {
                             .truncate()
                             .child(self.message.clone()),
                     )
+                    .when(self.path.is_some(), |d| {
+                        d.child(
+                            button("历史")
+                                .py_0()
+                                .text_xs()
+                                .on_click(cx.listener(|s, _, w, cx| s.show_library(true, w, cx))),
+                        )
+                    })
                     .child(self.statistics(cx)),
             )
             .children(self.toolbar(window, cx))
             .children(self.inline_review(cx))
             .when(self.settings.open, |d| d.child(self.preferences_panel(cx)))
+            .when(self.library.open, |d| {
+                d.child(self.library_panel(window, cx))
+            })
     }
 }
 fn set_dock_icon() {
@@ -1106,6 +1132,8 @@ fn main() {
             KeyBinding::new("cmd-shift-o", Folder, None),
             KeyBinding::new("cmd-shift-b", Sidebar, None),
             KeyBinding::new("cmd-f", Find, None),
+            KeyBinding::new("cmd-shift-f", FindFolder, None),
+            KeyBinding::new("cmd-shift-h", Versions, None),
             KeyBinding::new("cmd-alt-f", Replace, None),
             KeyBinding::new("cmd-g", FindNext, None),
             KeyBinding::new("cmd-shift-g", FindPrev, None),
@@ -1130,6 +1158,7 @@ fn main() {
                     MenuItem::action("最近打开", Recent),
                     MenuItem::action("打开目录…", Folder),
                     MenuItem::action("保存", Save),
+                    MenuItem::action("版本历史", Versions),
                     MenuItem::separator(),
                     MenuItem::action("上一标签", PrevTab),
                     MenuItem::action("下一标签", NextTab),
@@ -1148,6 +1177,7 @@ fn main() {
                 name: "编辑".into(),
                 items: vec![
                     MenuItem::action("查找", Find),
+                    MenuItem::action("目录搜索与替换", FindFolder),
                     MenuItem::action("查找与替换", Replace),
                     MenuItem::action("下一处", FindNext),
                     MenuItem::action("上一处", FindPrev),
@@ -1188,6 +1218,10 @@ fn open_editor(cx: &mut App) {
                 s.resume_session(window, cx);
                 s.offer_recovery(window, cx);
             });
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_LIBRARY_TEST").is_some() {
+                library::smoke(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_AGENT_TEST").is_some() {
                 agent::smoke(editor.clone(), window, cx);

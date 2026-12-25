@@ -197,6 +197,8 @@ pub fn validate(key: &str, index: usize, v: &settings::Values) -> Result<(), Str
             | "cmd-shift-o"
             | "cmd-shift-b"
             | "cmd-f"
+            | "cmd-shift-f"
+            | "cmd-shift-h"
             | "alt-cmd-f"
             | "cmd-g"
             | "cmd-shift-g"
