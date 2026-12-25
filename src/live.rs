@@ -541,6 +541,11 @@ impl Editor {
         if self.tools.open {
             return;
         }
+        if self.format_key(&event.keystroke, w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if event.keystroke.key == "tab" && self.hint().is_some() {
             self.accept_hint(event.keystroke.modifiers.shift, cx);
             cx.stop_propagation();

@@ -50,6 +50,7 @@ pub(super) struct Values {
     paper: Paper,
     pub fonts: [String; 3],
     metrics: [i32; 4],
+    pub shortcuts: std::collections::BTreeMap<String, String>,
 }
 impl Default for Values {
     fn default() -> Self {
@@ -58,6 +59,7 @@ impl Default for Values {
             paper: Paper::default(),
             fonts: ["PingFang SC".into(), ".SystemUIFont".into(), "Menlo".into()],
             metrics: [17, 175, 12, 820],
+            shortcuts: Default::default(),
         }
     }
 }
@@ -207,6 +209,9 @@ pub(super) struct Settings {
     names: Vec<String>,
     file: Option<PathBuf>,
     picker: Option<usize>,
+    keys_open: bool,
+    recording: Option<usize>,
+    key_notice: Option<String>,
     query: Entity<InputState>,
     focus: FocusHandle,
     error: Option<String>,
@@ -233,6 +238,20 @@ impl Settings {
             }
         }
         let query = cx.new(|cx| InputState::new(w, cx).placeholder("搜索本机字体"));
+        let editor = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, w, cx| {
+            let Some(editor) = editor.upgrade() else {
+                return;
+            };
+            let settings = &editor.read(cx).settings;
+            if settings.recording.is_none() || !settings.focus.is_focused(w) {
+                return;
+            }
+            cx.stop_propagation();
+            w.prevent_default();
+            editor.update(cx, |s, cx| s.record_key(&event.keystroke, w, cx));
+        })
+        .detach();
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         let s = Self {
@@ -241,6 +260,9 @@ impl Settings {
             names: Vec::new(),
             file,
             picker: None,
+            keys_open: false,
+            recording: None,
+            key_notice: None,
             query,
             focus: cx.focus_handle(),
             error: None,
@@ -280,6 +302,9 @@ impl Editor {
         }
         self.settings.open = !self.settings.open;
         self.settings.picker = None;
+        self.settings.keys_open = false;
+        self.settings.recording = None;
+        self.settings.key_notice = None;
         if self.settings.open {
             if self.settings.names.is_empty() {
                 let mut names = cx.text_system().all_font_names();
@@ -308,6 +333,123 @@ impl Editor {
         s.picker = None;
         w.focus(&s.focus);
         cx.notify();
+    }
+    fn record_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(i) = self.settings.recording else {
+            return;
+        };
+        if k.key == "escape" {
+            self.settings.recording = None;
+            self.settings.key_notice = None;
+        } else {
+            let key = shortcuts::chord(k);
+            match shortcuts::validate(&key, i, &self.settings.values) {
+                Err(e) => self.settings.key_notice = Some(e),
+                Ok(()) => {
+                    let binding = &shortcuts::KEYS[i];
+                    self.settings
+                        .values
+                        .shortcuts
+                        .insert(binding.id.into(), key);
+                    self.settings.recording = None;
+                    self.settings.key_notice = None;
+                    self.apply_settings(w, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+    fn shortcut_panel(&self, cx: &mut Context<Self>) -> Div {
+        let s = &self.settings;
+        let mut list = div()
+            .id("shortcut-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
+        for (i, b) in shortcuts::KEYS.iter().enumerate() {
+            if let Some(label) = match b.id {
+                "h1" => Some("标题与正文"),
+                "bold" => Some("行内格式"),
+                "quote" => Some("引用与列表"),
+                _ => None,
+            } {
+                list = list.child(section(label));
+            }
+            let active = s.recording == Some(i);
+            let key = b.key(&s.values);
+            list = list.child(
+                row().pr_2().child(b.label).child(
+                    div()
+                        .id(("shortcut", i))
+                        .min_w(px(108.))
+                        .py_1()
+                        .px_2()
+                        .text_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .bg(if active {
+                            ink::active()
+                        } else {
+                            ink::sidebar()
+                        })
+                        .text_color(if active || key != b.default {
+                            ink::accent()
+                        } else {
+                            ink::text()
+                        })
+                        .hover(|d| d.bg(ink::hover()))
+                        .child(if active {
+                            "请按组合键…".to_string()
+                        } else {
+                            shortcuts::display(key)
+                        })
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.settings.recording = (!active).then_some(i);
+                            s.settings.key_notice = None;
+                            w.focus(&s.settings.focus);
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(
+                row()
+                    .child(button("‹ 返回").on_click(cx.listener(|s, _, _, cx| {
+                        s.settings.keys_open = false;
+                        s.settings.recording = None;
+                        s.settings.key_notice = None;
+                        cx.notify();
+                    })))
+                    .child("编辑快捷键"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(ink::muted())
+                    .child("点击右侧按键后录入新组合，Esc 取消。"),
+            )
+            .when_some(s.key_notice.clone().or_else(|| s.error.clone()), |d, e| {
+                d.child(div().text_xs().text_color(ink::danger()).child(e))
+            })
+            .child(list)
+            .child(
+                row()
+                    .child(
+                        button("恢复默认快捷键").on_click(cx.listener(|s, _, w, cx| {
+                            s.settings.values.shortcuts.clear();
+                            s.settings.recording = None;
+                            s.settings.key_notice = None;
+                            s.apply_settings(w, cx);
+                        })),
+                    )
+                    .child(div().text_xs().text_color(ink::muted()).child("即时生效")),
+            )
     }
     fn font_list(&self, i: usize, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
@@ -403,6 +545,9 @@ impl Editor {
         if let Some(i) = s.picker {
             return pane.child(self.font_list(i, cx));
         }
+        if s.keys_open {
+            return pane.child(self.shortcut_panel(cx));
+        }
         let mut modes = div().flex().p_1().gap_1().rounded_lg().bg(ink::sidebar());
         for (label, mode) in [
             ("跟随系统", Mode::System),
@@ -454,6 +599,15 @@ impl Editor {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .child(
+                row()
+                    .child("编辑快捷键")
+                    .child(button("自定义  ›").on_click(cx.listener(|s, _, w, cx| {
+                        s.settings.keys_open = true;
+                        w.focus(&s.settings.focus);
+                        cx.notify();
+                    }))),
+            )
             .child(section("外观"))
             .child(modes)
             .child(section("写作背景"))
@@ -614,7 +768,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..8 {
+            for i in 0..19 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(480))
                     .await;
@@ -624,6 +778,22 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     }
                     if i == 5 {
                         w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                    }
+                    if i >= 8 {
+                        let key = [
+                            "cmd-s",
+                            "cmd-2",
+                            "cmd-7",
+                            "escape",
+                            "cmd-1",
+                            "cmd-7",
+                            "cmd-2",
+                            "cmd-0",
+                            "cmd-shift-8",
+                            "cmd-shift-8",
+                            "cmd-z",
+                        ][i - 8];
+                        w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
                     }
                     if i == 2 {
                         w.resize(size(px(640.), px(430.)));
@@ -667,10 +837,27 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 s.settings.values = Values::default();
                                 s.apply_settings(w, cx);
                             }
-                            _ => {
+                            7 => {
                                 assert_eq!(s.snapshot(cx), sample);
                                 assert!(!s.dirty);
+                                s.settings.keys_open = true;
+                                s.settings.recording = Some(0);
+                                cx.notify();
                             }
+                            8 | 9 => assert!(
+                                s.settings.recording == Some(0) && s.settings.key_notice.is_some()
+                            ),
+                            10 => {
+                                assert!(s.settings.recording.is_none());
+                                let saved: Values =
+                                    serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+                                assert_eq!(saved.shortcuts["h1"], "cmd-7");
+                            }
+                            11 | 12 | 15 | 17 => assert_eq!(s.snapshot(cx), sample),
+                            13 => assert!(s.snapshot(cx).contains("\n# 中文")),
+                            14 => assert!(s.snapshot(cx).contains("\n## 中文")),
+                            16 | 18 => assert!(s.snapshot(cx).contains("\n- 中文")),
+                            _ => unreachable!(),
                         }
                     })
                 })
