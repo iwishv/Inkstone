@@ -1,0 +1,229 @@
+use super::*;
+
+impl Editor {
+    pub(crate) fn preview_block(
+        &self,
+        b: &Block,
+        i: usize,
+        base: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut content = div().w_full().min_w_0();
+        if !b.images.is_empty() {
+            content = content.child(self.image_group(b, base, cx));
+        }
+        if b.images.is_empty() || !b.text.is_empty() {
+            content = content.child(
+                if (!b.maths.is_empty() || !b.references.is_empty()) && b.rows.is_empty() {
+                    self.math_paragraph(b, i, base, cx)
+                } else {
+                    paragraph(b, i, &self.settings.values)
+                },
+            );
+        }
+        content
+    }
+    pub(super) fn list_view(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let b = &self.blocks[i];
+        let mut list = div().w_full().min_w_0().flex_shrink_0();
+        for (p, f) in b.fields.iter().enumerate() {
+            let mark = f.bullet.as_deref().unwrap_or("-");
+            let mut line = div()
+                .w_full()
+                .flex()
+                .items_start()
+                .pl(px(12. + 20. * f.level.min(8) as f32));
+            if let Some(at) = f.task {
+                let checked = self.doc.as_bytes()[at] != b' ';
+                line = line.child(
+                    div()
+                        .cursor_pointer()
+                        .py_2()
+                        .text_color(ink::accent())
+                        .child(if checked { "☑" } else { "☐" })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _, w, cx| {
+                                s.edit_part(i, Some(p), false, w, cx);
+                                if let Some(offset) = s
+                                    .active
+                                    .and_then(|n| s.blocks[n].fields.get(p))
+                                    .and_then(|f| f.task)
+                                {
+                                    let before = s.snapshot(cx);
+                                    s.doc.replace_range(
+                                        offset..offset + 1,
+                                        if checked { " " } else { "x" },
+                                    );
+                                    s.history.observe(&before, &s.snapshot(cx));
+                                    s.track_changes(s.snapshot(cx) != s.saved, cx);
+                                    s.message = if s.dirty {
+                                        "尚未保存"
+                                    } else {
+                                        "没有更改"
+                                    }
+                                    .into();
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                );
+            } else {
+                line = line.child(div().py_2().text_color(ink::accent()).child(
+                    if mark.len() == 1 {
+                        "•".to_owned()
+                    } else {
+                        mark.to_owned()
+                    },
+                ));
+            }
+            list = list.child(line.child(div().flex_1().min_w_0().child(self.field_view(
+                i,
+                Some(p),
+                cx,
+            ))));
+        }
+        list
+    }
+}
+pub(crate) fn styled(block: &Block, part: Range<usize>, prefs: &settings::Values) -> StyledText {
+    prefs.text(
+        block.text[part.clone()].to_owned(),
+        block
+            .spans
+            .iter()
+            .filter(|(range, _, _)| range.start >= part.start && range.end <= part.end)
+            .map(|(range, b, i)| {
+                (
+                    range.start - part.start..range.end - part.start,
+                    HighlightStyle {
+                        font_weight: b.then_some(FontWeight::BOLD),
+                        font_style: i.then_some(FontStyle::Italic),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
+        block.heading > 0,
+        block.code,
+    )
+}
+pub(super) fn table(
+    block: &Block,
+    index: usize,
+    mut editor: Option<(&Editor, &mut Context<Editor>)>,
+    prefs: &settings::Values,
+) -> Div {
+    use pulldown_cmark::Alignment;
+    let widths: Vec<_> = (0..block.align.len())
+        .map(|i| {
+            let max = block
+                .rows
+                .iter()
+                .filter_map(|row| row.get(i))
+                .map(|r| {
+                    block.text[r.clone()]
+                        .chars()
+                        .map(|c| if c.is_ascii() { 8 } else { 15 })
+                        .sum::<usize>()
+                })
+                .max()
+                .unwrap_or(0);
+            (max + 28).clamp(70, 260) as f32
+        })
+        .collect();
+    let mut grid = div()
+        .w_full()
+        .min_w(px(widths.iter().sum::<f32>() + 2.))
+        .border_1()
+        .border_color(ink::line())
+        .rounded_md()
+        .overflow_hidden()
+        .text_size(px((prefs.size() - 2.).max(12.)))
+        .line_height(px(prefs.height(0)));
+    for (n, row) in block.rows.iter().enumerate() {
+        let mut line = div()
+            .flex()
+            .w_full()
+            .when(n == 0, |d| d.bg(ink::code()).font_weight(FontWeight::BOLD))
+            .when(n > 0, |d| d.border_t_1().border_color(ink::line()))
+            .when(n > 0 && n % 2 == 0, |d| d.bg(ink::current()));
+        for (i, range) in row.iter().enumerate() {
+            let p = n * widths.len() + i;
+            let mut cell = div()
+                .w(px(widths[i]))
+                .flex_grow()
+                .flex_shrink_0()
+                .when(i > 0, |d| d.border_l_1().border_color(ink::line()))
+                .when(block.align[i] == Alignment::Center, |d| d.text_center())
+                .when(block.align[i] == Alignment::Right, |d| d.text_right());
+            if let Some((s, cx)) = editor.as_mut()
+                && block.fields.get(p).is_some_and(|f| f.editable)
+            {
+                cell = cell.child(s.field_view(index, Some(p), cx));
+            } else {
+                cell = cell
+                    .px_3()
+                    .py_2()
+                    .child(styled(block, range.clone(), prefs));
+            }
+            if let Some((_, cx)) = editor.as_mut() {
+                use gpui_component::menu::ContextMenuExt;
+                let entity = cx.weak_entity();
+                let shape = (block.rows.len(), block.align.len());
+                let alignment = block.align[i];
+                line = line.child(
+                    div()
+                        .id(("table-cell", p))
+                        .w(px(widths[i]))
+                        .flex_grow()
+                        .flex_shrink_0()
+                        .child(cell.w_full().context_menu(move |m, _, _| {
+                            grid::menu(m, entity.clone(), index, n, i, shape, alignment)
+                        })),
+                );
+            } else {
+                line = line.child(cell);
+            }
+        }
+        grid = grid.child(line);
+    }
+    div().w_full().min_w_0().child(
+        div()
+            .id(("grid", index))
+            .w_full()
+            .overflow_x_scroll()
+            .child(grid),
+    )
+}
+fn paragraph(block: &Block, index: usize, prefs: &settings::Values) -> Div {
+    if let Some(items) = &block.equation {
+        return equation::draw(items, index);
+    }
+    if !block.rows.is_empty() {
+        return table(block, index, None, prefs);
+    }
+    let text = styled(block, 0..block.text.len(), prefs);
+    div()
+        .w_full()
+        .min_h(px(40.))
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .when(block.heading > 0, |d| {
+            d.font_weight(FontWeight::BOLD)
+                .text_size(px(prefs.heading(block.heading)))
+                .line_height(px(prefs.height(block.heading)))
+        })
+        .when(block.code, |d| {
+            d.bg(ink::code())
+                .font_family(prefs.fonts[2].clone())
+                .text_size(px(prefs.size() - 1.))
+                .p_4()
+        })
+        .when(block.centered, |d| d.text_center())
+        .when(block.formula, |d| {
+            d.text_center().text_size(px(24.)).text_color(ink::accent())
+        })
+        .child(text)
+}

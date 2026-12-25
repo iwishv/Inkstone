@@ -1,0 +1,432 @@
+use super::*;
+
+fn font_label(name: &str) -> &str {
+    if name == ".SystemUIFont" {
+        "系统字体"
+    } else {
+        name
+    }
+}
+fn section(s: &'static str) -> Div {
+    div()
+        .mt_3()
+        .mb_1()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(ink::muted())
+        .child(s)
+}
+fn row() -> Div {
+    div().flex().items_center().justify_between().gap_2().py_1()
+}
+impl Editor {
+    pub(crate) fn toggle_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
+        self.settings.open = !self.settings.open;
+        self.settings.picker = None;
+        self.settings.keys_open = false;
+        self.settings.recording = None;
+        self.settings.key_notice = None;
+        if self.settings.open {
+            if self.settings.names.is_empty() {
+                let mut names = cx.text_system().all_font_names();
+                names.retain(|n| !n.starts_with('.') || n == ".SystemUIFont");
+                names.sort_by_cached_key(|n| n.to_lowercase());
+                self.settings.values.normalize(&names);
+                self.settings.names = names;
+            }
+            w.focus(&self.settings.focus);
+        } else if self.active.is_some() && self.live.is_none() {
+            self.entry.update(cx, |field, cx| field.focus(w, cx));
+        } else {
+            w.focus(&self.focus);
+        }
+        cx.notify();
+    }
+    pub(super) fn apply_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let s = &mut self.settings;
+        s.values.normalize(&s.names);
+        s.apply_theme(w, cx);
+        s.error = s
+            .file
+            .as_ref()
+            .and_then(|file| s.values.save(file).err())
+            .map(|e| format!("设置未保存：{e}"));
+        s.picker = None;
+        w.focus(&s.focus);
+        cx.notify();
+    }
+    pub(super) fn record_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(i) = self.settings.recording else {
+            return;
+        };
+        if k.key == "escape" {
+            self.settings.recording = None;
+            self.settings.key_notice = None;
+        } else {
+            let key = shortcuts::chord(k);
+            match shortcuts::validate(&key, i, &self.settings.values) {
+                Err(e) => self.settings.key_notice = Some(e),
+                Ok(()) => {
+                    let binding = &shortcuts::KEYS[i];
+                    self.settings
+                        .values
+                        .shortcuts
+                        .insert(binding.id.into(), key);
+                    self.settings.recording = None;
+                    self.settings.key_notice = None;
+                    self.apply_settings(w, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+    fn shortcut_panel(&self, cx: &mut Context<Self>) -> Div {
+        let s = &self.settings;
+        let mut list = div()
+            .id("shortcut-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
+        for (i, b) in shortcuts::KEYS.iter().enumerate() {
+            if let Some(label) = match b.id {
+                "h1" => Some("标题与正文"),
+                "bold" => Some("行内格式"),
+                "quote" => Some("引用与列表"),
+                _ => None,
+            } {
+                list = list.child(section(label));
+            }
+            let active = s.recording == Some(i);
+            let key = b.key(&s.values);
+            list = list.child(
+                row().pr_2().child(b.label).child(
+                    div()
+                        .id(("shortcut", i))
+                        .min_w(px(108.))
+                        .py_1()
+                        .px_2()
+                        .text_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .bg(if active {
+                            ink::active()
+                        } else {
+                            ink::sidebar()
+                        })
+                        .text_color(if active || key != b.default {
+                            ink::accent()
+                        } else {
+                            ink::text()
+                        })
+                        .hover(|d| d.bg(ink::hover()))
+                        .child(if active {
+                            "请按组合键…".to_string()
+                        } else {
+                            shortcuts::display(key)
+                        })
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.settings.recording = (!active).then_some(i);
+                            s.settings.key_notice = None;
+                            w.focus(&s.settings.focus);
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(
+                row()
+                    .child(button("‹ 返回").on_click(cx.listener(|s, _, _, cx| {
+                        s.settings.keys_open = false;
+                        s.settings.recording = None;
+                        s.settings.key_notice = None;
+                        cx.notify();
+                    })))
+                    .child("编辑快捷键"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(ink::muted())
+                    .child("点击右侧按键后录入新组合，Esc 取消。"),
+            )
+            .when_some(s.key_notice.clone().or_else(|| s.error.clone()), |d, e| {
+                d.child(div().text_xs().text_color(ink::danger()).child(e))
+            })
+            .child(list)
+            .child(
+                row()
+                    .child(
+                        button("恢复默认快捷键").on_click(cx.listener(|s, _, w, cx| {
+                            s.settings.values.shortcuts.clear();
+                            s.settings.recording = None;
+                            s.settings.key_notice = None;
+                            s.apply_settings(w, cx);
+                        })),
+                    )
+                    .child(div().text_xs().text_color(ink::muted()).child("即时生效")),
+            )
+    }
+    fn font_list(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let s = &self.settings;
+        let q = s.query.read(cx).value().to_lowercase();
+        let mut list = div()
+            .id(("font-list", i))
+            .min_h_0()
+            .flex_1()
+            .overflow_y_scroll();
+        let mut any = false;
+        for (idx, name) in s.names.iter().enumerate() {
+            if !font_label(name).to_lowercase().contains(q.trim()) {
+                continue;
+            }
+            any = true;
+            let selected = s.values.fonts[i] == *name;
+            list = list.child(
+                div()
+                    .id(("font", idx))
+                    .cursor_pointer()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .truncate()
+                    .when(selected, |d| d.bg(ink::active()).text_color(ink::accent()))
+                    .hover(|d| d.bg(ink::hover()))
+                    .child(font_label(name).to_owned())
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.settings.values.fonts[i] = s.settings.names[idx].clone();
+                        s.apply_settings(w, cx);
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .min_h_0()
+            .flex_1()
+            .child(
+                row()
+                    .child(button("‹ 返回").on_click(cx.listener(|s, _, w, cx| {
+                        s.settings.picker = None;
+                        w.focus(&s.settings.focus);
+                        cx.notify();
+                    })))
+                    .child(ROLES[i]),
+            )
+            .child(Input::new(&s.query))
+            .child(list.when(!any, |d| {
+                d.child(
+                    div()
+                        .p_3()
+                        .text_color(ink::muted())
+                        .child("未找到匹配的字体"),
+                )
+            }))
+    }
+
+    pub(crate) fn preferences_panel(&self, cx: &mut Context<Self>) -> Div {
+        let s = &self.settings;
+        let v = &s.values;
+        let top = row()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("设置"),
+            )
+            .child(
+                button("完成")
+                    .bg(ink::active())
+                    .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
+            );
+        let pane = div()
+            .absolute()
+            .right_0()
+            .top(px(TITLE_HEIGHT))
+            .bottom_0()
+            .w(px(344.))
+            .occlude()
+            .track_focus(&s.focus)
+            .flex()
+            .flex_col()
+            .p_4()
+            .text_sm()
+            .bg(ink::paper())
+            .text_color(ink::text())
+            .border_l_1()
+            .border_color(ink::line())
+            .shadow_lg()
+            .child(top);
+        if let Some(i) = s.picker {
+            return pane.child(self.font_list(i, cx));
+        }
+        if s.keys_open {
+            return pane.child(self.shortcut_panel(cx));
+        }
+        let mut modes = div().flex().p_1().gap_1().rounded_lg().bg(ink::sidebar());
+        for (label, mode) in [
+            ("跟随系统", Mode::System),
+            ("浅色", Mode::Light),
+            ("深色", Mode::Dark),
+        ] {
+            modes = modes.child(
+                button(label)
+                    .flex_1()
+                    .text_center()
+                    .when(v.mode == mode, |d| {
+                        d.bg(ink::active()).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.settings.values.mode = mode;
+                        s.apply_settings(w, cx);
+                    })),
+            );
+        }
+        let mut papers = div().flex().gap_2();
+        for (label, paper) in [
+            ("暖白", Paper::Ivory),
+            ("雾绿", Paper::Mist),
+            ("经典", Paper::Classic),
+        ] {
+            let selected = v.paper == paper;
+            papers = papers.child(
+                div()
+                    .id(label)
+                    .flex_1()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(paper.color())
+                    .border_1()
+                    .border_color(if selected { ink::accent() } else { ink::line() })
+                    .text_center()
+                    .text_color(if selected { ink::accent() } else { ink::text() })
+                    .hover(|d| d.border_color(ink::accent()))
+                    .child(label)
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.settings.values.paper = paper;
+                        s.apply_settings(w, cx);
+                    })),
+            );
+        }
+        let mut body = div()
+            .id("preferences-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                row()
+                    .child("编辑快捷键")
+                    .child(button("自定义  ›").on_click(cx.listener(|s, _, w, cx| {
+                        s.settings.keys_open = true;
+                        w.focus(&s.settings.focus);
+                        cx.notify();
+                    }))),
+            )
+            .child(section("外观"))
+            .child(modes)
+            .child(section("写作背景"))
+            .child(papers)
+            .child(section("字体"))
+            .child(
+                div()
+                    .rounded_lg()
+                    .p_3()
+                    .bg(v.page_color())
+                    .text_size(px(v.size()))
+                    .line_height(px(v.height(0)))
+                    .child(v.text("墨页 · Inkstone".into(), vec![], false, false))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_family(v.fonts[2].clone())
+                            .text_color(ink::accent())
+                            .child("let page = 1;"),
+                    ),
+            );
+        for (i, label) in ROLES.iter().enumerate() {
+            body = body.child(
+                row().child(*label).child(
+                    div()
+                        .id(("role", i))
+                        .rounded_md()
+                        .hover(|d| d.bg(ink::hover()))
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .max_w(px(208.))
+                        .truncate()
+                        .text_color(ink::accent())
+                        .child(format!("{}  ›", font_label(&v.fonts[i])))
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.settings.picker = Some(i);
+                            s.settings.query.update(cx, |q, cx| {
+                                q.set_value("", w, cx);
+                                q.focus(w, cx);
+                            });
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
+        body = body.child(section("排版"));
+        for (i, (label, min, max, step)) in SCALES.iter().copied().enumerate() {
+            let value = v.metrics[i];
+            let stepper = |symbol: &'static str, delta: i32, cx: &mut Context<Self>| {
+                button(symbol)
+                    .bg(ink::sidebar())
+                    .when(!(min..=max).contains(&(value + delta)), |d| d.opacity(0.4))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.settings.values.metrics[i] += delta;
+                        s.apply_settings(w, cx);
+                    }))
+            };
+            body = body.child(
+                row().id(("setting", i)).child(label).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(stepper("−", -step, cx))
+                        .child(div().w(px(78.)).text_center().child(if i == 1 {
+                            format!("{:.2} 倍", value as f32 / 100.)
+                        } else {
+                            format!("{value} px")
+                        }))
+                        .child(stepper("+", step, cx)),
+                ),
+            );
+        }
+        pane.child(
+            body.child(
+                row()
+                    .mt_3()
+                    .border_t_1()
+                    .border_color(ink::line())
+                    .pt_3()
+                    .child(button("恢复默认值").on_click(cx.listener(|s, _, w, cx| {
+                        s.settings.values = Values::default();
+                        s.apply_settings(w, cx);
+                    })))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(ink::muted())
+                            .child("更改即时生效"),
+                    ),
+            ),
+        )
+        .when_some(s.error.clone(), |d, e| {
+            d.child(div().text_color(ink::danger()).child(e))
+        })
+    }
+}

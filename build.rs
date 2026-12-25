@@ -1,10 +1,10 @@
 fn main() {
     use std::{env, path::PathBuf, process::Command};
-    println!("cargo:rerun-if-changed=src/reader.m");
+    println!("cargo:rerun-if-changed=src/research/reader.m");
     let obj = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("reader.o");
     let mut clang = Command::new("xcrun");
     clang
-        .args(["clang", "-fobjc-arc", "-c", "src/reader.m", "-o"])
+        .args(["clang", "-fobjc-arc", "-c", "src/research/reader.m", "-o"])
         .arg(&obj);
     if env::var_os("CARGO_FEATURE_LAYOUT_TEST").is_some() {
         clang.arg("-DINKSTONE_TEST");

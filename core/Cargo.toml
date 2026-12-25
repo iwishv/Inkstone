@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [lib]
-path = "../src/document.rs"
+path = "../src/document/mod.rs"
 
 [dependencies]
 pulldown-cmark = {version="0.13", default-features=false}
