@@ -1,4 +1,11 @@
 use super::*;
+const NEXUS: usize = 0;
+const NEXUS_SITE: &str = "https://nexusapi.dpdns.org/";
+
+fn nexus_link() -> Stateful<Div> {
+    pill("访问 Nexus ↗", true).on_click(|_, _, cx| cx.open_url(NEXUS_SITE))
+}
+
 fn line() -> Div {
     div().flex().items_center().gap_1().flex_wrap()
 }
@@ -59,6 +66,24 @@ impl Editor {
             )));
         }
         let mut fields = stack().w_full().child(choices);
+        if a.editing == NEXUS {
+            let original =
+                a.base.read(cx).value().trim().trim_end_matches('/') == SERVICES[NEXUS].1;
+            fields = fields.child(
+                stack()
+                    .p_2()
+                    .rounded_md()
+                    .bg(ink::paper())
+                    .text_xs()
+                    .child(line().child(nexus_link()).child("nexusapi.dpdns.org"))
+                    .child(if original {
+                        "登录 Nexus，在模型广场查看模型 ID，在控制台创建 API Key。填入下方后点击「保存并使用」。"
+                    } else {
+                        "当前不是 Nexus 默认地址，请勿在此填入 Nexus 密钥。"
+                    })
+                    .child(div().text_color(ink::muted()).child("使用 Nexus 时，请求和附带的文档内容会经该平台转发。")),
+            );
+        }
         if a.editing == CHATGPT {
             fields = fields.child(bubble(
                 "OpenAI · ChatGPT",
@@ -414,6 +439,22 @@ impl Editor {
                     .text_xs()
                     .text_color(ink::muted())
                     .child("⌘L 询问选区　⌘⇧I 改写选区"),
+            );
+            log = log.child(
+                stack()
+                    .items_center()
+                    .pt_2()
+                    .text_xs()
+                    .text_color(ink::muted())
+                    .child("通过 Nexus 接入多种 AI 模型")
+                    .child(line().justify_center().child(nexus_link()).child(
+                        pill("配置 Nexus", false).on_click(cx.listener(|s, _, w, cx| {
+                            let a = s.ai();
+                            a.menu = None;
+                            a.configure(NEXUS, w, cx);
+                            cx.notify();
+                        })),
+                    )),
             );
         }
         for (i, (q, r)) in a
