@@ -15,6 +15,7 @@ mod pdf;
 mod prediction;
 mod recovery;
 mod settings;
+mod shortcuts;
 mod sidebar;
 mod tabs;
 mod termination;
@@ -1104,9 +1105,6 @@ fn main() {
             KeyBinding::new("cmd-o", Open, None),
             KeyBinding::new("cmd-shift-o", Folder, None),
             KeyBinding::new("cmd-shift-b", Sidebar, None),
-            KeyBinding::new("cmd-b", Bold, None),
-            KeyBinding::new("cmd-i", Italic, None),
-            KeyBinding::new("cmd-k", Link, None),
             KeyBinding::new("cmd-f", Find, None),
             KeyBinding::new("cmd-alt-f", Replace, None),
             KeyBinding::new("cmd-g", FindNext, None),
