@@ -50,7 +50,7 @@ impl Tab {
 pub(super) struct Tabs {
     parked: Vec<Tab>,
     index: usize,
-    recent: Vec<PathBuf>,
+    pub(super) recent: Vec<PathBuf>,
     pub recent_view: bool,
     pub stats: Option<String>,
     last: String,

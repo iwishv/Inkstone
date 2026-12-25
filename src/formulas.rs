@@ -24,6 +24,32 @@ fn tokens() -> &'static Regex {
     TOKENS
         .get_or_init(|| Regex::new(r"\\(?:\\|%)|%[^\n]*|\\(label|eqref)\s*\{([^{}\s]+)\}").unwrap())
 }
+// Only a trailing numeric marker on a display equation is a margin number.
+// Do not interpret ordinary parentheses or an inline expression as a tag.
+fn explicit_number(tex: &str) -> Option<(&str, usize)> {
+    static MARKER: OnceLock<Regex> = OnceLock::new();
+    let pattern = MARKER.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?:\\q{1,2}uad\s*)?",
+            r"(?:\\text\s*\{\s*\(\s*([0-9]+)\s*\)\s*\}|\\tag\s*\{\s*([0-9]+)\s*\})",
+            r"(?:\s*\\label\s*\{[^{}\s]+\})*\s*$"
+        ))
+        .unwrap()
+    });
+    let c = pattern.captures(tex)?;
+    let start = c.get(0)?.start();
+    let body = tex[..start].trim_end();
+    if body.is_empty()
+        || tex[..start].ends_with('\\')
+        || tokens()
+            .find_iter(tex)
+            .any(|m| m.start() < start && m.end() > start)
+    {
+        return None;
+    }
+    Some((body, c.get(1).or_else(|| c.get(2))?.as_str().parse().ok()?))
+}
+
 impl Book {
     pub(super) fn invalidate(&mut self) {
         self.indexed = false;
@@ -42,9 +68,38 @@ impl Book {
         self.wait = None;
         self.previous.clear();
     }
-    fn register(&mut self, offset: usize, block: usize, tex: &str) {
-        let n = self.numbers.len() + 1;
+    fn index_math<'a>(&mut self, offset: usize, block: usize, b: &'a Block, j: usize) -> &'a str {
+        let (range, tex, display) = &b.maths[j];
+        if !display {
+            return tex;
+        }
+        // Adjacent rows can share the final row's handwritten number.
+        // Only suppress an automatic number that would collide with it.
+        if explicit_number(tex).is_none()
+            && let Some((next, next_tex, true)) = b.maths.get(j + 1)
+            && let Some(gap) = b.text.get(range.end..next.start)
+            && gap.trim().is_empty()
+            && gap.contains('\n')
+            && let Some((_, n)) = explicit_number(next_tex)
+            && n == self.next_number()
+        {
+            self.register_labels(tex, n, block);
+            return tex;
+        }
+        self.register(offset, block, tex)
+    }
+    fn next_number(&self) -> usize {
+        self.numbers
+            .last_key_value()
+            .map_or(1, |(_, n)| n.saturating_add(1))
+    }
+    fn register<'a>(&mut self, offset: usize, block: usize, tex: &'a str) -> &'a str {
+        let (body, n) = explicit_number(tex).unwrap_or_else(|| (tex, self.next_number()));
         self.numbers.insert(offset, n);
+        self.register_labels(tex, n, block);
+        body
+    }
+    fn register_labels(&mut self, tex: &str, n: usize, block: usize) {
         if tex.contains(r"\label") {
             for c in tokens().captures_iter(tex) {
                 if c.get(1).is_some_and(|m| m.as_str() == "label") {
@@ -93,11 +148,11 @@ impl Editor {
         }));
     }
     // Source offsets distinguish repeated expressions and remain stable across reflow.
-    fn formula_index(&self) -> Vec<(usize, usize, &str, bool, bool)> {
+    fn formula_index(&self) -> Vec<(usize, usize, &Block, usize, bool)> {
         let mut items = vec![];
         let edit = self.live.as_ref().map(|l| (self.range(), l));
         for (index, b) in self.blocks.iter().enumerate() {
-            for (r, (_, tex, display)) in b.math_sources.iter().zip(&b.maths) {
+            for (j, r) in b.math_sources.iter().enumerate() {
                 let mut at = r.start;
                 if let Some((range, live)) = &edit {
                     if self.active == Some(index) && (live.part.is_none() || range.contains(&at)) {
@@ -107,19 +162,13 @@ impl Editor {
                         at = at - range.len() + live.text().len();
                     }
                 }
-                items.push((at, index, tex.as_str(), *display, false));
+                items.push((at, index, b, j, false));
             }
         }
         if let Some((r, live)) = edit {
             for b in &live.preview {
-                for (span, (_, tex, display)) in b.math_sources.iter().zip(&b.maths) {
-                    items.push((
-                        r.start + span.start,
-                        self.active.unwrap(),
-                        tex.as_str(),
-                        *display,
-                        true,
-                    ));
+                for (j, span) in b.math_sources.iter().enumerate() {
+                    items.push((r.start + span.start, self.active.unwrap(), b, j, true));
                 }
             }
             items.sort_by_key(|v| v.0);
@@ -141,10 +190,9 @@ impl Editor {
             }
         } else {
             let mut book = Book::default();
-            for (at, index, tex, display, editing) in self.formula_index() {
-                if display {
-                    book.register(at, index, tex);
-                }
+            for (at, index, b, j, editing) in self.formula_index() {
+                let display = b.maths[j].2;
+                let tex = book.index_math(at, index, b, j);
                 book.by_block.entry(index).or_default().push((
                     at,
                     tex.to_owned(),
@@ -328,6 +376,14 @@ impl Editor {
                 .or_else(|| self.formulas.previous.get(&at));
             let mut view = if let Some(pic) = pic {
                 pic.draw(at, *display)
+            } else if *display && let Some((body, _)) = explicit_number(tex) {
+                // The full-block fallback still contains the source's handwritten number.
+                let clean = self.formulas.resolve(body);
+                if let Some(items) = document::tex::parse(&clean) {
+                    equation::draw(&items, index)
+                } else {
+                    div().text_color(ink::accent()).child(clean)
+                }
             } else if *display
                 && let Some(items) = &b.equation
                 && !tex.contains(r"\label")
@@ -394,6 +450,8 @@ impl Editor {
                                 }),
                         ),
                 );
+            } else if *display {
+                line = line.child(div().w_full().flex().justify_center().child(view));
             } else {
                 line = line.child(view);
             }
@@ -408,6 +466,52 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::{Book, blocks};
+
+    #[test]
+    fn adjacent_equations_share_trailing_number() {
+        let doc = "$$a\\tag{7}$$\n\n$$x\\label{density}$$\n$$y\\qquad \\text{(8)}$$\n\n$$z$$";
+        let mut book = Book::default();
+        let bs = blocks(doc);
+        assert_eq!(bs[1].maths.len(), 2);
+        for (i, b) in bs.iter().enumerate() {
+            for (j, r) in b.math_sources.iter().enumerate() {
+                book.index_math(r.start, i, b, j);
+            }
+        }
+        assert_eq!(
+            book.numbers.values().copied().collect::<Vec<_>>(),
+            [7, 8, 9]
+        );
+        assert!(!book.numbers.contains_key(&bs[1].math_sources[0].start));
+        assert_eq!(book.numbers[&bs[1].math_sources[1].start], 8);
+        assert_eq!(book.target("density"), Some((8, 1)));
+    }
+
+    #[test]
+    fn paper_numbers_are_only_drawn_in_the_margin() {
+        let mut book = Book::default();
+        let source = r"$$x \qquad \text{(6)}\label{color}$$";
+        let b = &blocks(source)[0];
+        let body = book.register(0, 0, &b.maths[0].1);
+        assert_eq!(book.resolve(body), "x");
+        assert_eq!(book.numbers[&0], 6);
+        assert_eq!(book.target("color"), Some((6, 0)));
+        assert_eq!(book.resolve(r"\eqref{color}"), "(6)");
+        assert_eq!(&source[b.source.clone()], source);
+        book.register(50, 1, "y");
+        assert_eq!(book.numbers[&50], 7);
+        assert_eq!(book.register(70, 2, r"z\tag{10}"), "z");
+        assert_eq!(book.numbers[&70], 10);
+        for expr in [
+            r"f(6)",
+            r"x\text{(6)}+y",
+            r"\text{(6)}",
+            r"x_{\text{(6)}}",
+            r"x % \text{(6)}",
+        ] {
+            assert_eq!(super::explicit_number(expr), None);
+        }
+    }
 
     #[test]
     fn refs_and_numbering() {
@@ -465,7 +569,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..10 {
+            for i in 0..12 {
                 cx.background_executor()
                     .timer(Duration::from_millis(320))
                     .await;
@@ -502,7 +606,22 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             }
                             7 => assert!(s.snapshot(cx).contains(r"\eqref{last}见")),
                             8 => s.finish(cx),
-                            _ => assert_eq!(s.blocks.last().unwrap().references.len(), 2),
+                            9 => {
+                                assert_eq!(s.blocks.last().unwrap().references.len(), 2);
+                                let sample =
+                                    "$$x\\tag{7}$$\n\n$$a$$\n$$b\\qquad \\text{(8)}$$\n\n$$c$$";
+                                s.restore_doc(sample.into(), sample.find("$$a").unwrap(), w, cx);
+                            }
+                            _ => {
+                                assert_eq!(
+                                    s.formulas.numbers.values().copied().collect::<Vec<_>>(),
+                                    [7, 8, 9]
+                                );
+                                if i == 10 {
+                                    assert!(s.live.is_some());
+                                    s.finish(cx);
+                                }
+                            }
                         }
                     })
                 })
