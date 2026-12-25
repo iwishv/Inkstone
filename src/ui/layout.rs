@@ -1,0 +1,406 @@
+use super::*;
+
+use super::preview::table;
+impl Render for Editor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prepare_layout(window);
+        self.schedule_math(cx);
+        let visible = self.layout_cache.range.clone();
+        let total = if self.raw { 1 } else { self.blocks.len() };
+        // Keep the focused input mounted for IME and keyboard events.
+        let pinned = self.active.filter(|i| *i < total && !visible.contains(i));
+        let leading = match pinned.filter(|i| *i < visible.start) {
+            Some(i) => usize::from(i > 0) + 1 + usize::from(i + 1 < visible.start),
+            None => usize::from(visible.start > 0),
+        };
+        let count = visible.len();
+        let prefs = &self.settings.values;
+        let entity = cx.entity();
+        let mut page = div()
+            .w_full()
+            .min_h_full()
+            .bg(prefs.page_color())
+            .max_w(px(prefs.width()))
+            .flex_shrink_0()
+            .p_8()
+            .font_family(prefs.fonts[1].clone())
+            .text_size(px(prefs.size()))
+            .line_height(px(prefs.height(0)))
+            .flex()
+            .flex_col()
+            .gap(px(prefs.spacing()))
+            .on_children_prepainted(move |items, w, cx| {
+                let items = &items[leading..leading + count];
+                entity.update(cx, |s, cx| s.page_layout(items, w, cx));
+                #[cfg(feature = "layout-test")]
+                if std::env::var_os("INKSTONE_LAYOUT_TEST").is_some() {
+                    let width = items[0].size.width;
+                    let viewport = w.viewport_size().width;
+                    eprintln!(
+                        "layout: viewport={viewport:?} content={width:?} rendered={count}/{total}"
+                    );
+                    let expected = (viewport - px(248.)).min(px(820.)) - px(64.);
+                    if (width - expected).abs() > px(2.) {
+                        std::process::exit(1);
+                    }
+                }
+            });
+        let mut from = 0;
+        for i in pinned
+            .filter(|i| *i < visible.start)
+            .into_iter()
+            .chain(visible.clone())
+            .chain(pinned.filter(|i| *i >= visible.end))
+        {
+            if from < i {
+                page = page.child(self.layout_cache.spacer(from..i));
+            }
+            from = i + 1;
+            let b = &self.blocks[i];
+            let covered = !self.raw
+                && b.inline.is_none()
+                && self.selected_doc().is_some_and(|r| {
+                    let at = self.block_start(i);
+                    r.start < at + b.source.len() && r.end > at
+                });
+            if let Some(hit) = self.search_block(i, cx) {
+                page = page.child(hit);
+            } else if covered && self.active != Some(i) {
+                page = page.child(
+                    div()
+                        .w_full()
+                        .flex_shrink_0()
+                        .bg(ink::selection())
+                        .px_3()
+                        .py_2()
+                        .child(self.doc[b.source.clone()].to_owned())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _, w, cx| s.edit(i, false, w, cx)),
+                        ),
+                );
+            } else if !self.raw && !b.rows.is_empty() {
+                page = page.child(table(b, i, Some((self, cx)), prefs));
+            } else if !self.raw && !b.fields.is_empty() {
+                page = page.child(self.list_view(i, cx));
+            } else if !self.raw
+                && ((b.inline.is_some() && b.references.is_empty())
+                    || self.active == Some(i) && self.live.is_some())
+            {
+                page = page.child(self.inline_view(i, cx));
+            } else if self.active == Some(i) || self.raw {
+                page = page.child(
+                    div()
+                        .font_family(prefs.fonts[2].clone())
+                        .child(Input::new(&self.entry)),
+                );
+            } else {
+                let content = self.preview_block(b, i, self.block_start(i), cx);
+                page = page.child(
+                    div()
+                        .id(("paragraph", i))
+                        .min_w_0()
+                        .w_full()
+                        .flex_shrink_0()
+                        .cursor_text()
+                        .rounded_md()
+                        .hover(|d| d.bg(ink::hover()))
+                        .child(content)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _, w, cx| s.edit(i, false, w, cx)),
+                        ),
+                );
+            }
+        }
+        if from < total {
+            page = page.child(self.layout_cache.spacer(from..total));
+        }
+        let title_left = px(if window.is_fullscreen() { 4. } else { 88. });
+        let title_width = window.viewport_size().width
+            - title_left
+            - px(if window.is_fullscreen() { 20. } else { 8. });
+        let tool =
+            |name, label, selected| icons::tool(name, label, selected, title_width >= px(800.));
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(Self::resize_move))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|s, _, w, cx| s.resize_end(w, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _, w, cx| {
+                    s.resize_end(w, cx);
+                    if let Some(l) = &mut s.live {
+                        l.drag = false;
+                        cx.notify();
+                    }
+                }),
+            )
+            .when(
+                self.hint().is_some() && self.focus.is_focused(window),
+                |d| {
+                    d.key_context("GhostSuggestion")
+                        .on_action(
+                            cx.listener(|s, _: &AcceptGhost, _, cx| s.accept_hint(false, cx)),
+                        )
+                        .on_action(cx.listener(|s, _: &AcceptPiece, _, cx| s.accept_hint(true, cx)))
+                },
+            )
+            .when(self.proposing() && self.focus.is_focused(window), |d| {
+                d.key_context("MathChoices")
+                    .on_action(cx.listener(|s, _: &CompleteMath, _, cx| s.accept_choice(None, cx)))
+            })
+            .when(
+                !self.proposing() && self.live.as_ref().is_some_and(|l| l.part.is_some()),
+                |d| {
+                    d.key_context("InkstoneField")
+                        .on_action(cx.listener(|s, _: &NextField, w, cx| s.tab_field(false, w, cx)))
+                        .on_action(cx.listener(|s, _: &PrevField, w, cx| s.tab_field(true, w, cx)))
+                },
+            )
+            .on_key_down(cx.listener(Self::live_key))
+            .flex()
+            .flex_col()
+            .bg(ink::paper())
+            .text_color(ink::text())
+            .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(|s, _: &SplitRight, w, cx| s.open_split(None, 0, w, cx)))
+            .on_action(cx.listener(|s, _: &SplitBelow, w, cx| s.open_split(None, 1, w, cx)))
+            .on_action(cx.listener(|s, _: &Detach, w, cx| s.open_split(None, 2, w, cx)))
+            .on_action(
+                cx.listener(|s, _: &Graph, w, cx| s.navigate(navigator::Mode::Graph, None, w, cx)),
+            )
+            .on_action(cx.listener(|s, _: &Citations, w, cx| s.cite(w, cx)))
+            .on_action(
+                cx.listener(|s, _: &ImportDoi, w, cx| {
+                    s.navigate(navigator::Mode::Doi, None, w, cx)
+                }),
+            )
+            .on_action(cx.listener(|s, _: &Zotero, _, cx| s.import_bib(None, None, cx)))
+            .on_action(cx.listener(|s, _: &Bibliography, w, cx| s.bibliography(w, cx)))
+            .on_action(
+                cx.listener(|s, _: &QuickOpen, w, cx| {
+                    s.navigate(navigator::Mode::Open, None, w, cx)
+                }),
+            )
+            .on_action(cx.listener(|s, _: &NoteLinks, w, cx| {
+                s.navigate(navigator::Mode::Relations, None, w, cx)
+            }))
+            .on_action(cx.listener(|s, _: &Assistant, w, cx| s.toggle_ai(false, false, w, cx)))
+            .on_action(cx.listener(|s, _: &AskSelection, w, cx| s.toggle_ai(true, false, w, cx)))
+            .on_action(cx.listener(|s, _: &RewriteSelection, w, cx| s.toggle_ai(true, true, w, cx)))
+            .on_action(cx.listener(|s, _: &Preferences, w, cx| s.toggle_settings(w, cx)))
+            .on_action(cx.listener(|s, _: &CloseNote, w, cx| s.request_exit(Exit::Tab, w, cx)))
+            .on_action(cx.listener(|s, _: &NewTab, w, cx| s.new_tab(w, cx)))
+            .on_action(cx.listener(|s, _: &NextTab, w, cx| s.cycle(false, w, cx)))
+            .on_action(cx.listener(|s, _: &PrevTab, w, cx| s.cycle(true, w, cx)))
+            .on_action(cx.listener(|s, _: &Recent, w, cx| s.show_recent(w, cx)))
+            .on_action(cx.listener(Self::open))
+            .on_action(cx.listener(Self::folder))
+            .on_action(cx.listener(Self::sidebar_toggle))
+            .on_action(cx.listener(Self::toggle))
+            .on_action(cx.listener(|s, _: &Find, w, cx| s.show_search(false, w, cx)))
+            .on_action(cx.listener(|s, _: &FindFolder, w, cx| s.show_library(false, w, cx)))
+            .on_action(cx.listener(|s, _: &Versions, w, cx| s.show_library(true, w, cx)))
+            .on_action(cx.listener(|s, _: &Replace, w, cx| s.show_search(true, w, cx)))
+            .on_action(cx.listener(|s, _: &FindNext, _, cx| s.step_match(false, cx)))
+            .on_action(cx.listener(|s, _: &FindPrev, _, cx| s.step_match(true, cx)))
+            .on_action(cx.listener(|s, _: &Outline, w, cx| s.show_outline(true, w, cx)))
+            .on_action(cx.listener(|s, _: &Bold, w, cx| s.format_selection("**", w, cx)))
+            .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
+            .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
+            .on_action(cx.listener(|s, _: &Finish, w, cx| {
+                if s.nav.mode.is_some() {
+                    s.close_nav(w, cx);
+                    return;
+                }
+                if s.library.open {
+                    s.close_library(w, cx);
+                    return;
+                }
+                if s.cancel_ai_hint() && s.focus.is_focused(w) {
+                    cx.notify();
+                    return;
+                }
+                if s.settings.open {
+                    s.toggle_settings(w, cx);
+                    return;
+                } else if s.ai_open() {
+                    s.toggle_ai(false, false, w, cx);
+                    return;
+                } else if s.cancel_choices() {
+                    cx.notify();
+                } else if s.tools.open {
+                    s.tools.close();
+                    cx.notify();
+                } else if s.naming.take().is_none() {
+                    s.finish(cx);
+                } else {
+                    cx.notify();
+                }
+                w.focus(&s.focus);
+            }))
+            .child(
+                TitleBar::new()
+                    .h(px(TITLE_HEIGHT))
+                    .pl(title_left)
+                    .pr_2()
+                    .bg(ink::paper())
+                    .border_color(ink::line())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .max_w(title_width)
+                            .min_w_0()
+                            .gap_1()
+                            .when(cfg!(feature = "layout-test"), |bar| {
+                                bar.on_children_prepainted(|items, w, _| {
+                                    if std::env::var_os("INKSTONE_TABS_TEST").is_some() {
+                                        let right = items.last().unwrap().right();
+                                        assert!(
+                                            right <= w.viewport_size().width,
+                                            "tools clipped at {right:?}"
+                                        );
+                                    }
+                                })
+                            })
+                            .child(tool("panel", "目录", self.visible).on_click(
+                                cx.listener(|s, _, w, cx| s.sidebar_toggle(&Sidebar, w, cx)),
+                            ))
+                            .child(self.tab_strip(cx))
+                            // Keep a draggable area even when tabs overflow.
+                            .child(div().w(px(28.)).h(px(30.)).flex_shrink_0())
+                            .child(
+                                tool("search", "查找", self.tools.open).on_click(
+                                    cx.listener(|s, _, w, cx| s.show_search(false, w, cx)),
+                                ),
+                            )
+                            .child(
+                                tool("code", if self.raw { "预览" } else { "源码" }, self.raw)
+                                    .on_click(cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx))),
+                            )
+                            .child(
+                                tool("folder", "打开", false)
+                                    .on_click(cx.listener(|s, _, w, cx| s.open(&Open, w, cx))),
+                            )
+                            .child(
+                                tool("save", "保存", self.dirty)
+                                    .on_click(cx.listener(|s, _, w, cx| s.save(&Save, w, cx))),
+                            )
+                            .child(tool("agent", "AI", self.ai_open()).on_click(
+                                cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx)),
+                            ))
+                            .child(
+                                tool("prefs", "设置", self.settings.open)
+                                    .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
+                            ),
+                    ),
+            )
+            .when(self.tools.open, |d| d.child(self.search_bar(cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(
+                        self.visible
+                            && (!self.ai_open() || window.viewport_size().width >= px(990.)),
+                        |d| d.child(self.sidebar(cx)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .when(self.split.as_ref().is_some_and(|p| p.below), |d| {
+                                d.flex_col()
+                            })
+                            .child(
+                                div()
+                                    .id("sheet")
+                                    .min_h_0()
+                                    .on_drop(cx.listener(|s, t: &tabs::DragTab, w, cx| {
+                                        let pos = w.mouse_position();
+                                        let below = pos.y > w.viewport_size().height * 0.72;
+                                        s.open_split(Some(t.0), usize::from(below), w, cx);
+                                    }))
+                                    .bg(prefs.margin_color())
+                                    .on_drop(cx.listener(Self::drop_images))
+                                    .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(ink::active()))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.sheet)
+                                    .child(page),
+                            )
+                            .when_some(self.split.as_ref(), |d, p| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .min_w_0()
+                                        .border_1()
+                                        .border_color(ink::line())
+                                        .child(p.pane.clone()),
+                                )
+                            }),
+                    )
+                    .when(self.reader.is_some(), |d| {
+                        d.child(self.pdf_panel(window, cx))
+                    })
+                    .when(self.ai_open(), |d| d.child(self.ai_panel(cx))),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(ink::muted())
+                    .border_t_1()
+                    .border_color(ink::line())
+                    .px_4()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.message.clone()),
+                    )
+                    .when(self.path.is_some(), |d| {
+                        d.child(
+                            button("历史")
+                                .py_0()
+                                .text_xs()
+                                .on_click(cx.listener(|s, _, w, cx| s.show_library(true, w, cx))),
+                        )
+                    })
+                    .when(self.path.is_some() && self.tree.is_some(), |d| {
+                        d.child(button("链接").py_0().text_xs().on_click(cx.listener(
+                            |s, _, w, cx| s.navigate(navigator::Mode::Relations, None, w, cx),
+                        )))
+                    })
+                    .child(self.statistics(cx)),
+            )
+            .children(self.toolbar(window, cx))
+            .children(self.inline_review(cx))
+            .when(self.settings.open, |d| d.child(self.preferences_panel(cx)))
+            .when(self.library.open, |d| {
+                d.child(self.library_panel(window, cx))
+            })
+            .when(self.nav.mode.is_some(), |d| {
+                d.child(self.nav_view(window, cx))
+            })
+    }
+}

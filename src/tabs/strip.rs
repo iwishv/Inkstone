@@ -1,0 +1,130 @@
+use super::*;
+
+use gpui_component::InteractiveElementExt;
+impl Editor {
+    pub(crate) fn tab_strip(&self, cx: &mut Context<Self>) -> Div {
+        let mut list = div()
+            .id("tabs")
+            .flex()
+            .flex_initial()
+            .min_w_0()
+            .gap_1()
+            .overflow_x_scroll()
+            .track_scroll(&self.tabs.strip);
+        for i in 0..=self.tabs.parked.len() {
+            let current = i == self.tabs.index;
+            let (path, dirty) = if current {
+                (&self.path, self.dirty)
+            } else {
+                let tab = &self.tabs.parked[i - usize::from(i > self.tabs.index)];
+                (&tab.path, tab.dirty)
+            };
+            let name = path
+                .as_ref()
+                .map(|p| label(p))
+                .unwrap_or_else(|| format!("未命名 {}", i + 1));
+            let drag = DragTab(i, name.clone());
+            let full_name = name.clone();
+            list = list.child(
+                div()
+                    .id(("tab", i))
+                    .flex()
+                    .w(px(172.))
+                    .min_w(px(88.))
+                    .h(px(30.))
+                    .items_center()
+                    .gap_1()
+                    .pl_2()
+                    .pr_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(ink::muted())
+                    .hover(|d| d.bg(ink::hover()))
+                    .when(current, |d| {
+                        d.bg(ink::active())
+                            .text_color(ink::accent())
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_double_click(|_, _, cx| cx.stop_propagation())
+                    .tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(full_name.clone()).build(w, cx)
+                    })
+                    .drag_over::<DragTab>(|d, _, _, _| d.bg(ink::active()))
+                    .on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone()))
+                    .on_drag_move(cx.listener(move |s, e: &DragMoveEvent<DragTab>, w, cx| {
+                        if e.drag(cx).0 != i {
+                            return;
+                        }
+                        let p = e.event.position;
+                        let size = w.viewport_size();
+                        if p.x < px(-6.)
+                            || p.x > size.width + px(6.)
+                            || p.y < px(-6.)
+                            || p.y > size.height + px(6.)
+                        {
+                            if cx.stop_active_drag(w) {
+                                s.open_split(Some(i), 2, w, cx);
+                            }
+                        }
+                    }))
+                    .on_drop(cx.listener(move |s, t: &DragTab, _, cx| {
+                        if !s.pending {
+                            s.tabs.reorder(t.0, i);
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(if dirty { format!("● {name}") } else { name })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, w, cx| s.switch(i, w, cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("close", i))
+                            .flex_shrink_0()
+                            .rounded_sm()
+                            .px_1()
+                            .hover(|d| d.bg(ink::hover()).text_color(ink::danger()))
+                            .child("×")
+                            .on_click(cx.listener(move |s, _, w, cx| s.close_at(i, w, cx))),
+                    ),
+            );
+        }
+        div()
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(list)
+            .child(
+                button("+")
+                    .px_2()
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("新建标签页  ⌘T").build(w, cx)
+                    })
+                    .on_click(cx.listener(|s, _, w, cx| s.new_tab(w, cx))),
+            )
+    }
+}
+#[derive(Clone)]
+pub(crate) struct DragTab(pub usize, String);
+impl Render for DragTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(ink::active())
+            .text_color(ink::accent())
+            .child(self.1.clone())
+    }
+}

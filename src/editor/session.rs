@@ -1,0 +1,190 @@
+use super::*;
+
+impl Editor {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let doc = String::from(
+            "# 墨页\n\n点击任意段落，编辑 **Markdown** 原文。按 *Esc* 恢复排版。\n\n## 从一个公式开始\n\n$$E=mc^2$$\n\n~~~rust\nfn main() {\n    println!(\"你好，世界！\");\n}\n~~~\n",
+        );
+        let entry = Self::input(window, cx);
+        let tools = editing::Tools::new(window, cx);
+        let settings = settings::Settings::new(window, cx);
+        cx.observe_window_appearance(window, |s, w, cx| {
+            s.settings.apply_theme(w, cx);
+            cx.notify();
+        })
+        .detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        Self {
+            settings,
+            library: library::Panel::new(window, cx),
+            nav: navigator::Navigator::new(window, cx),
+            buffer_id: Default::default(),
+            split: None,
+            bib: bib::load(),
+            reader: None,
+            agent: None,
+            prediction: Default::default(),
+            tabs: Default::default(),
+            formulas: Default::default(),
+            media: Default::default(),
+            tools,
+            tree: Tree::restore(),
+            newline: "\n",
+            sheet: ScrollHandle::new(),
+            layout_cache: Default::default(),
+            follow: false,
+            math_cache: Default::default(),
+            busy: false,
+            visible: true,
+            naming: None,
+            focus,
+            blocks: blocks(&doc),
+            saved: doc.clone(),
+            doc,
+            entry,
+            live: None,
+            history: Default::default(),
+            span: None,
+            active: None,
+            raw: false,
+            path: None,
+            dirty: false,
+            pending: false,
+            autosave: Default::default(),
+            message: "点击文字编辑 · ⌘E 切换源码".into(),
+        }
+    }
+    pub(crate) fn input(window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        let entry = cx.new(|cx| InputState::new(window, cx).auto_grow(1, 40));
+        cx.subscribe(&entry, |this, field, event: &InputEvent, cx| {
+            if field == this.entry && matches!(event, InputEvent::Change) && this.active.is_some() {
+                this.track_changes(this.snapshot(cx) != this.saved, cx);
+                this.message = if this.dirty {
+                    "尚未保存"
+                } else {
+                    "没有更改"
+                }
+                .into();
+                cx.notify();
+            }
+        })
+        .detach();
+        entry
+    }
+    pub(crate) fn range(&self) -> Range<usize> {
+        if self.raw {
+            0..self.doc.len()
+        } else if let Some(part) = self.live.as_ref().and_then(|l| l.part) {
+            self.blocks[self.active.unwrap()].fields[part]
+                .source
+                .clone()
+        } else {
+            self.blocks[self.active.unwrap()].source.clone()
+        }
+    }
+    pub(crate) fn snapshot(&self, cx: &App) -> String {
+        let mut text = self.doc.clone();
+        if self.active.is_some() {
+            if let Some(l) = &self.live {
+                text.replace_range(self.range(), l.text());
+            } else {
+                text.replace_range(self.range(), &self.entry.read(cx).value());
+            }
+        }
+        text
+    }
+    pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
+        self.cancel_ai_hint();
+        let next = self.snapshot(cx);
+        self.history.observe(&self.doc, &next);
+        self.update_document(next);
+        self.span = None;
+        self.live = None;
+        self.active = None;
+        self.raw = false;
+        self.formulas.end_edit();
+        cx.notify();
+    }
+    pub(crate) fn edit(
+        &mut self,
+        index: usize,
+        raw: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_part(index, None, raw, window, cx);
+    }
+    pub(crate) fn edit_part(
+        &mut self,
+        index: usize,
+        part: Option<usize>,
+        raw: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut target = self.blocks[index].source.start;
+        self.formulas.invalidate();
+        self.tools.close();
+        self.span = None;
+        if self.active.is_some() {
+            let old = self.range();
+            if old.end <= target && self.active != Some(index) {
+                let len = self
+                    .live
+                    .as_ref()
+                    .map_or_else(|| self.entry.read(cx).value().len(), |l| l.text().len());
+                target = target - old.len() + len;
+            }
+            self.finish(cx);
+        }
+        self.active = Some(
+            self.blocks
+                .iter()
+                .position(|b| b.source.contains(&target) || b.source.start == target)
+                .unwrap_or(0),
+        );
+        self.raw = raw;
+        let block = &self.blocks[self.active.unwrap()];
+        let part = if raw {
+            None
+        } else {
+            part.or_else(|| block.fields.iter().position(|f| f.editable))
+        };
+        if let Some(p) = part {
+            if let Some(field) = block.fields.get(p).filter(|f| f.editable) {
+                let mut live = live::Live::new(self.doc[field.source.clone()].to_owned());
+                live.part = Some(p);
+                live.cell = field.bullet.is_none();
+                self.live = Some(live);
+                window.focus(&self.focus);
+                cx.notify();
+                return;
+            }
+            self.active = None;
+            cx.notify();
+            return;
+        }
+        let text = self.doc[self.range()].to_owned();
+        if !raw && (block.inline.is_some() || !block.images.is_empty() || !block.maths.is_empty()) {
+            self.live = Some(live::Live::new(text));
+            window.focus(&self.focus);
+            cx.notify();
+            return;
+        }
+        self.entry = Self::input(window, cx);
+        self.entry.update(cx, |state, cx| {
+            state.set_value(text, window, cx);
+            state.focus(window, cx);
+        });
+        cx.notify();
+    }
+    pub(crate) fn toggle(&mut self, _: &Toggle, w: &mut Window, cx: &mut Context<Self>) {
+        if self.raw {
+            self.finish(cx);
+            w.focus(&self.focus);
+        } else {
+            self.edit(0, true, w, cx)
+        }
+    }
+}

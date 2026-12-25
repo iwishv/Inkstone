@@ -272,6 +272,23 @@ open "target/墨页.app"
 <details>
 <summary>开发与回归测试</summary>
 
+源码按功能放在 `src/` 下。`main.rs` 定义共享编辑器状态和操作，启动流程在 `app/`。
+
+| 要修改的功能 | 从这里看 |
+| --- | --- |
+| 窗口、菜单与退出 | `app/` |
+| 主界面、侧栏、段落预览 | `ui/layout.rs`、`ui/sidebar.rs`、`ui/preview.rs` |
+| Markdown 解析、行内标记、公式语法 | `document/`（也是 `core` 的库入口，不依赖图形界面） |
+| 编辑会话、文件操作、撤销与增量更新 | `editor/` |
+| 键盘事件、输入法、即时绘制 | `live/keys.rs`、`live/input.rs`、`live/view.rs` |
+| 图片、附件与 LaTeX 排版 | `media/`、`math/` |
+| 工作目录、自动保存、历史版本 | `storage/` |
+| 标签栏与分屏 | `tabs/strip.rs`、`tabs/split.rs` |
+| 快速打开、双向链接与图谱 | `navigator/index.rs`、`navigator/graph.rs` |
+| PDF 阅读、导出与文献 | `research/`（原生阅读器由 `build.rs` 编译） |
+| AI 配置、请求、改写预览与对话界面 | `agent/config.rs`、`agent/request.rs`、`agent/review.rs`、`agent/ui/` |
+| 智能补全、偏好设置与快捷键 | `prediction/`、`settings/` |
+
 ```sh
 # 编辑器内核：解析、排版与文件读写
 make test

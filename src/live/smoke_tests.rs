@@ -1,0 +1,202 @@
+use super::*;
+
+#[cfg(feature = "layout-test")]
+pub(crate) fn continuous_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
+    editor.update(cx, |s, cx| {
+        s.doc = "甲😀乙\r\n\r\n末".into();
+        s.newline = "\r\n";
+        s.saved = s.doc.clone();
+        s.blocks = blocks(&s.doc);
+        s.edit(0, false, w, cx);
+    });
+    w.to_async(cx)
+        .spawn(async move |cx| {
+            for (keys, expected) in [
+                ("right enter", "甲\r\n\r\n😀乙\r\n\r\n末"),
+                ("backspace", "甲😀乙\r\n\r\n末"),
+                ("cmd-right shift-right shift-right x", "甲😀乙x"),
+                ("cmd-z", "甲😀乙\r\n\r\n末"),
+                ("cmd-shift-z", "甲😀乙x"),
+                ("cmd-right enter", "甲😀乙x\r\n\r\n"),
+                ("y", "甲😀乙x\r\n\r\ny"),
+                ("cmd-left left z", "甲😀乙xz\r\n\r\ny"),
+                ("cmd-z cmd-z", "甲😀乙x\r\n\r\n"),
+                ("cmd-a x", "x"),
+                ("cmd-z", "甲😀乙x\r\n\r\n"),
+            ] {
+                for k in keys.split_whitespace() {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(220))
+                        .await;
+                    cx.update(|w, cx| {
+                        w.dispatch_keystroke(Keystroke::parse(k).unwrap(), cx);
+                    })
+                    .unwrap();
+                }
+                cx.update(|_, cx| {
+                    let s = editor.read(cx);
+                    eprintln!("{keys}: {:?}", s.snapshot(cx));
+                    assert_eq!(s.snapshot(cx), expected);
+                    assert_eq!(s.dirty, expected != s.saved);
+                })
+                .unwrap();
+            }
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| s.restore_doc("abc\n\ndef".into(), 0, w, cx));
+            })
+            .unwrap();
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(350))
+                .await;
+            cx.update(|_, cx| {
+                editor.update(cx, |s, cx| {
+                    s.live.as_mut().unwrap().drag = true;
+                    SECOND.with(|target| {
+                        let f = target.borrow();
+                        let f = f.as_ref().unwrap();
+                        let p = f.point(3) + point(px(10.), px(10.));
+                        s.drag_to(1, f, p, cx);
+                    });
+                });
+                let range = editor.read(cx).selected_doc();
+                eprintln!("drag: {range:?}");
+                assert_eq!(range, Some(0..8));
+            })
+            .unwrap();
+            std::process::exit(0);
+        })
+        .detach();
+}
+#[cfg(feature = "layout-test")]
+pub(crate) fn smoke(editor: Entity<Editor>, window: &mut Window, cx: &mut App) {
+    editor.update(cx, |s, cx| {
+        s.doc = "**墨页** 与 *排版*".to_string();
+        s.saved = s.doc.clone();
+        s.blocks = blocks(&s.doc);
+        s.edit(0, false, window, cx);
+    });
+    window
+        .to_async(cx)
+        .spawn(async move |cx| {
+            for (key, expected) in [
+                ("right", "**墨页** 与 排版"),
+                ("cmd-right", "墨页 与 排版"),
+                ("x", "墨页 与 排版x"),
+                ("backspace", "墨页 与 排版"),
+                ("cmd-z", "墨页 与 排版x"),
+                ("cmd-shift-z", "墨页 与 排版"),
+            ] {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(400))
+                    .await;
+                cx.update(|w, cx| {
+                    w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                })
+                .unwrap();
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                cx.update(|_, cx| {
+                    let s = editor.read(cx);
+                    let frame = s.live.as_ref().unwrap().frame.as_ref().unwrap();
+                    eprintln!("{key}: {}", frame.view.text);
+                    assert_eq!(frame.view.text, expected);
+                    assert_eq!(s.snapshot(cx) == s.saved, !expected.ends_with('x'));
+                })
+                .unwrap();
+            }
+            std::process::exit(0);
+        })
+        .detach();
+}
+#[cfg(feature = "layout-test")]
+pub(crate) fn block_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
+    editor.update(cx, |s, cx| {
+        s.doc = "| A | B |\n|---|---|\n| x | y |\n\n- 项目\n\n![图](Inkstone.png)\n\n$$x$$".into();
+        s.path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sample.md"));
+        s.saved = s.doc.clone();
+        s.blocks = blocks(&s.doc);
+        s.edit_part(0, Some(2), false, w, cx);
+    });
+    w.to_async(cx)
+        .spawn(async move |cx| {
+            for step in 0..7 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(650))
+                    .await;
+                cx.update(|w, cx| {
+                    let press = |key: &str, w: &mut Window, cx: &mut App| {
+                        w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                    };
+                    match step {
+                        0 => {
+                            press("a", w, cx);
+                            press("tab", w, cx);
+                        }
+                        1 => {
+                            press("b", w, cx);
+                            press("enter", w, cx);
+                            editor.update(cx, |s, cx| {
+                                assert_eq!(s.blocks[0].rows.len(), 3);
+                                assert!(
+                                    s.snapshot(cx).contains("| ax | by |"),
+                                    "{:?}",
+                                    s.snapshot(cx)
+                                );
+                                s.edit(1, false, w, cx);
+                            });
+                        }
+                        2 => {
+                            press("cmd-right", w, cx);
+                            press("enter", w, cx);
+                        }
+                        3 => {
+                            press("c", w, cx);
+                            editor.update(cx, |s, cx| {
+                                assert!(s.snapshot(cx).contains("- 项目\n- c"));
+                                s.edit(2, false, w, cx);
+                            });
+                        }
+                        4 => editor.update(cx, |s, cx| {
+                            s.replace_text_in_range(Some(2..3), "图标", w, cx);
+                            assert_eq!(
+                                s.live.as_ref().unwrap().preview[0].images,
+                                ["Inkstone.png"]
+                            );
+                        }),
+                        5 => editor.update(cx, |s, cx| {
+                            s.edit(3, false, w, cx);
+                            s.replace_text_in_range(Some(2..3), "y^2", w, cx);
+                        }),
+                        _ => {
+                            let s = editor.read(cx);
+                            assert_eq!(s.live.as_ref().unwrap().preview[0].maths[0].1, "y^2");
+                            assert!(s.snapshot(cx).ends_with("![图标](Inkstone.png)\n\n$$y^2$$"));
+                        }
+                    }
+                    eprintln!("block test step {step} passed");
+                })
+                .unwrap();
+            }
+            for _ in 0..40 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(400))
+                    .await;
+                if cx
+                    .update(|_, cx| {
+                        editor
+                            .read(cx)
+                            .math_cache
+                            .get(&("y^2".to_string(), true))
+                            .is_some_and(Option::is_some)
+                    })
+                    .unwrap()
+                {
+                    eprintln!("updated LaTeX rendered");
+                    std::process::exit(0);
+                }
+            }
+            std::process::exit(1);
+        })
+        .detach();
+}

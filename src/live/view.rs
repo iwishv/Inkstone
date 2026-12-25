@@ -1,0 +1,371 @@
+use super::*;
+
+pub(super) fn style(flags: u8) -> HighlightStyle {
+    HighlightStyle {
+        font_weight: (flags & BOLD != 0).then_some(FontWeight::BOLD),
+        font_style: (flags & ITALIC != 0).then_some(FontStyle::Italic),
+        color: if flags & MARK != 0 {
+            Some(ink::muted().into())
+        } else if flags & (CODE | LINK) != 0 {
+            Some(ink::accent().into())
+        } else {
+            None
+        },
+        background_color: if flags & SELECT != 0 {
+            Some(ink::selection().into())
+        } else if flags & CODE != 0 {
+            Some(ink::code().into())
+        } else {
+            None
+        },
+        underline: (flags & (LINK | IME) != 0).then_some(UnderlineStyle {
+            thickness: px(1.),
+            ..Default::default()
+        }),
+        strikethrough: (flags & STRIKE != 0).then_some(StrikethroughStyle {
+            thickness: px(1.),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+impl Editor {
+    pub(crate) fn inline_view(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        div()
+            .w_full()
+            .relative()
+            .group("paragraph")
+            .child(self.field_view(i, None, cx))
+            .child(
+                div()
+                    .id(("drag-block", i))
+                    .absolute()
+                    .left(-px(20.))
+                    .top(px(6.))
+                    .cursor_pointer()
+                    .text_color(ink::muted())
+                    .opacity(0.)
+                    .group_hover("paragraph", |d| d.opacity(1.))
+                    .child("⠿")
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_drag(smart::DragBlock(i), |info, _, _, cx| {
+                        cx.new(|_| info.clone())
+                    }),
+            )
+            .on_drop(cx.listener(move |s, b: &smart::DragBlock, w, cx| s.move_block(b.0, i, w, cx)))
+    }
+    pub(crate) fn field_view(&self, i: usize, part: Option<usize>, cx: &mut Context<Self>) -> Div {
+        let active = self.active == Some(i) && self.live.as_ref().is_some_and(|l| l.part == part);
+        let live = self.live.as_ref().filter(|_| active);
+        if let Some(p) = part
+            && !active
+        {
+            let source = &self.doc[self.blocks[i].fields[p].source.clone()];
+            if source.contains('$')
+                || source.contains("![")
+                || source.contains("<br>")
+                || source.contains("\\|")
+            {
+                let mut d = div().w_full().min_w_0().cursor_text();
+                for b in blocks(source) {
+                    let field = &self.blocks[i].fields[p];
+                    let mut base =
+                        self.block_start(i) + (field.source.start - self.blocks[i].source.start);
+                    if self.active == Some(i)
+                        && self.range().end <= field.source.start
+                        && let Some(current) = &self.live
+                    {
+                        base = base - self.range().len() + current.text().len();
+                    }
+                    d = d.child(self.preview_block(&b, i, base + b.source.start, cx));
+                }
+                return d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, _, w, cx| s.edit_part(i, Some(p), false, w, cx)),
+                );
+            }
+        }
+        let start = self.block_start(i);
+        let selected = self.selected_doc().filter(|_| part.is_none()).map(|r| {
+            let len = live.map_or(self.blocks[i].source.len(), |l| l.text().len());
+            r.start.saturating_sub(start).min(len)..r.end.saturating_sub(start).min(len)
+        });
+        let view = match live {
+            Some(l) => Rc::new(project(
+                l.text(),
+                Some(l.state.cursor),
+                selected.clone().unwrap_or_else(|| l.state.selection()),
+                l.marked.clone(),
+            )),
+            None if selected.as_ref().is_some_and(|r| !r.is_empty()) => Rc::new(project(
+                &self.doc[self.blocks[i].source.clone()],
+                None,
+                selected.unwrap(),
+                None,
+            )),
+            None => match part {
+                Some(p) => Rc::new(project(
+                    &self.doc[self.blocks[i].fields[p].source.clone()],
+                    None,
+                    0..0,
+                    None,
+                )),
+                None => self.blocks[i].inline.as_ref().unwrap().clone(),
+            },
+        };
+        let prefs = &self.settings.values;
+        let height = px(prefs.height(view.heading));
+        let ghost = live.and_then(|l| self.hint().map(|g| (view.visible(l.cursor()), g)));
+        let ghost_range = ghost.map_or(0..0, |(at, g)| at..at + g.len());
+        let build = || {
+            let mut label = view.text.clone();
+            if label.is_empty() || label.ends_with('\n') {
+                label.push('\u{200b}');
+            }
+            let mut marks = math_input::highlights(&view, live);
+            if let Some((at, g)) = ghost {
+                label.insert_str(at, g);
+                let mut right = Vec::new();
+                for (r, style) in &mut marks {
+                    if r.start >= at {
+                        r.start += g.len();
+                        r.end += g.len();
+                    } else if r.end > at {
+                        right.push((at + g.len()..r.end + g.len(), style.clone()));
+                        r.end = at;
+                    }
+                }
+                marks.extend(right);
+                marks.push((
+                    ghost_range.clone(),
+                    HighlightStyle {
+                        color: Some(ink::muted().into()),
+                        ..Default::default()
+                    },
+                ));
+                marks.sort_by_key(|(r, _)| r.start);
+            }
+            let runs = prefs.runs(&label, marks, view.heading > 0, false);
+            (SharedString::from(label), runs)
+        };
+        let text = if part.is_none() && !active && self.span.is_none() {
+            self.layout_cache.styled(i, &view, build)
+        } else {
+            let (label, runs) = build();
+            StyledText::new(label).with_runs(runs)
+        };
+        let frame = Frame {
+            ghost: ghost_range,
+            layout: text.layout().clone(),
+            view: view.clone(),
+            height,
+        };
+        let click = frame.clone();
+        let drag_frame = frame.clone();
+        #[cfg(feature = "layout-test")]
+        if i == 1 && part.is_none() {
+            SECOND.with(|target| *target.borrow_mut() = Some(frame.clone()));
+        }
+        let mut row = div()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .px_3()
+            .py_2()
+            .cursor_text()
+            .rounded_md()
+            .line_height(height)
+            .when(view.heading > 0, |d| {
+                d.font_weight(FontWeight::BOLD)
+                    .text_size(px(prefs.heading(view.heading)))
+            })
+            .child(text)
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                if e.pressed_button != Some(MouseButton::Left) || part.is_some() {
+                    return;
+                }
+                s.drag_to(i, &drag_frame, e.position, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                    let at = click.hit(e.position);
+                    if e.modifiers.platform {
+                        let text = if active {
+                            s.live.as_ref().unwrap().text().to_owned()
+                        } else {
+                            let b = &s.blocks[i];
+                            let r = part
+                                .map(|p| b.fields[p].source.clone())
+                                .unwrap_or_else(|| b.source.clone());
+                            s.doc[r].to_owned()
+                        };
+                        if s.follow_pdf(&text, at, w, cx) || s.follow_wiki(&text, at, w, cx) {
+                            cx.stop_propagation();
+                            return;
+                        }
+                    }
+                    s.cancel_ai_hint();
+                    if e.modifiers.shift
+                        && !active
+                        && part.is_none()
+                        && let Some(l) = s.live.as_ref().filter(|l| l.part.is_none())
+                    {
+                        s.span = Some((s.range().start + l.state.anchor, start + at));
+                        cx.notify();
+                        return;
+                    }
+                    s.span = None;
+                    if !active {
+                        s.edit_part(i, part, false, w, cx);
+                    }
+                    if let Some(l) = &mut s.live {
+                        l.place(at, e.modifiers.shift);
+                        l.drag = true;
+                        if e.click_count == 2 {
+                            let cursor = l.state.cursor;
+                            if let Some((start, word)) = l
+                                .text()
+                                .split_word_bound_indices()
+                                .find(|(p, s)| cursor >= *p && cursor < *p + s.len())
+                            {
+                                let end = start + word.len();
+                                l.state.anchor = start;
+                                l.state.cursor = end;
+                            }
+                            l.drag = false;
+                        } else if e.click_count >= 3 {
+                            l.state.anchor = 0;
+                            l.state.cursor = l.text().len();
+                            l.drag = false;
+                        }
+                        w.focus(&s.focus);
+                        cx.notify();
+                    }
+                }),
+            );
+        if let Some(l) = live {
+            let cursor = l.state.cursor;
+            let caret = self.span.is_none();
+            let focus = self.focus.clone();
+            let entity = cx.entity();
+            row = row
+                .bg(prefs.paragraph_color())
+                .when(prefs.show_marker() && self.span.is_none(), |row| {
+                    row.relative().child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(8.))
+                            .bottom(px(8.))
+                            .w(px(2.))
+                            .rounded_full()
+                            .opacity(0.42)
+                            .bg(ink::accent()),
+                    )
+                })
+                .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                    if let Some(l) = s.live.as_mut()
+                        && l.drag
+                        && e.pressed_button == Some(MouseButton::Left)
+                        && let Some(f) = &l.frame
+                    {
+                        let at = f.hit(e.position);
+                        l.place(at, true);
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|s, _, _, _| {
+                        if let Some(l) = s.live.as_mut() {
+                            l.drag = false;
+                        }
+                    }),
+                )
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, cx| {
+                            w.handle_input(
+                                &focus,
+                                ElementInputHandler::new(bounds, entity.clone()),
+                                cx,
+                            );
+                            if caret && focus.is_focused(w) {
+                                let p = frame.point(cursor);
+                                w.paint_quad(fill(
+                                    Bounds::new(
+                                        p + point(px(0.), px(3.)),
+                                        size(px(1.5), height - px(6.)),
+                                    ),
+                                    ink::accent(),
+                                ));
+                            }
+                            entity.update(cx, |s, cx| {
+                                if std::mem::take(&mut s.follow) && caret {
+                                    let bounds = s.sheet.bounds();
+                                    let y = frame.point(cursor).y;
+                                    let dy = if y < bounds.top() {
+                                        bounds.top() - y + px(12.)
+                                    } else if y + height > bounds.bottom() {
+                                        bounds.bottom() - y - height - px(12.)
+                                    } else {
+                                        px(0.)
+                                    };
+                                    if dy != px(0.) && bounds.size.height > height {
+                                        s.sheet.set_offset(s.sheet.offset() + point(px(0.), dy));
+                                        cx.notify();
+                                    }
+                                }
+                                if let Some(l) = s.live.as_mut() {
+                                    if !l.drag
+                                        && (!l.state.selection().is_empty() || s.span.is_some())
+                                    {
+                                        let point = frame.point(l.state.selection().start);
+                                        if s.tools.anchor != Some(point) {
+                                            s.tools.anchor = Some(point);
+                                            cx.notify();
+                                        }
+                                    }
+                                    l.frame = Some(frame.clone());
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+        }
+        if let Some(l) = live {
+            row = row.children(self.completion_bar(cx));
+            for b in &l.preview {
+                if !b.maths.is_empty()
+                    || !b.images.is_empty()
+                    || (part.is_none() && !b.fields.is_empty())
+                {
+                    let mut preview =
+                        self.preview_block(b, i, self.range().start + b.source.start, cx);
+                    if part.is_none() && !b.fields.is_empty() {
+                        let start = self.range().start + b.source.start;
+                        preview =
+                            preview.cursor_pointer().on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, w, cx| {
+                                    cx.stop_propagation();
+                                    s.finish(cx);
+                                    if let Some(n) = s.blocks.iter().position(|b| {
+                                        b.source.contains(&start) && !b.fields.is_empty()
+                                    }) {
+                                        s.edit(n, false, w, cx);
+                                    }
+                                }),
+                            );
+                    }
+                    row = row.child(preview);
+                }
+            }
+        }
+        row
+    }
+}

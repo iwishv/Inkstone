@@ -1,4 +1,5 @@
 use super::*;
+use serde::Deserialize;
 #[cfg(test)]
 mod tests {
     use super::{Sources, folder, fs};

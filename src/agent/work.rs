@@ -1,4 +1,5 @@
 use super::*;
+use serde::{Serialize, Deserialize};
 #[derive(Deserialize)]
 #[serde(tag = "tool", rename_all = "lowercase")]
 pub(super) enum Proposal {

@@ -1,0 +1,250 @@
+use super::*;
+
+impl Editor {
+    pub(super) fn send_ai(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let a = self.agent.as_ref().unwrap();
+        if a.running.is_some() || a.change.is_some() || a.plan.is_some() || a.setup {
+            return Ok(());
+        }
+        let question = a.prompt.read(cx).value().trim().to_string();
+        if question.is_empty() {
+            return Err("请输入你的需求".into());
+        }
+        let agent = a.scope == Scope::Agent;
+        if agent && self.tree.is_none() {
+            return Err("请先打开笔记目录".into());
+        }
+        if agent && let Some(plan) = self.title_plan(&question, cx)? {
+            let a = self.ai();
+            a.history
+                .push((question, "已定位当前笔记的标题，请检查预览。".into()));
+            a.plan = Some(plan);
+            a.status = "仅修改标题 · 待确认".into();
+            a.scroll.scroll_to_bottom();
+            return Ok(());
+        }
+        let target = if matches!(a.scope, Scope::None | Scope::Folder | Scope::Agent) {
+            if a.edit {
+                return Err("改写需要选区或全文".into());
+            }
+            None
+        } else {
+            let text = self.snapshot(cx);
+            let range = if a.scope == Scope::Selection {
+                self.selection_range()
+                    .filter(|r| !r.is_empty() && text.get(r.clone()).is_some())
+                    .ok_or("请在即时编辑区选中文字")?
+            } else {
+                0..text.len()
+            };
+            Some(Target { text, range })
+        };
+        let context = target.as_ref().map_or("", |t| &t.text[t.range.clone()]);
+        let refs = if a.work.inline {
+            String::new()
+        } else {
+            work::references(self.tree.as_ref().map(|t| t.root.as_path()), &question)?
+        };
+        if question.len() + context.len() + refs.len() > 512 * 1024 {
+            return Err("输入超过 512 KB，请缩小选区".into());
+        }
+        let profile = a.config.profile();
+        let model = profile.models.get(a.config.model).ok_or("请配置模型")?;
+        let claude = a.config.provider == 2;
+        if !profile.key && a.config.provider < 5 {
+            return Err("请先在配置中填写 API Key".into());
+        }
+        let tool = if agent {
+            batch::GUIDE
+        } else if !a.edit && question.starts_with("/工具 ") {
+            r#"只提议一个操作并输出纯 JSON：{"tool":"search","name":"关键词"} 或 {"tool":"read","name":"相对路径.md"} 或 {"tool":"write","name":"相对路径.md","content":"完整文件内容"}。不要说操作已执行。"#
+        } else {
+            ""
+        };
+        let mut payload = transport::messages(
+            model,
+            claude,
+            &a.history,
+            &format!("{tool}{question}{refs}"),
+            context,
+            a.edit,
+        );
+        let endpoint = (a.config.provider != CHATGPT)
+            .then(|| transport::endpoint(&profile.base, claude))
+            .transpose()?;
+        let use_key = profile.key;
+        let root = self
+            .tree
+            .as_ref()
+            .filter(|_| agent || a.scope == Scope::Folder)
+            .map(|t| t.root.clone());
+        let (stop, cancel) = async_channel::bounded(1);
+        let scan = root.as_ref().map(|dir| {
+            let dir = dir.clone();
+            let query = match a.history.last() {
+                Some((previous, _)) => format!("{question}\n{previous}"),
+                None => question.clone(),
+            };
+            let budget = 524288 - question.len() - refs.len();
+            let current = self
+                .path
+                .as_ref()
+                .filter(|p| p.starts_with(&dir))
+                .map(|p| (p.clone(), self.snapshot(cx)));
+            cx.background_executor().spawn(async move {
+                let mut sources = agent.then(|| batch::Sources {
+                    root: dir.clone(),
+                    ..Default::default()
+                });
+                let extra = folder::scan(&dir, &query, current, budget, cancel, sources.as_mut());
+                (extra, sources)
+            })
+        });
+        let a = self.ai();
+        a.serial += 1;
+        let id = a.serial;
+        a.status.clear();
+        a.running = Some(Running {
+            sources: None,
+            id,
+            stop,
+            question,
+            target: if a.edit { target } else { None },
+            reply: String::new(),
+        });
+        cx.spawn(async move |editor, cx| {
+            let mut sources = None;
+            if let Some(scan) = scan {
+                let (extra, scanned) = scan.await;
+                sources = scanned;
+                if let Some(last) = payload["messages"]
+                    .as_array_mut()
+                    .and_then(|m| m.last_mut())
+                    && let Some(serde_json::Value::String(q)) = last.get_mut("content")
+                {
+                    if let Some(src) = &sources {
+                        q.insert_str(0, &src.focus_hint());
+                    }
+                    q.push_str(&extra);
+                }
+            }
+            for round in 0..=3 {
+                let Ok(Some(rx)) = editor.update(cx, |s, cx| {
+                    let changed = root.is_some() && s.tree.as_ref().map(|t| &t.root) != root.as_ref();
+                    let a = s.agent.as_mut()?;
+                    let running = a.running.as_mut().filter(|r| r.id == id)?;
+                    running.sources = sources.take();
+                    let result = if let Some(error) = running.sources.as_mut().and_then(|src|src.error.take()) {
+                        Err(error)
+                    } else if changed {
+                        Err("目录已切换，请重新提问".into())
+                    } else if let Some(url) = endpoint.clone() {
+                        transport::start(transport::Request {
+                            url,
+                            claude,
+                            payload: payload.clone(),
+                            use_key,
+                        })
+                    } else {
+                        Ok(codex::start(payload.clone()))
+                    };
+                    match result {
+                        Ok((stop, rx)) => {
+                            running.stop = stop;
+                            Some(rx)
+                        }
+                        Err(e) => {
+                            a.finish(Err(e));
+                            cx.notify();
+                            None
+                        }
+                    }
+                }) else {
+                    return;
+                };
+                loop {
+                    let first = rx
+                        .recv()
+                        .await
+                        .unwrap_or_else(|_| transport::Event::End(Err("模型连接意外关闭".into())));
+                    let mut incoming = String::new();
+                    let mut replace = false;
+                    let mut end = None;
+                    for e in std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
+                        match e {
+                            transport::Event::Text(t) => incoming.push_str(&t),
+                            transport::Event::Final(t) => {
+                                replace = true;
+                                incoming = t;
+                            }
+                            transport::Event::End(result) => {
+                                end = Some(result);
+                                break;
+                            }
+                        }
+                    }
+                    let finished = end.is_some();
+                    let mut retry = None;
+                    if editor
+                        .update(cx, |s, cx| {
+                            let Some(a) = s.agent.as_mut() else {
+                                return false;
+                            };
+                            let Some(r) = a.running.as_mut().filter(|r| r.id == id) else {
+                                return false;
+                            };
+                            if replace {
+                                r.reply.clear();
+                            }
+                            r.reply.push_str(&incoming);
+                            if matches!(&end,Some(Ok(()))) && r.sources.is_some()
+                                && let Some(names)=context::requested(&r.reply) {
+                                if round < 3 {
+                                    a.status = format!("正在补读 {} 篇笔记…",names.len());
+                                    retry = Some((r.sources.take().unwrap(),names));
+                                    r.reply.clear();
+                                    cx.notify();
+                                    return true;
+                                }
+                                end = Some(Err("已补读三轮，请缩小本次任务范围".into()));
+                            }
+                            if let Some(result) = end {
+                                a.status.clear();
+                                a.finish(result);
+                            }
+                            a.scroll.scroll_to_bottom();
+                            cx.notify();
+                            true
+                        })
+                        .ok()
+                        != Some(true) {return;}
+                    if let Some((mut src,names))=retry {
+                        let (updated,more)=cx.background_executor().spawn(async move {
+                            let more=src.supplement(names);
+                            (src,more)
+                        }).await;
+                        let mut updated=updated;
+                        match more {
+                            Ok(extra)=>{
+                                if let Some(serde_json::Value::String(q))=payload["messages"].as_array_mut()
+                                    .and_then(|m|m.last_mut()).and_then(|v|v.get_mut("content")){
+                                    q.push_str("\n墨页已自动补读。请继续处理原需求，不要重复请求已提供的正文。");
+                                    q.push_str(&extra);
+                                }
+                            }
+                            Err(e)=>updated.error=Some(e),
+                        }
+                        sources = Some(updated);
+                        break;
+                    }
+                    if finished {return;}
+                    cx.background_executor()
+                        .timer(Duration::from_millis(40))
+                        .await;
+                }
+            }
+        })
+        .detach();
+        Ok(())
+    }
+}
