@@ -91,7 +91,7 @@ fn save_existing(path: &Path, baseline: &str, text: &str) -> io::Result<()> {
     if !meta.is_file() || meta.permissions().readonly() {
         return Err(io::Error::other("原文件已更改或不可写"));
     }
-    document::save_checked(path, text, Some(baseline))
+    crate::versions::save(path, text, Some(baseline))
 }
 
 #[derive(Default)]

@@ -88,7 +88,7 @@ struct Edit {
     new: String,
 }
 
-pub(super) struct Batch {
+pub(crate) struct Batch {
     pub root: PathBuf,
     pub files: Vec<work::Pending>,
 }
@@ -214,7 +214,7 @@ fn write(f: &work::Pending, undo: bool) -> Result<(), String> {
     }
     let path = work::resolve(&f.root, &f.name)?;
     if let Some(old) = &f.old {
-        document::save_checked(&path, old, Some(&f.new)).map_err(|_| "无法还原原文".into())
+        crate::versions::save(&path, old, Some(&f.new)).map_err(|_| "无法还原原文".into())
     } else {
         if work::read(&path)? != f.new {
             return Err("新文件已变更".into());
@@ -273,6 +273,35 @@ impl Editor {
         }) else {
             return;
         };
+        let result = self.commit_files(&batch, undo, w, cx);
+        if let Err(e) = result {
+            let a = self.ai();
+            a.status = e;
+            if undo {
+                a.undo_batch = Some(batch);
+            } else {
+                a.plan = Some(batch);
+            }
+        } else {
+            let a = self.ai();
+            a.status = format!(
+                "已{} {} 个文件",
+                if undo { "撤销" } else { "写入" },
+                batch.files.len()
+            );
+            if !undo {
+                a.undo_batch = Some(batch);
+            }
+        }
+        cx.notify();
+    }
+    pub(crate) fn commit_files(
+        &mut self,
+        batch: &Batch,
+        undo: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let result = if self.pending || self.tree.as_ref().is_none_or(|t| t.root != batch.root) {
             Err("目录已切换或有操作正在进行".into())
         } else {
@@ -287,46 +316,28 @@ impl Editor {
                         && self.snapshot(cx) == self.saved))
             })
         };
-        if let Err(e) = result {
-            let a = self.ai();
-            a.status = e;
-            if undo {
-                a.undo_batch = Some(batch);
-            } else {
-                a.plan = Some(batch);
-            }
-        } else {
-            for f in &batch.files {
-                let Some(text) = (if undo { f.old.as_ref() } else { Some(&f.new) }) else {
-                    continue;
-                };
-                let path = batch.root.join(&f.name);
-                self.tabs.batch_sync(&path, text);
-                if self
-                    .path
-                    .as_ref()
-                    .is_some_and(|p| p == &path || p.canonicalize().ok().as_ref() == Some(&path))
-                {
-                    self.history.observe(&self.saved, text);
-                    self.saved = text.clone();
-                    self.autosave.clear();
-                    self.restore_doc(text.clone(), 0, w, cx);
-                    self.dirty = false;
-                }
-            }
-            if let Some(tree) = self.tree.as_mut() {
-                let _ = tree.refresh();
-            }
-            let a = self.ai();
-            a.status = format!(
-                "已{} {} 个文件",
-                if undo { "撤销" } else { "写入" },
-                batch.files.len()
-            );
-            if !undo {
-                a.undo_batch = Some(batch);
+        result?;
+        for f in &batch.files {
+            let Some(text) = (if undo { f.old.as_ref() } else { Some(&f.new) }) else {
+                continue;
+            };
+            let path = batch.root.join(&f.name);
+            self.tabs.batch_sync(&path, text);
+            if self
+                .path
+                .as_ref()
+                .is_some_and(|p| p == &path || p.canonicalize().ok().as_ref() == Some(&path))
+            {
+                self.history.observe(&self.saved, text);
+                self.saved = text.clone();
+                self.autosave.clear();
+                self.restore_doc(text.clone(), 0, w, cx);
+                self.dirty = false;
             }
         }
-        cx.notify();
+        if let Some(tree) = self.tree.as_mut() {
+            let _ = tree.refresh();
+        }
+        Ok(())
     }
 }

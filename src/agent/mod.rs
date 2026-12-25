@@ -2,7 +2,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 mod accounts;
-mod batch;
+pub(crate) mod batch;
 mod codex;
 mod context;
 mod folder;
@@ -10,7 +10,7 @@ mod folder;
 mod test_window;
 mod transport;
 mod ui;
-mod work;
+pub(crate) mod work;
 #[cfg(feature = "layout-test")]
 pub(super) use test_window::smoke;
 

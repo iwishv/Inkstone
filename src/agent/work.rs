@@ -32,7 +32,7 @@ struct Session {
     provider: usize,
     model: String,
 }
-pub(super) struct Pending {
+pub(crate) struct Pending {
     pub root: PathBuf,
     pub name: String,
     pub old: Option<String>,
@@ -125,7 +125,7 @@ impl Work {
         self.pieces = std::mem::take(&mut pairs);
     }
 }
-pub(super) fn resolve(root: &Path, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve(root: &Path, name: &str) -> Result<PathBuf, String> {
     let p = Path::new(name);
     if !workspace::note(p)
         || p.is_absolute()
@@ -142,7 +142,7 @@ pub(super) fn resolve(root: &Path, name: &str) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
-pub(super) fn read(path: &Path) -> Result<String, String> {
+pub(crate) fn read(path: &Path) -> Result<String, String> {
     use std::os::unix::fs::OpenOptionsExt;
     let f = fs::OpenOptions::new()
         .read(true)
@@ -224,7 +224,7 @@ impl Pending {
     pub(super) fn commit(&self) -> Result<(), String> {
         let path = resolve(&self.root, &self.name)?;
         if let Some(old) = &self.old {
-            return document::save_checked(&path, &self.new, Some(old))
+            return crate::versions::save(&path, &self.new, Some(old))
                 .map_err(|_| "文件已变更或不可写，请重新预览".into());
         }
         let mut tmp =
