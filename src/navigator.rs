@@ -1,4 +1,5 @@
 use super::*;
+mod graph;
 #[cfg(test)]
 mod tests {
     use super::{Index, Mode, catalog, links, score};
@@ -125,6 +126,9 @@ use std::{collections::HashMap, fs, path::Path};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode {
+    Graph,
+    Cite,
+    Doi,
     Open,
     Link,
     Insert,
@@ -138,6 +142,7 @@ struct Choice {
     insert: Option<String>,
 }
 pub(super) struct Navigator {
+    graph: graph::Graph,
     pub mode: Option<Mode>,
     input: Entity<InputState>,
     items: Vec<Choice>,
@@ -438,6 +443,7 @@ impl Navigator {
         })
         .detach();
         Self {
+            graph: Default::default(),
             mode: None,
             input,
             items: vec![],
@@ -453,6 +459,10 @@ impl Navigator {
         }
     }
     fn filter(&mut self, cx: &App) {
+        if self.mode == Some(Mode::Doi) {
+            self.shown = vec![0];
+            return;
+        }
         let q = self.input.read(cx).value().trim().to_lowercase();
         let mut ranked: Vec<_> = self
             .items
@@ -461,6 +471,9 @@ impl Navigator {
             .filter_map(|(i, c)| score(&c.caption, &q).map(|n| (n, i)))
             .collect();
         ranked.sort_unstable();
+        if self.mode == Some(Mode::Graph) {
+            self.graph.filter(&mut ranked);
+        }
         self.shown = ranked.into_iter().take(100).map(|(_, i)| i).collect();
         self.selected = 0;
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -487,6 +500,7 @@ impl Editor {
         self.tools.close();
         self.cancel_ai_hint();
         self.nav.mode = Some(mode);
+        self.nav.graph = Default::default();
         self.nav.origin = self.path.clone();
         self.nav.root = self.tree.as_ref().map(|t| t.root.clone());
         self.nav.items.clear();
@@ -499,6 +513,33 @@ impl Editor {
         });
         self.nav.selected = 0;
         cx.notify();
+        if mode == Mode::Doi {
+            self.nav.items.push(Choice {
+                caption: "输入 DOI 后按回车查询 Crossref".into(),
+                detail: String::new(),
+                path: None,
+                insert: None,
+            });
+            self.nav.filter(cx);
+            return;
+        }
+        if mode == Mode::Cite {
+            self.nav.items = self
+                .bib
+                .iter()
+                .map(|(key, title)| Choice {
+                    caption: format!("{key} · {title}"),
+                    detail: String::new(),
+                    path: None,
+                    insert: Some(format!("[@{key}]")),
+                })
+                .collect();
+            if self.bib.is_empty() {
+                self.nav.status = "请在「文献」菜单导入 BibTeX、DOI 或 Zotero".into();
+            }
+            self.nav.filter(cx);
+            return;
+        }
         if mode == Mode::Insert {
             self.nav.items = [
                 ("一级标题 H1", "# "),
@@ -545,24 +586,29 @@ impl Editor {
             self.nav.status = "打开目录后可搜索全部笔记".into();
             return;
         };
-        let active = if mode == Mode::Relations {
+        let active = if matches!(mode, Mode::Relations | Mode::Graph) {
             self.path.clone().map(|p| (p, self.snapshot(cx)))
         } else {
             None
         };
         let follow = jump.is_some();
         self.nav.status = "正在读取目录…".into();
-        let task = cx
-            .background_executor()
-            .spawn(async move { catalog(root, mode, active, recent, jump) });
+        let task = cx.background_executor().spawn(async move {
+            if mode == Mode::Graph {
+                return graph::Graph::build(root, active);
+            }
+            let (items, status) = catalog(root, mode, active, recent, jump);
+            (items, status, graph::Graph::default())
+        });
         self.nav.task = Some(cx.spawn_in(w, async move |editor, cx| {
-            let (items, status) = task.await;
+            let (items, status, graph) = task.await;
             let _ = cx.update(|w, cx| {
                 let _ = editor.update(cx, |s, cx| {
                     if s.nav.mode != Some(mode) {
                         return;
                     }
                     s.nav.items = items;
+                    s.nav.graph = graph;
                     s.nav.status = status;
                     s.nav.filter(cx);
                     if follow && s.nav.items.len() == 1 {
@@ -598,7 +644,13 @@ impl Editor {
             self.close_nav(w, cx);
             return;
         }
-        if matches!(mode, Mode::Link | Mode::Insert) {
+        if mode == Mode::Doi {
+            let doi = self.nav.input.read(cx).value().to_string();
+            self.close_nav(w, cx);
+            self.import_bib(None, Some(doi), cx);
+            return;
+        }
+        if matches!(mode, Mode::Link | Mode::Insert | Mode::Cite) {
             let Some(mut content) = item.insert else {
                 return;
             };
@@ -644,6 +696,14 @@ impl Editor {
                 .take_while(|c| *c == ']')
                 .count();
             (Mode::Link, i - 2..i + close)
+        } else if l.text()[..i].ends_with('@')
+            && !self.bib.is_empty()
+            && l.text()[..i - 1]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '.' | '-' | '['))
+        {
+            (Mode::Cite, i - 1..i)
         } else if l.text() == "/" && l.part.is_none() {
             (Mode::Insert, 0..1)
         } else {
@@ -653,6 +713,14 @@ impl Editor {
         self.nav.range = at + range.start..at + range.end;
         self.nav.source = self.snapshot(cx);
         self.navigate(mode, None, w, cx);
+    }
+    pub(super) fn cite(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.nav.source = self.snapshot(cx);
+        let at = self
+            .selection_range()
+            .map_or(self.nav.source.len(), |r| r.end);
+        self.nav.range = at..at;
+        self.navigate(Mode::Cite, None, w, cx);
     }
     pub(super) fn follow_wiki(
         &mut self,
@@ -670,7 +738,10 @@ impl Editor {
     pub(super) fn nav_view(&self, w: &Window, cx: &mut Context<Self>) -> Div {
         let n = &self.nav;
         let title = match n.mode.unwrap() {
+            Mode::Graph => return self.graph_view(w, cx),
             Mode::Open => "快速打开",
+            Mode::Cite => "插入文献引用",
+            Mode::Doi => "通过 DOI 导入文献",
             Mode::Link => "链接笔记",
             Mode::Insert => "插入内容",
             Mode::Relations => "双向链接",

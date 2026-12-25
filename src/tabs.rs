@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod split;
 use gpui_component::InteractiveElementExt;
 use std::mem::take;
 use std::{fs, path::Path};
@@ -7,6 +8,7 @@ use workspace::label;
 // Only inactive documents live here. The active document stays in Editor.
 #[derive(Default)]
 struct Tab {
+    id: split::Buffer,
     path: Option<PathBuf>,
     text: String,
     saved: String,
@@ -161,6 +163,7 @@ impl Editor {
             }
         }
         let tab = Tab {
+            id: self.buffer_id.clone(),
             path: self.path.take(),
             text: take(&mut self.doc),
             saved: take(&mut self.saved),
@@ -178,6 +181,7 @@ impl Editor {
             ai.reset_document(w, cx);
         }
         let t = self.tabs.parked.remove(i);
+        self.buffer_id = t.id;
         self.media = Default::default();
         self.cancel_ai_hint();
         self.layout_cache = Default::default();
@@ -527,6 +531,22 @@ impl Editor {
                     })
                     .drag_over::<DragTab>(|d, _, _, _| d.bg(ink::active()))
                     .on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone()))
+                    .on_drag_move(cx.listener(move |s, e: &DragMoveEvent<DragTab>, w, cx| {
+                        if e.drag(cx).0 != i {
+                            return;
+                        }
+                        let p = e.event.position;
+                        let size = w.viewport_size();
+                        if p.x < px(-6.)
+                            || p.x > size.width + px(6.)
+                            || p.y < px(-6.)
+                            || p.y > size.height + px(6.)
+                        {
+                            if cx.stop_active_drag(w) {
+                                s.open_split(Some(i), 2, w, cx);
+                            }
+                        }
+                    }))
                     .on_drop(cx.listener(move |s, t: &DragTab, _, cx| {
                         if !s.pending {
                             s.tabs.reorder(t.0, i);
@@ -584,7 +604,7 @@ impl Editor {
     }
 }
 #[derive(Clone)]
-struct DragTab(usize, String);
+pub(super) struct DragTab(pub usize, String);
 impl Render for DragTab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()

@@ -1,0 +1,16 @@
+fn main() {
+    use std::{env, path::PathBuf, process::Command};
+    println!("cargo:rerun-if-changed=src/reader.m");
+    let obj = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("reader.o");
+    let mut clang = Command::new("xcrun");
+    clang
+        .args(["clang", "-fobjc-arc", "-c", "src/reader.m", "-o"])
+        .arg(&obj);
+    if env::var_os("CARGO_FEATURE_LAYOUT_TEST").is_some() {
+        clang.arg("-DINKSTONE_TEST");
+    }
+    assert!(clang.status().unwrap().success());
+    println!("cargo:rustc-link-arg={}", obj.display());
+    println!("cargo:rustc-link-lib=framework=PDFKit");
+    println!("cargo:rustc-link-lib=framework=AppKit");
+}

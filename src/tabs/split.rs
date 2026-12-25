@@ -1,0 +1,430 @@
+use super::*;
+#[cfg(feature = "layout-test")]
+pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let first = root.join("甲.md");
+    std::fs::write(&first, "甲 [[乙]]").unwrap();
+    std::fs::write(root.join("乙.md"), "乙").unwrap();
+    editor.update(cx, |s, cx| {
+        s.tree = Some(Tree::open(root.clone()).unwrap());
+        s.load(first.clone(), w, cx);
+        s.bib.insert("paper".into(), "Title".into());
+        s.open_split(None, 0, w, cx);
+    });
+    w.to_async(cx)
+        .spawn(async move |cx| {
+            for i in 0..19 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(480))
+                    .await;
+                cx.update(|w, cx| {
+                    eprintln!("research step {i}");
+                    editor.update(cx, |s, cx| match i {
+                        0 => {
+                            let v = s.split.as_ref().unwrap().pane.read(cx).input.clone();
+                            v.update(cx, |v, cx| v.replace("同步", w, cx));
+                        }
+                        1 => {
+                            assert!(s.snapshot(cx).contains("同步"));
+                            s.open_split(None, 1, w, cx);
+                        }
+                        2 => {
+                            s.open_split(None, 2, w, cx);
+                        }
+                        3 => {
+                            assert!(cx.windows().len() >= 2);
+                            s.load(root.join("乙.md"), w, cx);
+                        }
+                        4 => {
+                            assert!(
+                                s.split
+                                    .as_ref()
+                                    .unwrap()
+                                    .pane
+                                    .read(cx)
+                                    .base
+                                    .contains("同步")
+                            );
+                            assert_eq!(s.snapshot(cx), "乙");
+                            s.split = None;
+                            s.navigate(navigator::Mode::Graph, None, w, cx);
+                        }
+                        5 => {
+                            assert!(s.nav.mode == Some(navigator::Mode::Graph));
+                            s.close_nav(w, cx);
+                            s.restore_doc("乙".into(), 3, w, cx);
+                            s.replace_text_in_range(None, "@", w, cx);
+                        }
+                        6 => assert!(s.nav.mode == Some(navigator::Mode::Cite)),
+                        8 => {
+                            assert!(s.snapshot(cx).contains("[@paper]"));
+                            s.bibliography(w, cx);
+                        }
+                        9 => {
+                            assert!(s.snapshot(cx).contains("参考文献"));
+                            s.open_pdf(
+                                std::fs::canonicalize("target/smoke.pdf").unwrap(),
+                                1,
+                                w,
+                                cx,
+                            );
+                        }
+                        10 => {
+                            s.reader
+                                .as_ref()
+                                .unwrap()
+                                .check_annotations(&root.join("批注.pdf"));
+                            s.navigate(navigator::Mode::Graph, None, w, cx);
+                        }
+                        11 => s.close_nav(w, cx),
+                        12 => {
+                            s.reader.take().unwrap().hide();
+                            s.load(first.clone(), w, cx);
+                        }
+                        13 => assert!(s.snapshot(cx).contains("同步")),
+                        14 => s.mock_review(w, cx),
+                        16 => {
+                            assert_eq!(s.snapshot(cx), "原句");
+                            s.mock_review(w, cx);
+                        }
+                        18 => assert_eq!(s.snapshot(cx), "新句"),
+                        _ => {}
+                    });
+                    if i == 7 || i == 17 {
+                        w.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+                    }
+                    if i == 15 {
+                        w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                    }
+                })
+                .unwrap();
+            }
+            drop(tmp);
+            std::process::exit(0)
+        })
+        .detach();
+}
+use std::rc::Rc;
+#[derive(Clone, Default)]
+pub(crate) struct Buffer(Rc<()>);
+impl Buffer {
+    fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+pub(crate) struct Split {
+    pub pane: Entity<Source>,
+    pub below: bool,
+}
+pub(crate) struct Source {
+    main: AnyWindowHandle,
+    editor: WeakEntity<Editor>,
+    id: Buffer,
+    base: String,
+    name: String,
+    input: Entity<InputState>,
+    detached: bool,
+    stale: bool,
+}
+impl Editor {
+    fn buffer(&self, id: &Buffer, cx: &App) -> Option<String> {
+        if self.buffer_id.same(id) {
+            Some(self.snapshot(cx))
+        } else {
+            self.tabs
+                .parked
+                .iter()
+                .find(|t| t.id.same(id))
+                .map(|t| t.text.clone())
+        }
+    }
+    fn sync_source(
+        &mut self,
+        id: &Buffer,
+        base: &str,
+        next: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.pending || self.buffer(id, cx).as_deref() != Some(base) {
+            return false;
+        }
+        if self.buffer_id.same(id) {
+            if self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+                return false;
+            }
+            self.finish(cx);
+            self.history.observe(&self.doc, &next);
+            self.update_document(next);
+            self.follow = false;
+            self.track_changes(self.doc != self.saved, cx);
+            self.message = "源码已同步".into();
+        } else if let Some(t) = self.tabs.parked.iter_mut().find(|t| t.id.same(id)) {
+            t.history.observe(&t.text, &next);
+            t.text = next;
+            t.dirty = t.text != t.saved;
+            t.cursor = None;
+            if t.dirty {
+                if let Err(e) = t.autosave.backup(t.path.as_deref(), &t.text) {
+                    self.message = format!("备份失败：{e}");
+                }
+            } else {
+                t.autosave.clear();
+            }
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+    pub(crate) fn open_split(
+        &mut self,
+        visual: Option<usize>,
+        kind: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending {
+            return;
+        }
+        let i = visual.unwrap_or(self.tabs.index);
+        let (id, path, text) = if i == self.tabs.index {
+            (self.buffer_id.clone(), self.path.clone(), self.snapshot(cx))
+        } else if let Some(t) = self.tabs.parked.get(i - usize::from(i > self.tabs.index)) {
+            (t.id.clone(), t.path.clone(), t.text.clone())
+        } else {
+            return;
+        };
+        let name = path
+            .as_ref()
+            .map(|p| workspace::label(p))
+            .unwrap_or_else(|| "未命名".into());
+        let owner = cx.entity();
+        let main = w.window_handle();
+        if kind == 2 {
+            cx.defer(move |cx| {
+                let result = cx.open_window(
+                    WindowOptions {
+                        titlebar: Some(TitlebarOptions {
+                            title: Some(format!("{name} · 墨页").into()),
+                            ..Default::default()
+                        }),
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                            None,
+                            size(px(670.), px(630.)),
+                            cx,
+                        ))),
+                        ..Default::default()
+                    },
+                    move |win, cx| {
+                        let pane =
+                            cx.new(|cx| Source::new(owner, id, text, name, Some(main), win, cx));
+                        cx.new(|cx| Root::new(pane, win, cx))
+                    },
+                );
+                if let Err(e) = result {
+                    eprintln!("打开窗口失败: {e}");
+                }
+            });
+        } else {
+            if self.reader.is_some() {
+                self.message = "请先关闭 PDF 阅读器".into();
+                cx.notify();
+                return;
+            }
+            let pane = cx.new(|cx| Source::new(owner, id, text, name, None, w, cx));
+            self.split = Some(Split {
+                pane,
+                below: kind == 1,
+            });
+            self.visible = false;
+            cx.notify();
+        }
+    }
+}
+impl Source {
+    fn new(
+        owner: Entity<Editor>,
+        id: Buffer,
+        base: String,
+        name: String,
+        main: Option<AnyWindowHandle>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .multi_line(true)
+                .soft_wrap(true)
+                .default_value(base.replace("\r\n", "\n"))
+        });
+        cx.subscribe(&input, |s, input, event: &InputEvent, cx| {
+            if !matches!(event, InputEvent::Change) || s.stale {
+                return;
+            }
+            let next = input.read(cx).value().to_string();
+            let next = if s.base.contains("\r\n") {
+                next.replace("\r\n", "\n").replace('\n', "\r\n")
+            } else {
+                next
+            };
+            if next == s.base {
+                return;
+            }
+            let ok = s
+                .editor
+                .update(cx, |editor, cx| {
+                    editor.sync_source(&s.id, &s.base, next.clone(), cx)
+                })
+                .unwrap_or(false);
+            if ok {
+                s.base = next;
+            } else {
+                s.stale = true;
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.observe_in(&owner, w, |s, editor, w, cx| {
+            if s.stale {
+                return;
+            }
+            let Some(text) = editor.read(cx).buffer(&s.id, cx) else {
+                s.stale = true;
+                cx.notify();
+                return;
+            };
+            if text != s.base {
+                if s.input
+                    .update(cx, |v, cx| v.marked_text_range(w, cx).is_some())
+                {
+                    s.stale = true;
+                } else {
+                    s.base = text;
+                    s.input.update(cx, |v, cx| {
+                        let cursor = v.cursor_position();
+                        v.set_value(s.base.replace("\r\n", "\n"), w, cx);
+                        v.set_cursor_position(cursor, w, cx);
+                    });
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        let detached = main.is_some();
+        if detached {
+            cx.observe_release_in(&owner, w, |_, _, w, _| w.remove_window())
+                .detach();
+            input.update(cx, |v, cx| v.focus(w, cx));
+        }
+        Self {
+            editor: owner.downgrade(),
+            main: main.unwrap_or_else(|| w.window_handle()),
+            id,
+            base,
+            name,
+            input,
+            detached,
+            stale: false,
+        }
+    }
+    fn save_buffer(&self, cx: &mut Context<Self>) {
+        if self.stale {
+            return;
+        }
+        let id = self.id.clone();
+        let handle = self.main;
+        let editor = self.editor.clone();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, w, cx| {
+                let _ = editor.update(cx, |s, cx| {
+                    if !s.buffer_id.same(&id)
+                        && let Some(i) = s.tabs.parked.iter().position(|t| t.id.same(&id))
+                    {
+                        s.switch(s.tabs.visual(i), w, cx);
+                    }
+                    if s.buffer_id.same(&id) {
+                        s.save(&Save, w, cx);
+                    }
+                });
+            });
+        });
+    }
+    fn close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.detached {
+            w.remove_window();
+        } else {
+            let _ = self.editor.update(cx, |s, cx| {
+                s.split = None;
+                w.focus(&s.focus);
+                cx.notify();
+            });
+        }
+    }
+}
+
+impl Render for Source {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(ink::paper())
+            .p_2()
+            .gap_2()
+            .min_h_0()
+            .min_w_0()
+            .on_action(cx.listener(|s, _: &CloseNote, w, cx| s.close(w, cx)))
+            .on_action(cx.listener(|s, _: &Save, _, cx| {
+                cx.stop_propagation();
+                s.save_buffer(cx);
+            }))
+            .on_action(cx.listener(|_, _: &Quit, _, cx| {
+                cx.stop_propagation();
+                termination::request();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .child(format!("源码 · {}", self.name)),
+                    )
+                    .when(!self.detached, |d| {
+                        d.child(button("切换方向").on_click(cx.listener(|s, _, _, cx| {
+                            let _ = s.editor.update(cx, |e, cx| {
+                                if let Some(split) = &mut e.split {
+                                    split.below = !split.below;
+                                }
+                                cx.notify();
+                            });
+                        })))
+                    })
+                    .when(!self.stale, |d| {
+                        d.child(
+                            button("保存").on_click(cx.listener(|s, _, _, cx| s.save_buffer(cx))),
+                        )
+                    })
+                    .child(button("关闭").on_click(cx.listener(|s, _, w, cx| s.close(w, cx)))),
+            )
+            .when(self.stale, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(ink::danger())
+                        .child("原标签已关闭或有冲突，停止同步。请复制内容后重开。"),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(Input::new(&self.input).size_full().disabled(self.stale)),
+            )
+    }
+}

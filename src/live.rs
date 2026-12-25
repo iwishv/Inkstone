@@ -819,7 +819,7 @@ impl EntityInputHandler for Editor {
                 l.insert(r, text, false, None);
             }
             self.changed(cx);
-            if matches!(text, "[" | "/" | "[[") {
+            if matches!(text, "[" | "/" | "[[" | "@") {
                 self.suggest_nav(w, cx);
             }
         }
@@ -1069,7 +1069,7 @@ impl Editor {
                                 .unwrap_or_else(|| b.source.clone());
                             s.doc[r].to_owned()
                         };
-                        if s.follow_wiki(&text, at, w, cx) {
+                        if s.follow_pdf(&text, at, w, cx) || s.follow_wiki(&text, at, w, cx) {
                             cx.stop_propagation();
                             return;
                         }

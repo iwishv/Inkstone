@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod figures;
 use std::{
     cell::Cell,
     fs,
@@ -9,6 +10,7 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Media {
+    figures: Rc<figures::Figures>,
     pub centers: Vec<Pixels>,
     pub pending: Option<Import>,
     resize: Option<Resize>,

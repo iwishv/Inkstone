@@ -192,6 +192,56 @@ impl Agent {
         })
     }
     fn new(w: &mut Window, cx: &mut Context<Editor>) -> Self {
+        let editor = cx.weak_entity();
+        cx.intercept_keystrokes(move |e, w, cx| {
+            let Some(editor) = editor.upgrade() else {
+                return;
+            };
+            let Some(a) = editor.read(cx).agent.as_ref() else {
+                return;
+            };
+            if !a.open
+                || !a.work.inline
+                || a.setup
+                || a.work.drawer
+                || !matches!(e.keystroke.key.as_str(), "escape" | "enter")
+                || e.keystroke.modifiers.shift
+            {
+                return;
+            }
+            if !a.prompt.read(cx).focus_handle(cx).is_focused(w)
+                && !editor.read(cx).focus.is_focused(w)
+            {
+                return;
+            }
+            if e.keystroke.key == "enter"
+                && (a.change.is_none() || !a.prompt.read(cx).value().trim().is_empty())
+            {
+                return;
+            }
+            if a.prompt
+                .clone()
+                .update(cx, |v, cx| v.marked_text_range(w, cx).is_some())
+            {
+                return;
+            }
+            cx.stop_propagation();
+            w.prevent_default();
+            editor.update(cx, |s, cx| {
+                if e.keystroke.key == "escape" {
+                    let a = s.ai();
+                    a.stop();
+                    a.change = None;
+                    a.work.inline = false;
+                    a.status = "已取消改写".into();
+                    w.focus(&s.focus);
+                } else {
+                    s.decide(true, w, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         let config = Config::read();
         let profile = config.profile();
         let prompt = cx.new(|cx| {
@@ -424,7 +474,7 @@ impl Editor {
     }
     pub(crate) fn inline_review(&self, cx: &mut Context<Self>) -> Option<Div> {
         let a = self.agent.as_ref()?;
-        if !a.open || a.setup || a.work.drawer || a.running.is_some() || self.settings.open {
+        if !a.open || a.setup || a.work.drawer || self.settings.open {
             return None;
         }
         if !a.work.inline && a.change.is_none() {
@@ -453,6 +503,13 @@ impl Editor {
             .flex_col()
             .gap_2()
             .text_sm();
+        if a.running.is_some() {
+            return Some(
+                panel
+                    .child("改写中 · Esc 取消")
+                    .child(Input::new(&a.prompt).h(px(42.))),
+            );
+        }
         if a.change.is_some() {
             let i = a.work.part;
             let (old, new) = a.work.pieces.get(i)?;
@@ -481,6 +538,18 @@ impl Editor {
                                 .on_click(cx.listener(|s, _, w, cx| s.decide(true, w, cx))),
                         ),
                 );
+            if a.work.inline {
+                panel = panel
+                    .child("回车采用此段 · Esc 取消 · 输入新要求继续修改")
+                    .child(Self::prompt_box(a, px(55.), cx))
+                    .child(button("继续调整").on_click(cx.listener(|s, _, w, cx| {
+                        if s.ai().prompt.read(cx).value().trim().is_empty() {
+                            s.ai().prompt.update(cx, |v, cx| v.focus(w, cx));
+                        } else {
+                            s.submit_prompt(w, cx);
+                        }
+                    })));
+            }
         } else {
             panel = panel
                 .child("改写选区 · 输入要求")
@@ -504,6 +573,28 @@ impl Editor {
     }
     fn ai(&mut self) -> &mut Agent {
         self.agent.as_mut().unwrap()
+    }
+    #[cfg(feature = "layout-test")]
+    pub(crate) fn mock_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.restore_doc("原句".into(), 0, w, cx);
+        self.span = Some((0, 6));
+        self.toggle_ai(true, true, w, cx);
+        let a = self.ai();
+        a.setup = false;
+        a.work.inline = true;
+        a.work.review("原句", "新句");
+        a.change = Some(Change {
+            target: Target {
+                text: "原句".into(),
+                range: 0..6,
+            },
+            reply: "新句".into(),
+        });
+        a.prompt.update(cx, |v, cx| {
+            v.set_value("", w, cx);
+            v.focus(w, cx);
+        });
+        cx.notify();
     }
     pub(super) fn toggle_ai(
         &mut self,
@@ -565,6 +656,46 @@ impl Editor {
             .child(Input::new(&a.prompt).w_full().h(height))
     }
     fn submit_prompt(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ai().work.inline && self.ai().change.is_some() {
+            let a = self.ai();
+            if a.prompt
+                .update(cx, |v, cx| v.marked_text_range(w, cx).is_some())
+            {
+                return;
+            }
+            let instruction = a.prompt.read(cx).value().trim().to_owned();
+            if instruction.is_empty() {
+                self.decide(true, w, cx);
+                return;
+            }
+            let change = self.ai().change.take().unwrap();
+            if self.snapshot(cx) != change.target.text
+                || self.selection_range() != Some(change.target.range.clone())
+            {
+                self.ai().change = Some(change);
+                self.ai().status = "原文或选区已变化，请重新选择".into();
+                cx.notify();
+                return;
+            }
+            let prompt = format!(
+                "在上次改写稿的基础上继续修改，只输出完整的新稿。\n上次稿件：\n{}\n新要求：{}",
+                change.reply, instruction
+            );
+            self.ai()
+                .prompt
+                .update(cx, |v, cx| v.set_value(prompt, w, cx));
+            if let Err(error) = self.send_ai(cx) {
+                self.ai().change = Some(change);
+                self.ai().status = error;
+                self.ai()
+                    .prompt
+                    .update(cx, |v, cx| v.set_value(instruction, w, cx));
+            } else {
+                self.ai().prompt.update(cx, |v, cx| v.set_value("", w, cx));
+            }
+            cx.notify();
+            return;
+        }
         let a = self.ai();
         if a.running.is_some()
             || a.plan.is_some()
@@ -578,7 +709,7 @@ impl Editor {
         a.menu = None;
         if let Err(e) = self.send_ai(cx) {
             self.ai().status = e;
-        } else if !self.ai().edit {
+        } else if !self.ai().edit || self.ai().work.inline {
             self.ai().prompt.update(cx, |v, cx| v.set_value("", w, cx));
         }
         cx.notify();
@@ -622,7 +753,11 @@ impl Editor {
             Some(Target { text, range })
         };
         let context = target.as_ref().map_or("", |t| &t.text[t.range.clone()]);
-        let refs = work::references(self.tree.as_ref().map(|t| t.root.as_path()), &question)?;
+        let refs = if a.work.inline {
+            String::new()
+        } else {
+            work::references(self.tree.as_ref().map(|t| t.root.as_path()), &question)?
+        };
         if question.len() + context.len() + refs.len() > 512 * 1024 {
             return Err("输入超过 512 KB，请缩小选区".into());
         }
@@ -844,5 +979,32 @@ impl Editor {
         self.splice_doc(change.target.range, &replacement, w, cx);
         self.ai().work.inline = false;
         self.ai().status = "已应用 · ⌘Z 可撤销".into();
+    }
+    pub(super) fn explain_excerpt(&mut self, text: String, w: &mut Window, cx: &mut Context<Self>) {
+        if self.agent.as_ref().is_some_and(|a| {
+            a.running.is_some()
+                || a.change.is_some()
+                || a.plan.is_some()
+                || !a.prompt.read(cx).value().is_empty()
+        }) {
+            self.message = "请先处理 AI 面板中的内容".into();
+            cx.notify();
+            return;
+        }
+        let a = self.agent.get_or_insert_with(|| Agent::new(w, cx));
+        a.open = true;
+        a.scope = Scope::None;
+        a.edit = false;
+        a.work.inline = false;
+        a.work.drawer = false;
+        a.prompt.update(cx, |v, cx| {
+            v.set_value(
+                format!("请用中文解释这段论文，说明关键概念和推理过程：\n{text}"),
+                w,
+                cx,
+            );
+            v.focus(w, cx);
+        });
+        cx.notify();
     }
 }

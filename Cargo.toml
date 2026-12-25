@@ -7,6 +7,7 @@ edition = "2024"
 layout-test = []
 
 [dependencies]
+raw-window-handle = "0.6"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots", "stream"] }
 tokio = { version = "1", features = ["rt", "net", "time"] }
 async-channel = "2"
