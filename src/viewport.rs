@@ -91,9 +91,20 @@ impl Editor {
         let prefs = &self.settings.values;
         let sidebar = self.visible && (!self.ai_open() || w.viewport_size().width >= px(990.));
         let width = (w.viewport_size().width
+            - if self.reader.is_some() {
+                w.viewport_size().width * 0.45
+            } else {
+                px(0.)
+            }
             - px(if sidebar { 248. } else { 0. })
             - px(if self.ai_open() { 338. } else { 0. }))
-        .min(px(prefs.width()));
+        .max(px(1.));
+        let width = if self.split.as_ref().is_some_and(|p| !p.below) {
+            width * 0.5
+        } else {
+            width
+        };
+        let width = width.min(px(prefs.width()));
         let key = (width, prefs.clone(), self.raw);
         let n = if self.raw { 1 } else { self.blocks.len() };
         let cache = &mut self.layout_cache;
@@ -123,7 +134,12 @@ impl Editor {
             cache.starts.resize(n + 1, 0.);
             cache.rebuild(first);
         }
-        let h = f32::from(w.viewport_size().height);
+        let h = f32::from(w.viewport_size().height)
+            * if self.split.as_ref().is_some_and(|p| p.below) {
+                0.5
+            } else {
+                1.
+            };
         let mut y = -f32::from(self.sheet.offset().y) - 32.;
         let mut range = cache.visible(y, h);
         let target = self

@@ -14,6 +14,9 @@ pub fn guard(request: impl Fn() + 'static) {
 pub fn clear() {
     GUARD.with(|slot| slot.borrow_mut().take());
 }
+pub fn request() {
+    should_terminate();
+}
 
 fn should_terminate() -> usize {
     GUARD.with(|slot| match slot.borrow().as_ref() {

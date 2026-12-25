@@ -180,6 +180,33 @@ fn decode_entities(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
+// Read only src, not srcset, data-src, or text inside another attribute.
+fn image_src(tag: &str) -> Option<String> {
+    let (name, mut attrs) = tag.split_once(char::is_whitespace)?;
+    if !name.eq_ignore_ascii_case("img") {
+        return None;
+    }
+    loop {
+        attrs = attrs.trim_start();
+        let end = attrs.find(|c: char| c == '=' || c.is_whitespace())?;
+        let key = &attrs[..end];
+        attrs = attrs[end..].trim_start();
+        let Some(value) = attrs.strip_prefix('=') else {
+            continue;
+        };
+        let value = value.trim_start();
+        let raw;
+        if let Some(q @ ('\'' | '"')) = value.chars().next() {
+            (raw, attrs) = value[1..].split_once(q)?;
+        } else {
+            (raw, attrs) = value.split_at(value.find(char::is_whitespace).unwrap_or(value.len()));
+        }
+        if key.eq_ignore_ascii_case("src") {
+            let url = raw.trim();
+            return (!url.is_empty()).then(|| decode_entities(url));
+        }
+    }
+}
 // Interpret only simple paragraph markup. No HTML execution or resource loading.
 fn html_paragraph(block: &mut Block) {
     let text = block.text.trim();
@@ -187,6 +214,14 @@ fn html_paragraph(block: &mut Block) {
         return;
     };
     let tag = head.to_ascii_lowercase();
+    if body.trim().is_empty()
+        && let Some(src) = image_src(&head[1..])
+    {
+        block.images.push(src);
+        block.sizes.push(None);
+        block.text.clear();
+        return;
+    }
     let attrs = match tag.split_once(char::is_whitespace) {
         Some(("<p", attrs)) => attrs.split_whitespace().collect::<String>(),
         None if tag == "<p" => String::new(),
@@ -216,7 +251,11 @@ fn html_paragraph(block: &mut Block) {
             && let Some((tag, next)) = after.split_once('>')
             && !tag.contains('<')
         {
-            if tag
+            if let Some(src) = image_src(tag) {
+                block.images.push(src);
+                block.sizes.push(None);
+                rest = next;
+            } else if tag
                 .trim_end_matches('/')
                 .trim_end()
                 .eq_ignore_ascii_case("br")
@@ -240,6 +279,9 @@ fn html_paragraph(block: &mut Block) {
                 .push((start..result.len(), style.bold > 0, style.italic > 0));
         }
         rest = &rest[end..];
+    }
+    if !block.images.is_empty() && result.trim().is_empty() {
+        result.clear();
     }
     block.centered = centered;
     block.text = result;
@@ -375,8 +417,16 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                 piece.push_str(&t);
             }
             Event::InlineHtml(t) if html.tag(t.trim_start_matches('<').trim_end_matches('>')) => {}
+            Event::InlineHtml(t) => {
+                if let Some(src) = image_src(t.trim_start_matches('<').trim_end_matches('>')) {
+                    block.images.push(src);
+                    block.sizes.push(None);
+                } else {
+                    piece.push_str(&t);
+                }
+            }
             Event::Text(t) => html.push(&mut piece, &t),
-            Event::Code(t) | Event::Html(t) | Event::InlineHtml(t) => piece.push_str(&t),
+            Event::Code(t) | Event::Html(t) => piece.push_str(&t),
             Event::HardBreak | Event::SoftBreak => piece.push('\n'),
             Event::InlineMath(t) => {
                 block.math_sources.push(range.clone());
@@ -541,6 +591,24 @@ pub fn save_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn html_figure() {
+        assert_eq!(blocks("<p><img src='a'></p>")[0].images, ["a"]);
+        let url = "https://ar5iv.labs.arxiv.org/html/2301.10241/assets/x1.png";
+        let doc = format!(r#"<p align="center"><img src="{url}"></p>"#);
+        let b = &blocks(&doc)[0];
+        assert!(b.centered);
+        assert_eq!(b.images, [url]);
+        assert_eq!(b.sizes.len(), 1);
+        assert_eq!(&doc[b.source.clone()], doc);
+        let pair = blocks(
+            r#"<p align="center"><IMG alt="not src='bad'" data-src="bad" SRC = "a.png"/> &emsp; <img src='b.png'></p>"#,
+        );
+        assert_eq!(pair[0].images, ["a.png", "b.png"]);
+        assert!(pair[0].text.is_empty());
+        assert!(blocks("~~~html\n<img src='a'>\n~~~")[0].images.is_empty());
+        assert_eq!(blocks("<img src=\"a.png\">")[0].images, ["a.png"]);
+    }
     #[test]
     fn author_markup_survives_nested_tags() {
         let doc = "<p align=\"center\">\r\nSara<sup>*</sup> &emsp; 李<sup>12</sup><br>\r\n<strong>甲<em>乙</em></strong> <custom>H<sub>2</sub>O</custom><br><br>同等贡献\r\n</p>";

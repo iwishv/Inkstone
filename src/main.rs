@@ -1,4 +1,5 @@
 mod agent;
+mod bib;
 mod document;
 mod editing;
 mod equation;
@@ -15,6 +16,7 @@ mod media;
 mod navigator;
 mod pdf;
 mod prediction;
+mod reader;
 mod recovery;
 mod settings;
 mod shortcuts;
@@ -54,7 +56,15 @@ actions!(
         Find,
         FindFolder,
         QuickOpen,
+        Citations,
+        ImportDoi,
+        Zotero,
+        Bibliography,
         NoteLinks,
+        SplitRight,
+        SplitBelow,
+        Detach,
+        Graph,
         Versions,
         Replace,
         FindNext,
@@ -80,8 +90,12 @@ enum Exit {
 }
 
 struct Editor {
+    buffer_id: tabs::split::Buffer,
+    split: Option<tabs::split::Split>,
     library: library::Panel,
     nav: navigator::Navigator,
+    bib: bib::Library,
+    reader: Option<std::rc::Rc<reader::Reader>>,
     prediction: prediction::Engine,
     agent: Option<agent::Agent>,
     settings: settings::Settings,
@@ -118,18 +132,33 @@ struct Editor {
 impl Editor {
     fn preview_block(&self, b: &Block, i: usize, base: usize, cx: &mut Context<Self>) -> Div {
         let mut content = div().w_full().min_w_0();
+        let paired = b.centered && b.images.len() == 2 && b.sizes.iter().all(Option::is_none);
+        let mut figures = div()
+            .w_full()
+            .min_w_0()
+            .when(paired, |d| d.flex().items_center().gap_3());
         for (n, url) in b.images.iter().enumerate() {
-            let Some(path) = image_path(self.path.as_deref(), url) else {
-                content = content.child("仅支持本地图片，请检查图片路径");
-                continue;
+            let figure = if media::figures::trusted(url) {
+                self.remote_figure(url, cx)
+            } else if let Some(path) = image_path(self.path.as_deref(), url) {
+                self.picture(
+                    path,
+                    b.sizes.get(n).and_then(Option::as_ref),
+                    base,
+                    b.source.start,
+                    cx,
+                )
+            } else {
+                div().child("仅支持本地图片和 ar5iv 论文插图")
             };
-            content = content.child(self.picture(
-                path,
-                b.sizes.get(n).and_then(Option::as_ref),
-                base,
-                b.source.start,
-                cx,
-            ));
+            figures = figures.child(if paired {
+                div().min_w_0().flex_1().child(figure)
+            } else {
+                figure
+            });
+        }
+        if !b.images.is_empty() {
+            content = content.child(figures);
         }
         if b.images.is_empty() || !b.text.is_empty() {
             content = content.child(
@@ -222,6 +251,10 @@ impl Editor {
             settings,
             library: library::Panel::new(window, cx),
             nav: navigator::Navigator::new(window, cx),
+            buffer_id: Default::default(),
+            split: None,
+            bib: bib::load(),
+            reader: None,
             agent: None,
             prediction: Default::default(),
             tabs: Default::default(),
@@ -386,6 +419,12 @@ impl Editor {
         }
     }
     fn request_exit(&mut self, exit: Exit, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(exit, Exit::Tab) && self.pdf_dirty() {
+            self.message = "PDF 有未保存的批注，请先另存或放弃批注".into();
+            window.activate_window();
+            cx.notify();
+            return;
+        }
         if self.pending {
             return;
         }
@@ -532,10 +571,17 @@ impl Editor {
                     for path in paths {
                         if folder {
                             s.open_folder(path, w, cx)
+                        } else if reader::is_pdf(&path) {
+                            s.open_pdf(path, 1, w, cx);
+                        } else if path
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("bib"))
+                        {
+                            s.import_bib(Some(path), None, cx);
                         } else if workspace::note(&path) {
                             s.load(path, w, cx)
                         } else {
-                            s.message = "请选择 .md、.markdown 或 .txt 文件".into();
+                            s.message = "请选择 Markdown、TXT、PDF 或 BibTeX 文件".into();
                             cx.notify();
                         }
                     }
@@ -909,6 +955,20 @@ impl Render for Editor {
             .bg(ink::paper())
             .text_color(ink::text())
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(|s, _: &SplitRight, w, cx| s.open_split(None, 0, w, cx)))
+            .on_action(cx.listener(|s, _: &SplitBelow, w, cx| s.open_split(None, 1, w, cx)))
+            .on_action(cx.listener(|s, _: &Detach, w, cx| s.open_split(None, 2, w, cx)))
+            .on_action(
+                cx.listener(|s, _: &Graph, w, cx| s.navigate(navigator::Mode::Graph, None, w, cx)),
+            )
+            .on_action(cx.listener(|s, _: &Citations, w, cx| s.cite(w, cx)))
+            .on_action(
+                cx.listener(|s, _: &ImportDoi, w, cx| {
+                    s.navigate(navigator::Mode::Doi, None, w, cx)
+                }),
+            )
+            .on_action(cx.listener(|s, _: &Zotero, _, cx| s.import_bib(None, None, cx)))
+            .on_action(cx.listener(|s, _: &Bibliography, w, cx| s.bibliography(w, cx)))
             .on_action(
                 cx.listener(|s, _: &QuickOpen, w, cx| {
                     s.navigate(navigator::Mode::Open, None, w, cx)
@@ -1042,19 +1102,49 @@ impl Render for Editor {
                     )
                     .child(
                         div()
-                            .id("sheet")
-                            .bg(prefs.margin_color())
-                            .on_drop(cx.listener(Self::drop_images))
-                            .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(ink::active()))
                             .flex()
-                            .flex_col()
-                            .items_center()
-                            .min_w_0()
                             .flex_1()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.sheet)
-                            .child(page),
+                            .min_w_0()
+                            .min_h_0()
+                            .when(self.split.as_ref().is_some_and(|p| p.below), |d| {
+                                d.flex_col()
+                            })
+                            .child(
+                                div()
+                                    .id("sheet")
+                                    .min_h_0()
+                                    .on_drop(cx.listener(|s, t: &tabs::DragTab, w, cx| {
+                                        let pos = w.mouse_position();
+                                        let below = pos.y > w.viewport_size().height * 0.72;
+                                        s.open_split(Some(t.0), usize::from(below), w, cx);
+                                    }))
+                                    .bg(prefs.margin_color())
+                                    .on_drop(cx.listener(Self::drop_images))
+                                    .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(ink::active()))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.sheet)
+                                    .child(page),
+                            )
+                            .when_some(self.split.as_ref(), |d, p| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .min_w_0()
+                                        .border_1()
+                                        .border_color(ink::line())
+                                        .child(p.pane.clone()),
+                                )
+                            }),
                     )
+                    .when(self.reader.is_some(), |d| {
+                        d.child(self.pdf_panel(window, cx))
+                    })
                     .when(self.ai_open(), |d| d.child(self.ai_panel(cx))),
             )
             .child(
@@ -1136,7 +1226,13 @@ fn main() {
     });
     app.run(|cx: &mut App| {
         gpui_component::init(cx);
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &Quit, cx| {
+            if cx.windows().is_empty() {
+                cx.quit()
+            } else {
+                termination::request()
+            }
+        });
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-j", Assistant, None),
@@ -1182,6 +1278,9 @@ fn main() {
                 name: "文件".into(),
                 items: vec![
                     MenuItem::action("打开…", Open),
+                    MenuItem::action("左右分屏", SplitRight),
+                    MenuItem::action("上下分屏", SplitBelow),
+                    MenuItem::action("在独立窗口编辑", Detach),
                     MenuItem::action("新建标签", NewTab),
                     MenuItem::action("最近打开", Recent),
                     MenuItem::action("打开目录…", Folder),
@@ -1191,6 +1290,16 @@ fn main() {
                     MenuItem::action("上一标签", PrevTab),
                     MenuItem::action("下一标签", NextTab),
                     MenuItem::action("关闭标签", CloseNote),
+                ],
+            },
+            Menu {
+                name: "文献".into(),
+                items: vec![
+                    MenuItem::action("打开 PDF / 导入 BibTeX…", Open),
+                    MenuItem::action("通过 DOI 导入…", ImportDoi),
+                    MenuItem::action("从本机 Zotero 导入最近 100 条", Zotero),
+                    MenuItem::action("插入引用…", Citations),
+                    MenuItem::action("生成或更新参考文献", Bibliography),
                 ],
             },
             Menu {
@@ -1208,6 +1317,7 @@ fn main() {
                     MenuItem::action("目录搜索与替换", FindFolder),
                     MenuItem::action("快速打开", QuickOpen),
                     MenuItem::action("双向链接", NoteLinks),
+                    MenuItem::action("知识关系图谱", Graph),
                     MenuItem::action("查找与替换", Replace),
                     MenuItem::action("下一处", FindNext),
                     MenuItem::action("上一处", FindPrev),
@@ -1249,6 +1359,10 @@ fn open_editor(cx: &mut App) {
                 s.offer_recovery(window, cx);
             });
             #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_RESEARCH_TEST").is_some() {
+                tabs::split::smoke(editor.clone(), window, cx);
+            }
+            #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_NAV_TEST").is_some() {
                 navigator::smoke(editor.clone(), window, cx);
             }
@@ -1271,6 +1385,10 @@ fn open_editor(cx: &mut App) {
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_FORMULA_TEST").is_some() {
                 formulas::smoke(editor.clone(), window, cx);
+            }
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_FIGURE_TEST").is_some() {
+                media::figures::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_MEDIA_TEST").is_some() {
@@ -1336,7 +1454,10 @@ fn open_editor(cx: &mut App) {
                     if editor.read(cx).pending {
                         return false;
                     }
-                    if editor.read(cx).dirty || editor.read(cx).tabs.has_dirty() {
+                    if editor.read(cx).dirty
+                        || editor.read(cx).tabs.has_dirty()
+                        || editor.read(cx).pdf_dirty()
+                    {
                         editor.update(cx, |s, cx| s.request_exit(Exit::Window, w, cx));
                         return false;
                     }

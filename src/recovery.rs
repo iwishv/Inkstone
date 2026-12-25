@@ -130,7 +130,7 @@ impl Autosave {
         }
         *self = Self::default();
     }
-    fn backup(&mut self, path: Option<&Path>, text: &str) -> io::Result<()> {
+    pub(super) fn backup(&mut self, path: Option<&Path>, text: &str) -> io::Result<()> {
         if self.draft.is_none() {
             self.draft = Some(Draft::create(&directory()?)?);
         }
