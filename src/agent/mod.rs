@@ -2,7 +2,10 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 mod accounts;
+mod batch;
 mod codex;
+mod context;
+mod folder;
 #[cfg(feature = "layout-test")]
 mod test_window;
 mod transport;
@@ -26,7 +29,6 @@ const SERVICES: [(&str, &str); 8] = [
     ("自定义", ""),
     ("OpenAI", "ChatGPT · Codex"),
 ];
-const LABELS: [&str; 4] = ["润色", "翻译", "总结", "扩写"];
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Profile {
     base: String,
@@ -38,7 +40,9 @@ struct Config {
     profiles: Vec<Profile>,
     provider: usize,
     model: usize,
-    commands: [String; 4],
+    // Preserve previously saved custom prompts without using them in chat.
+    #[serde(rename = "commands", skip_serializing_if = "Option::is_none")]
+    legacy_commands: Option<[String; 4]>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -52,13 +56,7 @@ impl Default for Config {
                 .collect(),
             provider: 0,
             model: 0,
-            commands: [
-                "润色以下文字，保留原意、Markdown 格式和公式。",
-                "请翻译为简体中文，保留专业术语、格式和公式。",
-                "请归纳要点、结论和局限。",
-                "请扩展以下内容，不要虚构数据或出处。",
-            ]
-            .map(String::from),
+            legacy_commands: None,
         }
     }
 }
@@ -99,6 +97,8 @@ impl Config {
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Scope {
+    Agent,
+    Folder,
     None,
     Selection,
     Document,
@@ -112,6 +112,7 @@ struct Change {
     reply: String,
 }
 struct Running {
+    sources: Option<batch::Sources>,
     id: u64,
     stop: async_channel::Sender<()>,
     question: String,
@@ -124,6 +125,8 @@ enum ChatMenu {
     Options,
 }
 pub(super) struct Agent {
+    plan: Option<batch::Batch>,
+    undo_batch: Option<batch::Batch>,
     menu: Option<ChatMenu>,
     catalog: Option<Task<()>>,
     catalog_loaded: bool,
@@ -136,7 +139,6 @@ pub(super) struct Agent {
     base: Entity<InputState>,
     models: Entity<InputState>,
     key: Entity<InputState>,
-    commands: [Entity<InputState>; 4],
     scope: Scope,
     edit: bool,
     history: Vec<(String, String)>,
@@ -197,7 +199,7 @@ impl Agent {
                 .multi_line(true)
                 .rows(3)
                 .soft_wrap(true)
-                .placeholder("Enter 发送 · Shift+Enter 换行")
+                .placeholder("输入你的需求…")
         });
         let base = cx.new(|cx| {
             InputState::new(w, cx)
@@ -214,18 +216,10 @@ impl Agent {
                 .masked(true)
                 .placeholder("留空保留原地址的密钥")
         });
-        let commands = config.commands.clone().map(|v| {
-            cx.new(|cx| {
-                InputState::new(w, cx)
-                    .multi_line(true)
-                    .rows(3)
-                    .soft_wrap(true)
-                    .placeholder("输入自定义提示词…")
-                    .default_value(v)
-            })
-        });
         Self {
             open: false,
+            plan: None,
+            undo_batch: None,
             menu: None,
             catalog: None,
             catalog_loaded: false,
@@ -237,8 +231,7 @@ impl Agent {
             base,
             models,
             key,
-            commands,
-            scope: Scope::None,
+            scope: Scope::Agent,
             edit: false,
             history: vec![],
             status: String::new(),
@@ -264,14 +257,21 @@ impl Agent {
         }
     }
     pub fn clear(&mut self) {
+        self.plan = None;
         self.menu = None;
         self.work.reset();
         self.stop();
         self.history.clear();
         self.change = None;
         self.status.clear();
-        self.scope = Scope::None;
+        if matches!(self.scope, Scope::Document | Scope::Selection) {
+            self.scope = Scope::Agent;
+        }
         self.edit = false;
+    }
+    fn new_chat(&mut self, w: &mut Window, cx: &mut Context<Editor>) {
+        self.reset_document(w, cx);
+        self.scope = Scope::Agent;
     }
     pub fn reset_document(&mut self, w: &mut Window, cx: &mut Context<Editor>) {
         self.clear();
@@ -335,7 +335,6 @@ impl Agent {
         };
         config.provider = self.editing;
         config.model = 0;
-        config.commands = std::array::from_fn(|i| self.commands[i].read(cx).value().to_string());
         config.save()?;
         self.key.update(cx, |v, cx| v.set_value("", w, cx));
         self.switch(config);
@@ -381,7 +380,24 @@ impl Agent {
             self.status = "未收到文本，请检查模型是否支持对话".into();
             return;
         }
-        if let Some(target) = r.target {
+        if let Some(sources) = r.sources {
+            match sources.plan(&r.reply) {
+                Ok((summary, plan)) => {
+                    self.plan = plan;
+                    self.history.push((r.question, summary));
+                    self.status = if self.plan.is_some() {
+                        "待确认 · 尚未写入"
+                    } else {
+                        "没有文件变更"
+                    }
+                    .into();
+                }
+                Err(e) => {
+                    self.history.push((r.question, e.clone()));
+                    self.status = e;
+                }
+            }
+        } else if let Some(target) = r.target {
             if target.text[target.range.clone()].replace("\r\n", "\n")
                 == r.reply.replace("\r\n", "\n")
             {
@@ -516,7 +532,7 @@ impl Editor {
         let a = self.agent.get_or_insert_with(|| Agent::new(w, cx));
         a.open = true;
         a.menu = None;
-        if selection && a.running.is_none() {
+        if selection && a.running.is_none() && a.plan.is_none() {
             a.work.drawer = false;
             a.work.inline = edit && selected && !a.setup;
             a.scope = Scope::Selection;
@@ -551,6 +567,7 @@ impl Editor {
     fn submit_prompt(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let a = self.ai();
         if a.running.is_some()
+            || a.plan.is_some()
             || a.change.is_some()
             || a.setup
             || a.prompt
@@ -568,14 +585,27 @@ impl Editor {
     }
     fn send_ai(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let a = self.agent.as_ref().unwrap();
-        if a.running.is_some() || a.change.is_some() || a.setup {
+        if a.running.is_some() || a.change.is_some() || a.plan.is_some() || a.setup {
             return Ok(());
         }
         let question = a.prompt.read(cx).value().trim().to_string();
         if question.is_empty() {
-            return Err("请输入问题或选择快捷指令".into());
+            return Err("请输入你的需求".into());
         }
-        let target = if a.scope == Scope::None {
+        let agent = a.scope == Scope::Agent;
+        if agent && self.tree.is_none() {
+            return Err("请先打开笔记目录".into());
+        }
+        if agent && let Some(plan) = self.title_plan(&question, cx)? {
+            let a = self.ai();
+            a.history
+                .push((question, "已定位当前笔记的标题，请检查预览。".into()));
+            a.plan = Some(plan);
+            a.status = "仅修改标题 · 待确认".into();
+            a.scroll.scroll_to_bottom();
+            return Ok(());
+        }
+        let target = if matches!(a.scope, Scope::None | Scope::Folder | Scope::Agent) {
             if a.edit {
                 return Err("改写需要选区或全文".into());
             }
@@ -602,12 +632,14 @@ impl Editor {
         if !profile.key && a.config.provider < 5 {
             return Err("请先在配置中填写 API Key".into());
         }
-        let tool = if !a.edit && question.starts_with("/工具 ") {
+        let tool = if agent {
+            batch::GUIDE
+        } else if !a.edit && question.starts_with("/工具 ") {
             r#"只提议一个操作并输出纯 JSON：{"tool":"search","name":"关键词"} 或 {"tool":"read","name":"相对路径.md"} 或 {"tool":"write","name":"相对路径.md","content":"完整文件内容"}。不要说操作已执行。"#
         } else {
             ""
         };
-        let payload = transport::messages(
+        let mut payload = transport::messages(
             model,
             claude,
             &a.history,
@@ -615,21 +647,43 @@ impl Editor {
             context,
             a.edit,
         );
-        let (stop, rx) = if a.config.provider == CHATGPT {
-            codex::start(payload)
-        } else {
-            transport::start(transport::Request {
-                url: transport::endpoint(&profile.base, claude)?,
-                claude,
-                payload,
-                use_key: profile.key,
-            })?
-        };
+        let endpoint = (a.config.provider != CHATGPT)
+            .then(|| transport::endpoint(&profile.base, claude))
+            .transpose()?;
+        let use_key = profile.key;
+        let root = self
+            .tree
+            .as_ref()
+            .filter(|_| agent || a.scope == Scope::Folder)
+            .map(|t| t.root.clone());
+        let (stop, cancel) = async_channel::bounded(1);
+        let scan = root.as_ref().map(|dir| {
+            let dir = dir.clone();
+            let query = match a.history.last() {
+                Some((previous, _)) => format!("{question}\n{previous}"),
+                None => question.clone(),
+            };
+            let budget = 524288 - question.len() - refs.len();
+            let current = self
+                .path
+                .as_ref()
+                .filter(|p| p.starts_with(&dir))
+                .map(|p| (p.clone(), self.snapshot(cx)));
+            cx.background_executor().spawn(async move {
+                let mut sources = agent.then(|| batch::Sources {
+                    root: dir.clone(),
+                    ..Default::default()
+                });
+                let extra = folder::scan(&dir, &query, current, budget, cancel, sources.as_mut());
+                (extra, sources)
+            })
+        });
         let a = self.ai();
         a.serial += 1;
         let id = a.serial;
         a.status.clear();
         a.running = Some(Running {
+            sources: None,
             id,
             stop,
             question,
@@ -637,56 +691,135 @@ impl Editor {
             reply: String::new(),
         });
         cx.spawn(async move |editor, cx| {
-            loop {
-                let first = rx
-                    .recv()
-                    .await
-                    .unwrap_or_else(|_| transport::Event::End(Err("模型连接意外关闭".into())));
-                let mut incoming = String::new();
-                let mut replace = false;
-                let mut end = None;
-                for e in std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
-                    match e {
-                        transport::Event::Text(t) => incoming.push_str(&t),
-                        transport::Event::Final(t) => {
-                            replace = true;
-                            incoming = t;
+            let mut sources = None;
+            if let Some(scan) = scan {
+                let (extra, scanned) = scan.await;
+                sources = scanned;
+                if let Some(last) = payload["messages"]
+                    .as_array_mut()
+                    .and_then(|m| m.last_mut())
+                    && let Some(serde_json::Value::String(q)) = last.get_mut("content")
+                {
+                    if let Some(src) = &sources {
+                        q.insert_str(0, &src.focus_hint());
+                    }
+                    q.push_str(&extra);
+                }
+            }
+            for round in 0..=3 {
+                let Ok(Some(rx)) = editor.update(cx, |s, cx| {
+                    let changed = root.is_some() && s.tree.as_ref().map(|t| &t.root) != root.as_ref();
+                    let a = s.agent.as_mut()?;
+                    let running = a.running.as_mut().filter(|r| r.id == id)?;
+                    running.sources = sources.take();
+                    let result = if let Some(error) = running.sources.as_mut().and_then(|src|src.error.take()) {
+                        Err(error)
+                    } else if changed {
+                        Err("目录已切换，请重新提问".into())
+                    } else if let Some(url) = endpoint.clone() {
+                        transport::start(transport::Request {
+                            url,
+                            claude,
+                            payload: payload.clone(),
+                            use_key,
+                        })
+                    } else {
+                        Ok(codex::start(payload.clone()))
+                    };
+                    match result {
+                        Ok((stop, rx)) => {
+                            running.stop = stop;
+                            Some(rx)
                         }
-                        transport::Event::End(result) => {
-                            end = Some(result);
-                            break;
+                        Err(e) => {
+                            a.finish(Err(e));
+                            cx.notify();
+                            None
                         }
                     }
-                }
-                let finished = end.is_some();
-                if editor
-                    .update(cx, |s, cx| {
-                        let Some(a) = s.agent.as_mut() else {
-                            return false;
-                        };
-                        let Some(r) = a.running.as_mut().filter(|r| r.id == id) else {
-                            return false;
-                        };
-                        if replace {
-                            r.reply.clear();
+                }) else {
+                    return;
+                };
+                loop {
+                    let first = rx
+                        .recv()
+                        .await
+                        .unwrap_or_else(|_| transport::Event::End(Err("模型连接意外关闭".into())));
+                    let mut incoming = String::new();
+                    let mut replace = false;
+                    let mut end = None;
+                    for e in std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
+                        match e {
+                            transport::Event::Text(t) => incoming.push_str(&t),
+                            transport::Event::Final(t) => {
+                                replace = true;
+                                incoming = t;
+                            }
+                            transport::Event::End(result) => {
+                                end = Some(result);
+                                break;
+                            }
                         }
-                        r.reply.push_str(&incoming);
-                        if let Some(result) = end {
-                            a.finish(result);
+                    }
+                    let finished = end.is_some();
+                    let mut retry = None;
+                    if editor
+                        .update(cx, |s, cx| {
+                            let Some(a) = s.agent.as_mut() else {
+                                return false;
+                            };
+                            let Some(r) = a.running.as_mut().filter(|r| r.id == id) else {
+                                return false;
+                            };
+                            if replace {
+                                r.reply.clear();
+                            }
+                            r.reply.push_str(&incoming);
+                            if matches!(&end,Some(Ok(()))) && r.sources.is_some()
+                                && let Some(names)=context::requested(&r.reply) {
+                                if round < 3 {
+                                    a.status = format!("正在补读 {} 篇笔记…",names.len());
+                                    retry = Some((r.sources.take().unwrap(),names));
+                                    r.reply.clear();
+                                    cx.notify();
+                                    return true;
+                                }
+                                end = Some(Err("已补读三轮，请缩小本次任务范围".into()));
+                            }
+                            if let Some(result) = end {
+                                a.status.clear();
+                                a.finish(result);
+                            }
+                            a.scroll.scroll_to_bottom();
+                            cx.notify();
+                            true
+                        })
+                        .ok()
+                        != Some(true) {return;}
+                    if let Some((mut src,names))=retry {
+                        let (updated,more)=cx.background_executor().spawn(async move {
+                            let more=src.supplement(names);
+                            (src,more)
+                        }).await;
+                        let mut updated=updated;
+                        match more {
+                            Ok(extra)=>{
+                                if let Some(serde_json::Value::String(q))=payload["messages"].as_array_mut()
+                                    .and_then(|m|m.last_mut()).and_then(|v|v.get_mut("content")){
+                                    q.push_str("\n墨页已自动补读。请继续处理原需求，不要重复请求已提供的正文。");
+                                    q.push_str(&extra);
+                                }
+                            }
+                            Err(e)=>updated.error=Some(e),
                         }
-                        a.scroll.scroll_to_bottom();
-                        cx.notify();
-                        true
-                    })
-                    .ok()
-                    != Some(true)
-                    || finished
-                {
-                    break;
+                        sources = Some(updated);
+                        break;
+                    }
+                    if finished {return;}
+                    cx.background_executor()
+                        .timer(Duration::from_millis(40))
+                        .await;
                 }
-                cx.background_executor()
-                    .timer(Duration::from_millis(40))
-                    .await;
             }
         })
         .detach();

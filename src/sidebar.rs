@@ -17,6 +17,11 @@ impl Editor {
                     Ok(()) => "已打开目录".into(),
                     Err(e) => format!("无法记住目录：{e}"),
                 };
+                if self.tree.as_ref().is_none_or(|old| old.root != tree.root)
+                    && let Some(agent) = self.agent.as_mut()
+                {
+                    agent.clear();
+                }
                 self.tree = Some(tree);
                 self.tabs.recent_view = false;
                 self.tools.outline = false;

@@ -727,6 +727,8 @@ fn button_base(name: &'static str) -> Stateful<Div> {
         .text_color(ink::accent())
         .child(name)
 }
+const TITLE_HEIGHT: f32 = 40.;
+
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare_layout(window);
@@ -744,6 +746,8 @@ impl Render for Editor {
         let entity = cx.entity();
         let mut page = div()
             .w_full()
+            .min_h_full()
+            .bg(prefs.page_color())
             .max_w(px(prefs.width()))
             .flex_shrink_0()
             .p_8()
@@ -840,12 +844,10 @@ impl Render for Editor {
         if from < total {
             page = page.child(self.layout_cache.spacer(from..total));
         }
-        let name = self
-            .path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or("未命名.md".into());
+        let title_left = px(if window.is_fullscreen() { 4. } else { 88. });
+        let title_width = window.viewport_size().width - title_left
+            - px(if window.is_fullscreen() { 20. } else { 8. });
+        let tool = |name, label, selected| icons::tool(name, label, selected, title_width >= px(800.));
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -936,9 +938,9 @@ impl Render for Editor {
             }))
             .child(
                 TitleBar::new()
-                    .h(px(48.))
-                    .pl(px(if window.is_fullscreen() { 4. } else { 88. }))
-                    .pr_4()
+                    .h(px(TITLE_HEIGHT))
+                    .pl(title_left)
+                    .pr_2()
                     .bg(ink::paper())
                     .border_color(ink::line())
                     .child(
@@ -946,27 +948,30 @@ impl Render for Editor {
                             .flex()
                             .items_center()
                             .w_full()
+                            .max_w(title_width)
                             .min_w_0()
-                            .gap_2()
-                            .child(icons::tool("panel", "目录", self.visible).on_click(
+                            .gap_1()
+                            .when(cfg!(feature = "layout-test"), |bar| {
+                                bar.on_children_prepainted(|items,w,_| {
+                                    if std::env::var_os("INKSTONE_TABS_TEST").is_some() {
+                                        let right = items.last().unwrap().right();
+                                        assert!(right <= w.viewport_size().width, "tools clipped at {right:?}");
+                                    }
+                                })
+                            })
+                            .child(tool("panel", "目录", self.visible).on_click(
                                 cx.listener(|s, _, w, cx| s.sidebar_toggle(&Sidebar, w, cx)),
                             ))
+                            .child(self.tab_strip(cx))
+                            // Keep a draggable area even when tabs overflow.
+                            .child(div().w(px(28.)).h(px(30.)).flex_shrink_0())
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(ink::muted())
-                                    .child(name),
-                            )
-                            .child(
-                                icons::tool("search", "查找", self.tools.open).on_click(
+                                tool("search", "查找", self.tools.open).on_click(
                                     cx.listener(|s, _, w, cx| s.show_search(false, w, cx)),
                                 ),
                             )
                             .child(
-                                icons::tool(
+                                tool(
                                     "code",
                                     if self.raw { "预览" } else { "源码" },
                                     self.raw,
@@ -974,23 +979,22 @@ impl Render for Editor {
                                 .on_click(cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx))),
                             )
                             .child(
-                                icons::tool("folder", "打开", false)
+                                tool("folder", "打开", false)
                                     .on_click(cx.listener(|s, _, w, cx| s.open(&Open, w, cx))),
                             )
                             .child(
-                                icons::tool("save", "保存", self.dirty)
+                                tool("save", "保存", self.dirty)
                                     .on_click(cx.listener(|s, _, w, cx| s.save(&Save, w, cx))),
                             )
-                            .child(icons::tool("agent", "AI", self.ai_open()).on_click(
+                            .child(tool("agent", "AI", self.ai_open()).on_click(
                                 cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx)),
                             ))
                             .child(
-                                icons::tool("prefs", "设置", self.settings.open)
+                                tool("prefs", "设置", self.settings.open)
                                     .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
                             ),
                     ),
             )
-            .child(self.tab_strip(cx))
             .when(self.tools.open, |d| d.child(self.search_bar(cx)))
             .child(
                 div()
@@ -1005,6 +1009,7 @@ impl Render for Editor {
                     .child(
                         div()
                             .id("sheet")
+                            .bg(prefs.margin_color())
                             .on_drop(cx.listener(Self::drop_images))
                             .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(ink::active()))
                             .flex()
@@ -1168,7 +1173,7 @@ fn open_editor(cx: &mut App) {
         WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some("墨页".into()),
-                traffic_light_position: Some(point(px(15.), px(17.))),
+                traffic_light_position: Some(point(px(15.), px(TITLE_HEIGHT / 2. - 7.))),
                 ..TitleBar::title_bar_options()
             }),
             window_min_size: Some(size(px(610.), px(360.))),

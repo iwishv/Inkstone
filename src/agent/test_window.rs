@@ -8,7 +8,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", socket.local_addr().unwrap());
     let mock = std::thread::spawn(move || {
-        for i in 0..7 {
+        for i in 0..9 {
             let (mut conn, _) = socket.accept().unwrap();
             let mut data = vec![0; 8192];
             let mut read = 0;
@@ -20,6 +20,14 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data[at + 4..read])
                 {
                     assert_eq!(v["model"], if i >= 2 { "local-b" } else { "local-a" });
+                    assert_eq!(
+                        v.to_string().contains("nested/fixture.md"),
+                        i == 1 || i >= 7
+                    );
+                    assert_eq!(v.to_string().contains("目录测试正文"), i == 1 || i == 8);
+                    if i == 7 {
+                        assert!(v.to_string().contains("文件编辑 Agent"));
+                    }
                     if i == 2 {
                         assert_eq!(v["messages"][2]["content"], "新内容");
                     }
@@ -39,6 +47,20 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
             )
             .unwrap();
+            if i == 7 {
+                let event = serde_json::json!({"choices":[{"delta":{"content":r#"{"read":["nested/fixture.md"]}"#}}]});
+                write!(conn, "data: {event}\n\ndata: [DONE]\n\n").unwrap();
+                continue;
+            }
+            if i == 8 {
+                let plan = serde_json::json!({"summary":"修改并新建","edits":[
+                    {"path":"nested/fixture.md","old":"目录测试正文","new":"新版正文"},
+                    {"path":"result.md","old":null,"new":"新笔记"}
+                ]});
+                let event = serde_json::json!({"choices":[{"delta":{"content":plan.to_string()}}]});
+                write!(conn, "data: {event}\n\ndata: [DONE]\n\n").unwrap();
+                continue;
+            }
             let parts: &[&str] = match i {
                 4 => &["旧建议"],
                 6 => &["动态建模场景。"],
@@ -61,8 +83,15 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
             }
         }
     });
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("nested")).unwrap();
+    std::fs::write(folder.path().join("nested/fixture.md"), "目录测试正文").unwrap();
     editor.update(cx, |s, cx| {
+        s.tree = Some(workspace::Tree::open(folder.path().to_owned()).unwrap());
         assert!(s.agent.is_none());
+        s.toggle_ai(false, false, w, cx);
+        assert!(s.ai().scope == Scope::Agent);
+        s.toggle_ai(false, false, w, cx);
         s.doc = "第一段\n\n私密".into();
         s.saved = s.doc.clone();
         s.blocks = blocks(&s.doc);
@@ -196,11 +225,6 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             0 => {
                                 assert!(s.ai_open() && s.ai().edit);
                                 w.resize(size(px(710.), px(580.)));
-                                for (field, value) in
-                                    s.ai().commands.iter().zip(Config::default().commands)
-                                {
-                                    assert_eq!(field.read(cx).value().as_ref(), value.as_str());
-                                }
                             }
                             1 => {
                                 let a = s.ai();
@@ -208,18 +232,15 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 a.base.update(cx, |v, cx| v.set_value(url.clone(), w, cx));
                                 a.models
                                     .update(cx, |v, cx| v.set_value("local-a, local-b", w, cx));
-                                a.commands[0]
-                                    .update(cx, |v, cx| v.set_value("润色\n保留公式", w, cx));
                                 a.save_profile(w, cx).unwrap();
                                 a.config.profiles[6].models[0] = "very-long-model-name-".repeat(4);
                                 a.config.profiles[CHATGPT].models =
                                     vec!["自动".into(), "gpt-example".into()];
                                 a.menu = Some(ChatMenu::Models);
-                                let saved = serde_json::to_vec(&a.config).unwrap();
-                                assert_eq!(
-                                    serde_json::from_slice::<Config>(&saved).unwrap().commands[0],
-                                    "润色\n保留公式"
-                                );
+                                let saved = serde_json::to_value(&a.config).unwrap();
+                                assert!(saved.get("commands").is_none());
+                                let restored: Config = serde_json::from_value(saved).unwrap();
+                                assert_eq!(restored.provider, 6);
                                 a.prompt.update(cx, |v, cx| {
                                     v.set_value(
                                         "请改写以下内容并保留原有段落和标题格式。".repeat(8),
@@ -237,11 +258,17 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             4 => {
                                 assert_eq!(s.snapshot(cx), s.saved);
                                 s.ai().clear();
+                                assert!(s.ai().scope == Scope::Agent);
+                                s.ai().scope = Scope::Folder;
+                                s.ai()
+                                    .prompt
+                                    .update(cx, |v, cx| v.set_value("解释 fixture", w, cx));
                                 s.send_ai(cx).unwrap();
                             }
                             5 => {
                                 assert_eq!(s.ai().history[0].1, "新内容");
                                 s.ai().select_model(6, "local-b").unwrap();
+                                s.ai().scope = Scope::None;
                                 s.send_ai(cx).unwrap();
                             }
                             6 => {
@@ -297,7 +324,50 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 })
                 .unwrap();
             }
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    let a = s.ai();
+                    a.new_chat(w, cx);
+                    a.open = true;
+                    assert!(a.scope == Scope::Agent);
+                    a.prompt
+                        .update(cx, |v, cx| v.set_value("修改原文并新建笔记", w, cx));
+                    s.submit_prompt(w, cx);
+                })
+            })
+            .unwrap();
+            for _ in 0..100 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if cx
+                    .update(|_, cx| editor.read(cx).agent.as_ref().unwrap().running.is_none())
+                    .unwrap()
+                {
+                    break;
+                }
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    let path = folder.path().join("nested/fixture.md");
+                    let result = folder.path().join("result.md");
+                    assert!(!result.exists());
+                    assert_eq!(s.ai().plan.as_ref().unwrap().files.len(), 2);
+                    s.apply_batch(false, w, cx);
+                    assert_eq!(std::fs::read_to_string(&path).unwrap(), "新版正文");
+                    assert!(result.exists());
+                    s.apply_batch(true, w, cx);
+                    assert_eq!(std::fs::read_to_string(path).unwrap(), "目录测试正文");
+                    assert!(!result.exists());
+                    eprintln!("Agent preview, apply and undo passed");
+                })
+            })
+            .unwrap();
             mock.join().unwrap();
+            drop(folder);
             std::process::exit(0)
         })
         .detach();

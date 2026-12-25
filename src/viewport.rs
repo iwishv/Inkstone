@@ -97,7 +97,10 @@ impl Editor {
         let key = (width, prefs.clone(), self.raw);
         let n = if self.raw { 1 } else { self.blocks.len() };
         let cache = &mut self.layout_cache;
-        if cache.key.as_ref() != Some(&key) {
+        // Background and theme changes do not affect paragraph measurements.
+        if cache.key.as_ref().is_none_or(|(w, values, raw)| {
+            *w != width || *raw != self.raw || !values.same_layout(prefs)
+        }) {
             cache.invalidate_from(0);
             cache.key = Some(key);
             cache.gap = prefs.spacing();
