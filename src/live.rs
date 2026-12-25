@@ -464,6 +464,9 @@ impl Editor {
         false
     }
     pub(super) fn tab_field(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(w) && self.list_key(Some(back), w, cx) {
+            return;
+        }
         let (Some(index), Some(l)) = (self.active, &self.live) else {
             return;
         };
@@ -565,7 +568,16 @@ impl Editor {
             w.prevent_default();
             return;
         }
-        if self.doc_key(event, w, cx) {
+        let key = &event.keystroke;
+        let smart = !key.modifiers.platform
+            && match key.key.as_str() {
+                "enter" if !key.modifiers.shift => self.list_key(None, w, cx),
+                "tab" if !key.modifiers.control && !key.modifiers.alt => {
+                    self.list_key(Some(key.modifiers.shift), w, cx)
+                }
+                _ => false,
+            };
+        if smart || self.doc_key(event, w, cx) {
             cx.stop_propagation();
             w.prevent_default();
             return;
@@ -807,6 +819,9 @@ impl EntityInputHandler for Editor {
                 l.insert(r, text, false, None);
             }
             self.changed(cx);
+            if matches!(text, "[" | "/" | "[[") {
+                self.suggest_nav(w, cx);
+            }
         }
     }
     fn replace_and_mark_text_in_range(
@@ -885,7 +900,28 @@ fn style(flags: u8) -> HighlightStyle {
 }
 impl Editor {
     pub(super) fn inline_view(&self, i: usize, cx: &mut Context<Self>) -> Div {
-        self.field_view(i, None, cx)
+        div()
+            .w_full()
+            .relative()
+            .group("paragraph")
+            .child(self.field_view(i, None, cx))
+            .child(
+                div()
+                    .id(("drag-block", i))
+                    .absolute()
+                    .left(-px(20.))
+                    .top(px(6.))
+                    .cursor_pointer()
+                    .text_color(ink::muted())
+                    .opacity(0.)
+                    .group_hover("paragraph", |d| d.opacity(1.))
+                    .child("⠿")
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_drag(smart::DragBlock(i), |info, _, _, cx| {
+                        cx.new(|_| info.clone())
+                    }),
+            )
+            .on_drop(cx.listener(move |s, b: &smart::DragBlock, w, cx| s.move_block(b.0, i, w, cx)))
     }
     pub(super) fn field_view(&self, i: usize, part: Option<usize>, cx: &mut Context<Self>) -> Div {
         let active = self.active == Some(i) && self.live.as_ref().is_some_and(|l| l.part == part);
@@ -1023,6 +1059,21 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                     let at = click.hit(e.position);
+                    if e.modifiers.platform {
+                        let text = if active {
+                            s.live.as_ref().unwrap().text().to_owned()
+                        } else {
+                            let b = &s.blocks[i];
+                            let r = part
+                                .map(|p| b.fields[p].source.clone())
+                                .unwrap_or_else(|| b.source.clone());
+                            s.doc[r].to_owned()
+                        };
+                        if s.follow_wiki(&text, at, w, cx) {
+                            cx.stop_propagation();
+                            return;
+                        }
+                    }
                     s.cancel_ai_hint();
                     if e.modifiers.shift
                         && !active

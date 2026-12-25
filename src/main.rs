@@ -12,12 +12,14 @@ mod latex;
 mod library;
 mod live;
 mod media;
+mod navigator;
 mod pdf;
 mod prediction;
 mod recovery;
 mod settings;
 mod shortcuts;
 mod sidebar;
+mod smart;
 mod tabs;
 mod termination;
 mod versions;
@@ -51,6 +53,8 @@ actions!(
         PrevField,
         Find,
         FindFolder,
+        QuickOpen,
+        NoteLinks,
         Versions,
         Replace,
         FindNext,
@@ -77,6 +81,7 @@ enum Exit {
 
 struct Editor {
     library: library::Panel,
+    nav: navigator::Navigator,
     prediction: prediction::Engine,
     agent: Option<agent::Agent>,
     settings: settings::Settings,
@@ -216,6 +221,7 @@ impl Editor {
         Self {
             settings,
             library: library::Panel::new(window, cx),
+            nav: navigator::Navigator::new(window, cx),
             agent: None,
             prediction: Default::default(),
             tabs: Default::default(),
@@ -903,6 +909,14 @@ impl Render for Editor {
             .bg(ink::paper())
             .text_color(ink::text())
             .on_action(cx.listener(Self::save))
+            .on_action(
+                cx.listener(|s, _: &QuickOpen, w, cx| {
+                    s.navigate(navigator::Mode::Open, None, w, cx)
+                }),
+            )
+            .on_action(cx.listener(|s, _: &NoteLinks, w, cx| {
+                s.navigate(navigator::Mode::Relations, None, w, cx)
+            }))
             .on_action(cx.listener(|s, _: &Assistant, w, cx| s.toggle_ai(false, false, w, cx)))
             .on_action(cx.listener(|s, _: &AskSelection, w, cx| s.toggle_ai(true, false, w, cx)))
             .on_action(cx.listener(|s, _: &RewriteSelection, w, cx| s.toggle_ai(true, true, w, cx)))
@@ -927,6 +941,10 @@ impl Render for Editor {
             .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
             .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
             .on_action(cx.listener(|s, _: &Finish, w, cx| {
+                if s.nav.mode.is_some() {
+                    s.close_nav(w, cx);
+                    return;
+                }
                 if s.library.open {
                     s.close_library(w, cx);
                     return;
@@ -1065,6 +1083,11 @@ impl Render for Editor {
                                 .on_click(cx.listener(|s, _, w, cx| s.show_library(true, w, cx))),
                         )
                     })
+                    .when(self.path.is_some() && self.tree.is_some(), |d| {
+                        d.child(button("链接").py_0().text_xs().on_click(cx.listener(
+                            |s, _, w, cx| s.navigate(navigator::Mode::Relations, None, w, cx),
+                        )))
+                    })
                     .child(self.statistics(cx)),
             )
             .children(self.toolbar(window, cx))
@@ -1072,6 +1095,9 @@ impl Render for Editor {
             .when(self.settings.open, |d| d.child(self.preferences_panel(cx)))
             .when(self.library.open, |d| {
                 d.child(self.library_panel(window, cx))
+            })
+            .when(self.nav.mode.is_some(), |d| {
+                d.child(self.nav_view(window, cx))
             })
     }
 }
@@ -1133,6 +1159,8 @@ fn main() {
             KeyBinding::new("cmd-shift-b", Sidebar, None),
             KeyBinding::new("cmd-f", Find, None),
             KeyBinding::new("cmd-shift-f", FindFolder, None),
+            KeyBinding::new("cmd-p", QuickOpen, None),
+            KeyBinding::new("cmd-shift-k", NoteLinks, None),
             KeyBinding::new("cmd-shift-h", Versions, None),
             KeyBinding::new("cmd-alt-f", Replace, None),
             KeyBinding::new("cmd-g", FindNext, None),
@@ -1178,6 +1206,8 @@ fn main() {
                 items: vec![
                     MenuItem::action("查找", Find),
                     MenuItem::action("目录搜索与替换", FindFolder),
+                    MenuItem::action("快速打开", QuickOpen),
+                    MenuItem::action("双向链接", NoteLinks),
                     MenuItem::action("查找与替换", Replace),
                     MenuItem::action("下一处", FindNext),
                     MenuItem::action("上一处", FindPrev),
@@ -1218,6 +1248,10 @@ fn open_editor(cx: &mut App) {
                 s.resume_session(window, cx);
                 s.offer_recovery(window, cx);
             });
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_NAV_TEST").is_some() {
+                navigator::smoke(editor.clone(), window, cx);
+            }
             #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_LIBRARY_TEST").is_some() {
                 library::smoke(editor.clone(), window, cx);

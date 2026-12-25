@@ -115,6 +115,71 @@ fn line_break(tag: &str) -> bool {
         .any(|v| tag.eq_ignore_ascii_case(v))
 }
 
+#[derive(Default)]
+struct HtmlStyle {
+    bold: usize,
+    italic: usize,
+    sup: usize,
+    sub: usize,
+}
+
+impl HtmlStyle {
+    fn tag(&mut self, tag: &str) -> bool {
+        let name = tag
+            .trim_start_matches('/')
+            .split_ascii_whitespace()
+            .next()
+            .unwrap_or("");
+        let depth = match name.to_ascii_lowercase().as_str() {
+            "b" | "strong" => &mut self.bold,
+            "i" | "em" => &mut self.italic,
+            "sup" => &mut self.sup,
+            "sub" => &mut self.sub,
+            _ => return false,
+        };
+        if tag.starts_with('/') {
+            *depth = depth.saturating_sub(1);
+        } else if !tag.ends_with('/') {
+            *depth += 1;
+        }
+        true
+    }
+
+    fn push(&self, out: &mut String, text: &str) {
+        let (alphabet, glyphs) = if self.sup > 0 {
+            (
+                "0123456789+-=()abcdefghijklmnoprstuvwxyz",
+                "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ",
+            )
+        } else if self.sub > 0 {
+            (
+                "0123456789+-=()aehijklmnoprstuvx",
+                "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ",
+            )
+        } else {
+            out.push_str(text);
+            return;
+        };
+        out.extend(text.chars().map(|c| {
+            alphabet
+                .find(c)
+                .and_then(|i| glyphs.chars().nth(i))
+                .unwrap_or(c)
+        }));
+    }
+}
+
+fn decode_entities(text: &str) -> String {
+    text.replace("&emsp;", "\u{2003}")
+        .replace("&ensp;", "\u{2002}")
+        .replace("&nbsp;", "\u{a0}")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
 // Interpret only simple paragraph markup. No HTML execution or resource loading.
 fn html_paragraph(block: &mut Block) {
     let text = block.text.trim();
@@ -141,28 +206,43 @@ fn html_paragraph(block: &mut Block) {
         return;
     }
     let mut result = String::new();
-    let mut rest = body;
-    while let Some((prefix, after)) = rest.split_once('<') {
-        let Some((tag, next)) = after.split_once('>') else {
-            return;
-        };
-        if !line_break(&format!("<{tag}>")) {
-            return;
+    let mut style = HtmlStyle::default();
+    let mut rest = body.trim_matches(|c: char| c.is_ascii_whitespace());
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('<')
+            && after
+                .trim_start_matches('/')
+                .starts_with(|c: char| c.is_ascii_alphabetic())
+            && let Some((tag, next)) = after.split_once('>')
+            && !tag.contains('<')
+        {
+            if tag
+                .trim_end_matches('/')
+                .trim_end()
+                .eq_ignore_ascii_case("br")
+            {
+                result.push('\n');
+                rest = next.trim_start_matches(|c: char| c.is_ascii_whitespace());
+            } else {
+                // Unsupported wrappers are transparent; never run HTML or fetch resources.
+                style.tag(tag);
+                rest = next;
+            }
+            continue;
         }
-        result.push_str(prefix.trim_matches(|c: char| c.is_ascii_whitespace()));
-        result.push('\n');
-        rest = next;
+        let first = rest.chars().next().unwrap().len_utf8();
+        let end = rest[first..].find('<').map_or(rest.len(), |i| first + i);
+        let start = result.len();
+        style.push(&mut result, &decode_entities(&rest[..end]));
+        if style.bold > 0 || style.italic > 0 {
+            block
+                .spans
+                .push((start..result.len(), style.bold > 0, style.italic > 0));
+        }
+        rest = &rest[end..];
     }
-    result.push_str(rest.trim_matches(|c: char| c.is_ascii_whitespace()));
     block.centered = centered;
-    block.text = result
-        .replace("&emsp;", "\u{2003}")
-        .replace("&ensp;", "\u{2002}")
-        .replace("&nbsp;", "\u{a0}")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&amp;", "&");
+    block.text = result;
 }
 
 // Offsets always refer to the original UTF-8 document, not rendered text.
@@ -170,6 +250,7 @@ pub fn blocks(doc: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut depth = 0;
     let mut block = Block::default();
+    let mut html = HtmlStyle::default();
     let (mut bold, mut italic) = (0, 0);
     let mut cell = 0;
     let mut after_br = false;
@@ -191,6 +272,7 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                 }
                 _ => {}
             }
+            html = HtmlStyle::default();
             block = Block {
                 source: range.clone(),
                 ..Default::default()
@@ -292,9 +374,9 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                 }
                 piece.push_str(&t);
             }
-            Event::Text(t) | Event::Code(t) | Event::Html(t) | Event::InlineHtml(t) => {
-                piece.push_str(&t)
-            }
+            Event::InlineHtml(t) if html.tag(t.trim_start_matches('<').trim_end_matches('>')) => {}
+            Event::Text(t) => html.push(&mut piece, &t),
+            Event::Code(t) | Event::Html(t) | Event::InlineHtml(t) => piece.push_str(&t),
             Event::HardBreak | Event::SoftBreak => piece.push('\n'),
             Event::InlineMath(t) => {
                 block.math_sources.push(range.clone());
@@ -343,10 +425,12 @@ pub fn blocks(doc: &str) -> Vec<Block> {
             block.formula = false;
         }
         block.text.push_str(&piece);
-        if !piece.is_empty() && (bold > 0 || italic > 0) {
-            block
-                .spans
-                .push((start..block.text.len(), bold > 0, italic > 0));
+        if !piece.is_empty() && (bold > 0 || italic > 0 || html.bold > 0 || html.italic > 0) {
+            block.spans.push((
+                start..block.text.len(),
+                bold > 0 || html.bold > 0,
+                italic > 0 || html.italic > 0,
+            ));
         }
         if depth == 0 {
             let end = block.source.end.max(range.end);
@@ -457,6 +541,24 @@ pub fn save_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn author_markup_survives_nested_tags() {
+        let doc = "<p align=\"center\">\r\nSara<sup>*</sup> &emsp; 李<sup>12</sup><br>\r\n<strong>甲<em>乙</em></strong> <custom>H<sub>2</sub>O</custom><br><br>同等贡献\r\n</p>";
+        let b = &blocks(doc)[0];
+        assert_eq!(b.text, "Sara* \u{2003} 李¹²\n甲乙 H₂O\n\n同等贡献");
+        assert!(b.centered);
+        assert_eq!(&doc[b.source.clone()], doc);
+        assert!(
+            b.spans
+                .iter()
+                .any(|(r, bold, italic)| *bold && *italic && &b.text[r.clone()] == "乙")
+        );
+    }
+    #[test]
+    fn html_inside_markdown() {
+        let b = blocks("正文 H<sub>2</sub>O 和 <b>加粗</b> x<sup>2</sup> `<i>代码</i>`");
+        assert_eq!(b[0].text, "正文 H₂O 和 加粗 x² <i>代码</i>");
+    }
     #[test]
     fn empty_document_remains_editable() {
         for doc in ["", "  \n\n"] {
