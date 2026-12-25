@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::InteractiveElementExt;
 use std::mem::take;
 use std::{fs, path::Path};
 use workspace::label;
@@ -57,6 +58,25 @@ pub(super) struct Tabs {
     welcome: bool,
 }
 impl Tabs {
+    pub fn batch_ready(&self, path: &Path, expected: Option<&str>, remove: bool) -> bool {
+        self.parked
+            .iter()
+            .filter(|t| t.path.as_ref().is_some_and(|p| same(p, path)))
+            .all(|t| !remove && !t.dirty && Some(t.text.as_str()) == expected && t.text == t.saved)
+    }
+    pub fn batch_sync(&mut self, path: &Path, text: &str) {
+        for tab in self
+            .parked
+            .iter_mut()
+            .filter(|t| t.path.as_ref().is_some_and(|p| same(p, path)))
+        {
+            tab.history.observe(&tab.text, text);
+            tab.text = text.to_owned();
+            tab.saved = tab.text.clone();
+            tab.cursor = None;
+            tab.autosave.clear();
+        }
+    }
     pub fn has_dirty(&self) -> bool {
         self.parked.iter().any(|t| t.dirty)
     }
@@ -460,7 +480,7 @@ impl Editor {
         let mut list = div()
             .id("tabs")
             .flex()
-            .flex_1()
+            .flex_initial()
             .min_w_0()
             .gap_1()
             .overflow_x_scroll()
@@ -478,25 +498,32 @@ impl Editor {
                 .map(|p| label(p))
                 .unwrap_or_else(|| format!("未命名 {}", i + 1));
             let drag = DragTab(i, name.clone());
+            let full_name = name.clone();
             list = list.child(
                 div()
                     .id(("tab", i))
                     .flex()
-                    .flex_shrink_0()
+                    .w(px(172.))
+                    .min_w(px(88.))
+                    .h(px(30.))
                     .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_1()
+                    .gap_1()
+                    .pl_2()
+                    .pr_1()
                     .rounded_md()
                     .cursor_pointer()
                     .text_sm()
                     .text_color(ink::muted())
                     .hover(|d| d.bg(ink::hover()))
                     .when(current, |d| {
-                        d.bg(ink::paper())
+                        d.bg(ink::active())
                             .text_color(ink::accent())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .shadow_sm()
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_double_click(|_, _, cx| cx.stop_propagation())
+                    .tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(full_name.clone()).build(w, cx)
                     })
                     .drag_over::<DragTab>(|d, _, _, _| d.bg(ink::active()))
                     .on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone()))
@@ -508,7 +535,8 @@ impl Editor {
                     }))
                     .child(
                         div()
-                            .max_w(px(178.))
+                            .flex_1()
+                            .min_w_0()
                             .truncate()
                             .child(if dirty { format!("● {name}") } else { name })
                             .on_mouse_down(
@@ -519,9 +547,10 @@ impl Editor {
                     .child(
                         div()
                             .id(("close", i))
+                            .flex_shrink_0()
                             .rounded_sm()
                             .px_1()
-                            .hover(|d| d.bg(ink::active()))
+                            .hover(|d| d.bg(ink::hover()).text_color(ink::danger()))
                             .child("×")
                             .on_click(cx.listener(move |s, _, w, cx| s.close_at(i, w, cx))),
                     ),
@@ -530,14 +559,18 @@ impl Editor {
         div()
             .flex()
             .items_center()
-            .flex_shrink_0()
-            .px_3()
-            .py_1()
-            .bg(ink::sidebar())
-            .border_b_1()
-            .border_color(ink::line())
+            .flex_1()
+            .min_w_0()
+            .gap_1()
             .child(list)
-            .child(button("+").on_click(cx.listener(|s, _, w, cx| s.new_tab(w, cx))))
+            .child(
+                button("+")
+                    .px_2()
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("新建标签页  ⌘T").build(w, cx)
+                    })
+                    .on_click(cx.listener(|s, _, w, cx| s.new_tab(w, cx))),
+            )
     }
     pub(super) fn statistics(&mut self, cx: &App) -> String {
         if let Some(v) = &self.tabs.stats {
@@ -624,7 +657,7 @@ mod tests {
 pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     let dir = tempfile::tempdir().unwrap();
     let a = dir.path().join("甲.md");
-    let b = dir.path().join("乙.md");
+    let b = dir.path().join("乙-用于测试标题栏横向滚动的长文件名.md");
     fs::write(&a, "甲\n\n".repeat(50)).unwrap();
     fs::write(&b, "乙").unwrap();
     editor.update(cx, |s, cx| {
@@ -661,11 +694,14 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     }
                     editor.update(cx, |s, cx| match i {
                         0 => {
+                            // A single short tab should leave space after the new-tab button.
+                            assert_eq!(s.tabs.strip.bounds().size.width, px(172.));
                             assert_eq!(s.caret(cx), Some(3));
                             s.follow = false;
                             s.sheet.set_offset(point(px(0.), px(-240.)));
                         }
                         1 => {
+                            w.resize(size(px(610.), px(480.)));
                             s.load(b.clone(), w, cx);
                             s.load(a.clone(), w, cx);
                         }
@@ -675,7 +711,13 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             assert!(s.sheet.offset().y < px(-100.));
                         }
                         3 => assert_eq!(s.tabs.parked.len(), 2),
-                        4 => assert_eq!(s.snapshot(cx), "x"),
+                        4 => {
+                            let bounds = s.tabs.strip.bounds();
+                            eprintln!("window: {:?} tab strip: {bounds:?}", w.viewport_size());
+                            assert!(bounds.size.width >= px(185.) && bounds.size.height <= px(40.));
+                            assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(TITLE_HEIGHT));
+                            assert_eq!(s.snapshot(cx), "x");
+                        }
                         5 => {
                             assert_eq!(s.path.as_ref(), Some(&a));
                             assert!(s.tabs.has_dirty());

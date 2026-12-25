@@ -100,7 +100,6 @@ impl Agent {
             },
             key: false,
         };
-        c.commands = std::array::from_fn(|i| self.commands[i].read(cx).value().to_string());
         c.save()?;
         self.switch(c);
         self.prompt.update(cx, |v, cx| v.focus(w, cx));

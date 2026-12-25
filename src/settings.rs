@@ -27,10 +27,27 @@ impl Mode {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+enum Paper {
+    #[default]
+    Ivory,
+    Mist,
+    Classic,
+}
+impl Paper {
+    fn color(self) -> Rgba {
+        match self {
+            Self::Ivory => ink::pair(0xfffcf4, 0x21201e),
+            Self::Mist => ink::pair(0xf2f8f4, 0x192522),
+            Self::Classic => ink::paper(),
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub(super) struct Values {
     mode: Mode,
+    paper: Paper,
     pub fonts: [String; 3],
     metrics: [i32; 4],
 }
@@ -38,12 +55,36 @@ impl Default for Values {
     fn default() -> Self {
         Self {
             mode: Mode::System,
+            paper: Paper::default(),
             fonts: ["PingFang SC".into(), ".SystemUIFont".into(), "Menlo".into()],
             metrics: [17, 175, 12, 820],
         }
     }
 }
 impl Values {
+    pub fn page_color(&self) -> Rgba {
+        self.paper.color()
+    }
+    pub fn margin_color(&self) -> Rgba {
+        if self.paper == Paper::Classic {
+            ink::paper()
+        } else {
+            ink::pair(0xe9eeea, 0x121718)
+        }
+    }
+    pub fn paragraph_color(&self) -> Rgba {
+        match self.paper {
+            Paper::Ivory => ink::pair(0xf5f2e7, 0x2b2a25),
+            Paper::Mist => ink::pair(0xe6f1ea, 0x22332d),
+            Paper::Classic => ink::current(),
+        }
+    }
+    pub fn show_marker(&self) -> bool {
+        self.paper != Paper::Classic
+    }
+    pub fn same_layout(&self, other: &Self) -> bool {
+        self.metrics == other.metrics && self.fonts == other.fonts
+    }
     fn clamp_metrics(&mut self) {
         for (i, (_, min, max, _)) in SCALES.iter().copied().enumerate() {
             self.metrics[i] = self.metrics[i].clamp(min, max);
@@ -344,7 +385,7 @@ impl Editor {
         let pane = div()
             .absolute()
             .right_0()
-            .top(px(48.))
+            .top(px(TITLE_HEIGHT))
             .bottom_0()
             .w(px(344.))
             .occlude()
@@ -381,6 +422,33 @@ impl Editor {
                     })),
             );
         }
+        let mut papers = div().flex().gap_2();
+        for (label, paper) in [
+            ("暖白", Paper::Ivory),
+            ("雾绿", Paper::Mist),
+            ("经典", Paper::Classic),
+        ] {
+            let selected = v.paper == paper;
+            papers = papers.child(
+                div()
+                    .id(label)
+                    .flex_1()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(paper.color())
+                    .border_1()
+                    .border_color(if selected { ink::accent() } else { ink::line() })
+                    .text_center()
+                    .text_color(if selected { ink::accent() } else { ink::text() })
+                    .hover(|d| d.border_color(ink::accent()))
+                    .child(label)
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.settings.values.paper = paper;
+                        s.apply_settings(w, cx);
+                    })),
+            );
+        }
         let mut body = div()
             .id("preferences-body")
             .flex_1()
@@ -388,12 +456,14 @@ impl Editor {
             .overflow_y_scroll()
             .child(section("外观"))
             .child(modes)
+            .child(section("写作背景"))
+            .child(papers)
             .child(section("字体"))
             .child(
                 div()
                     .rounded_lg()
                     .p_3()
-                    .bg(ink::current())
+                    .bg(v.page_color())
                     .text_size(px(v.size()))
                     .line_height(px(v.height(0)))
                     .child(v.text("墨页 · Inkstone".into(), vec![], false, false))
@@ -485,7 +555,18 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, ThemeMode, Values, WindowAppearance};
+    use super::{Mode, Paper, ThemeMode, Values, WindowAppearance};
+    #[test]
+    fn paper_preserves_existing_typography() {
+        let mut old: Values =
+            serde_json::from_str(r#"{"mode":"Dark","metrics":[20,160,8,900]}"#).unwrap();
+        assert_eq!(old.paper, Paper::Ivory);
+        let layout = old.clone();
+        old.paper = Paper::Mist;
+        assert!(old.same_layout(&layout));
+        assert_eq!(old.width(), 900.);
+        assert_eq!(old.mode, Mode::Dark);
+    }
     #[test]
     fn theme_selection() {
         assert_eq!(
@@ -505,6 +586,7 @@ mod tests {
         let mut v = Values::default();
         v.metrics = [999, 10, -3, 820];
         v.mode = Mode::Dark;
+        v.paper = Paper::Mist;
         v.fonts[1] = "Missing".into();
         v.normalize(&[]);
         assert_eq!(v.fonts, Values::default().fonts);
@@ -557,6 +639,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             0 => assert!(s.settings.open),
                             1 => {
                                 s.settings.values.mode = Mode::Dark;
+                                s.settings.values.paper = Paper::Mist;
                                 s.settings.values.metrics = [21, 190, 18, 720];
                                 s.settings.values.fonts[1] = "Georgia".into();
                                 s.apply_settings(w, cx);
@@ -574,6 +657,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                         .unwrap()
                                 );
                                 s.settings.values.mode = Mode::Light;
+                                s.settings.values.paper = Paper::Classic;
                                 s.apply_settings(w, cx);
                             }
                             4 => assert!(!ink::dark()),

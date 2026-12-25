@@ -1063,7 +1063,20 @@ impl Editor {
             let focus = self.focus.clone();
             let entity = cx.entity();
             row = row
-                .bg(ink::current())
+                .bg(prefs.paragraph_color())
+                .when(prefs.show_marker() && self.span.is_none(), |row| {
+                    row.relative().child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(8.))
+                            .bottom(px(8.))
+                            .w(px(2.))
+                            .rounded_full()
+                            .opacity(0.42)
+                            .bg(ink::accent()),
+                    )
+                })
                 .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
                     if let Some(l) = s.live.as_mut()
                         && l.drag

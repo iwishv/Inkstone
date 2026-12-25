@@ -33,9 +33,9 @@ struct Session {
     model: String,
 }
 pub(super) struct Pending {
-    root: PathBuf,
-    name: String,
-    old: Option<String>,
+    pub root: PathBuf,
+    pub name: String,
+    pub old: Option<String>,
     pub new: String,
 }
 #[derive(Default)]
@@ -125,7 +125,7 @@ impl Work {
         self.pieces = std::mem::take(&mut pairs);
     }
 }
-fn resolve(root: &Path, name: &str) -> Result<PathBuf, String> {
+pub(super) fn resolve(root: &Path, name: &str) -> Result<PathBuf, String> {
     let p = Path::new(name);
     if !workspace::note(p)
         || p.is_absolute()
@@ -142,7 +142,7 @@ fn resolve(root: &Path, name: &str) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
-fn read(path: &Path) -> Result<String, String> {
+pub(super) fn read(path: &Path) -> Result<String, String> {
     use std::os::unix::fs::OpenOptionsExt;
     let f = fs::OpenOptions::new()
         .read(true)
@@ -221,7 +221,7 @@ pub(super) fn references(root: Option<&Path>, q: &str) -> Result<String, String>
     Ok(extra)
 }
 impl Pending {
-    fn commit(&self) -> Result<(), String> {
+    pub(super) fn commit(&self) -> Result<(), String> {
         let path = resolve(&self.root, &self.name)?;
         if let Some(old) = &self.old {
             return document::save_checked(&path, &self.new, Some(old))

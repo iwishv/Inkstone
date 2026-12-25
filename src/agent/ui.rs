@@ -199,40 +199,6 @@ impl Editor {
                 ));
             }
         }
-        fields = fields.child(
-            div()
-                .mt_2()
-                .text_color(ink::muted())
-                .child("快捷指令 · 点击后填入输入框"),
-        );
-        for (i, name) in LABELS.iter().enumerate() {
-            fields = fields.child(*name).child(
-                Input::new(&a.commands[i])
-                    .w_full()
-                    .h(px(84.))
-                    .flex_shrink_0(),
-            );
-        }
-        #[cfg(feature = "layout-test")]
-        if std::env::var_os("INKSTONE_AGENT_TEST").is_some() {
-            fields = fields.on_children_prepainted(|items, _, _| {
-                let rows = items
-                    .iter()
-                    .rev()
-                    .step_by(2)
-                    .take(LABELS.len())
-                    .map(|b| b.size)
-                    .collect::<Vec<_>>();
-                eprintln!("command input bounds: {rows:?}");
-                if rows.len() != LABELS.len()
-                    || rows
-                        .iter()
-                        .any(|s| s.width < px(280.) || s.width > px(314.) || s.height < px(52.))
-                {
-                    std::process::exit(2);
-                }
-            });
-        }
         stack()
             .w_full()
             .flex_1()
@@ -279,34 +245,35 @@ impl Editor {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("AI 助手"),
             )
-            .when(!a.setup && !busy && a.change.is_none(), |d| {
-                d.child(
-                    pill("工具", a.work.drawer).on_click(cx.listener(|s, _, w, cx| {
-                        let a = s.ai();
-                        a.work.drawer = !a.work.drawer;
-                        a.menu = None;
-                        a.work.pending = None;
-                        if a.work.query.is_none() {
-                            a.work.query = Some(cx.new(|cx| {
-                                InputState::new(w, cx).placeholder("名称、搜索词或目标文件.md")
-                            }));
-                        }
+            .when(
+                !a.setup && !busy && a.change.is_none() && a.plan.is_none(),
+                |d| {
+                    d.child(
+                        pill("工具", a.work.drawer).on_click(cx.listener(|s, _, w, cx| {
+                            let a = s.ai();
+                            a.work.drawer = !a.work.drawer;
+                            a.menu = None;
+                            a.work.pending = None;
+                            if a.work.query.is_none() {
+                                a.work.query = Some(cx.new(|cx| {
+                                    InputState::new(w, cx).placeholder("名称、搜索词或目标文件.md")
+                                }));
+                            }
+                            cx.notify();
+                        })),
+                    )
+                    .child(pill("新对话", false).on_click(cx.listener(|s, _, w, cx| {
+                        s.ai().new_chat(w, cx);
                         cx.notify();
-                    })),
-                )
-                .child(pill("新对话", false).on_click(cx.listener(|s, _, w, cx| {
-                    let a = s.ai();
-                    a.clear();
-                    a.prompt.update(cx, |v, cx| v.set_value("", w, cx));
-                    cx.notify();
-                })))
-                .child(pill("配置", false).on_click(cx.listener(|s, _, w, cx| {
-                    let i = s.ai().config.provider;
-                    s.ai().menu = None;
-                    s.ai().configure(i, w, cx);
-                    cx.notify();
-                })))
-            })
+                    })))
+                    .child(pill("配置", false).on_click(cx.listener(|s, _, w, cx| {
+                        let i = s.ai().config.provider;
+                        s.ai().menu = None;
+                        s.ai().configure(i, w, cx);
+                        cx.notify();
+                    })))
+                },
+            )
             .child(
                 pill("×", false)
                     .text_lg()
@@ -540,9 +507,30 @@ impl Editor {
             )));
         }
         if let Some(r) = &a.running {
-            log = log
-                .child(bubble("你", &r.question))
-                .child(bubble("生成中…", &r.reply));
+            log = log.child(bubble("你", &r.question)).child(bubble(
+                "生成中…",
+                if r.sources.is_some() {
+                    "正在准备文件修改预览"
+                } else {
+                    &r.reply
+                },
+            ));
+        }
+        if let Some(plan) = &a.plan {
+            for f in &plan.files {
+                let (before, after) = delta(f.old.as_deref().unwrap_or(""), &f.new);
+                log = log.child(format!(
+                    "{} · {}",
+                    if f.old.is_some() { "修改" } else { "新建" },
+                    f.name
+                ));
+                if !before.is_empty() {
+                    log = log.child(bubble("− 原文", before).text_color(ink::danger()));
+                }
+                if !after.is_empty() {
+                    log = log.child(bubble("+ 新内容", after).text_color(ink::accent()));
+                }
+            }
         }
 
         if let Some(c) = &a.change {
@@ -570,6 +558,22 @@ impl Editor {
                 }),
             ));
         }
+        if let Some(plan) = &a.plan {
+            return panel
+                .child(format!("共 {} 个文件 · 确认后保存到磁盘", plan.files.len()))
+                .child(
+                    line()
+                        .child(
+                            pill("确认全部写入", true)
+                                .on_click(cx.listener(|s, _, w, cx| s.apply_batch(false, w, cx))),
+                        )
+                        .child(pill("取消", false).on_click(cx.listener(|s, _, _, cx| {
+                            s.ai().plan = None;
+                            s.ai().status = "已取消，未修改文件".into();
+                            cx.notify();
+                        }))),
+                );
+        }
         if a.work.inline && a.change.is_none() {
             return panel.child("请在正文浮窗输入修改要求");
         }
@@ -591,7 +595,28 @@ impl Editor {
                     }))),
             );
         }
+        let panel = panel.when(
+            a.undo_batch
+                .as_ref()
+                .is_some_and(|b| self.tree.as_ref().is_some_and(|t| t.root == b.root)),
+            |p| {
+                p.child(
+                    pill("撤销上次 Agent 写入", false)
+                        .on_click(cx.listener(|s, _, w, cx| s.apply_batch(true, w, cx))),
+                )
+            },
+        );
         let scope = match a.scope {
+            Scope::Agent
+                if self.path.as_ref().is_some_and(|p| {
+                    self.tree.as_ref().is_some_and(|t| p.starts_with(&t.root))
+                }) =>
+            {
+                "当前标签"
+            }
+            Scope::Agent => "当前目录",
+            Scope::Folder if self.tree.is_some() => "当前目录",
+            Scope::Folder => "未开目录",
             Scope::None => "不附文档",
             Scope::Selection => "选区",
             Scope::Document => "全文",
@@ -641,7 +666,16 @@ impl Editor {
         );
         let options_button = toggle(
             ChatMenu::Options,
-            format!("{} · {scope}", if a.edit { "改写" } else { "对话" }),
+            format!(
+                "{} · {scope}",
+                if a.scope == Scope::Agent {
+                    "Agent"
+                } else if a.edit {
+                    "改写"
+                } else {
+                    "对话"
+                }
+            ),
         );
         let panel = panel.when_some(a.menu, |panel, menu| {
             let content = match menu {
@@ -690,20 +724,9 @@ impl Editor {
     }
     fn chat_options(&self, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();
-        let mut actions = line();
-        for (i, name) in LABELS.iter().enumerate() {
-            actions = actions.child(pill(name, false).on_click(cx.listener(move |s, _, w, cx| {
-                let a = s.ai();
-                a.menu = None;
-                a.prompt.update(cx, |v, cx| {
-                    v.set_value(a.config.commands[i].clone(), w, cx);
-                    v.focus(w, cx);
-                });
-                cx.notify();
-            })));
-        }
         let mut scopes = line();
         for (label, scope) in [
+            ("当前目录", Scope::Folder),
             ("不附文档", Scope::None),
             ("选区", Scope::Selection),
             ("全文", Scope::Document),
@@ -712,6 +735,9 @@ impl Editor {
                 move |s, _, _, cx| {
                     let a = s.ai();
                     a.scope = scope;
+                    if matches!(scope, Scope::Folder | Scope::None) {
+                        a.edit = false;
+                    }
                     a.status.clear();
                     cx.notify();
                 },
@@ -720,19 +746,43 @@ impl Editor {
         stack()
             .child(
                 line()
-                    .child(pill("对话", !a.edit).on_click(cx.listener(|s, _, _, cx| {
-                        s.ai().edit = false;
-                        cx.notify();
-                    })))
+                    .child(pill("Agent", a.scope == Scope::Agent).on_click(cx.listener(
+                        |s, _, _, cx| {
+                            let a = s.ai();
+                            a.scope = Scope::Agent;
+                            a.edit = false;
+                            a.menu = None;
+                            a.status = "描述修改需求，预览后确认写入".into();
+                            cx.notify();
+                        },
+                    )))
+                    .child(
+                        pill("对话", !a.edit && a.scope != Scope::Agent).on_click(cx.listener(
+                            |s, _, _, cx| {
+                                if s.ai().scope == Scope::Agent {
+                                    s.ai().scope = Scope::Folder;
+                                }
+                                s.ai().edit = false;
+                                cx.notify();
+                            },
+                        )),
+                    )
                     .child(pill("改写", a.edit).on_click(cx.listener(|s, _, _, cx| {
-                        s.ai().edit = true;
+                        let a = s.ai();
+                        a.edit = true;
+                        if matches!(a.scope, Scope::Folder | Scope::None | Scope::Agent) {
+                            a.scope = Scope::Selection;
+                        }
                         cx.notify();
                     }))),
             )
-            .child(scopes)
-            .child(actions)
+            .when(a.scope != Scope::Agent, |d| d.child(scopes))
             .child(div().text_xs().text_color(ink::muted()).child(if a.edit {
                 "仅发送本次要求和指定原文，确认后写入"
+            } else if a.scope == Scope::Agent {
+                "默认修改当前标签，点名其他文件可切换目标"
+            } else if a.scope == Scope::Folder {
+                "提问时发送文件名和笔记正文，超限时选取片段"
             } else {
                 "附带最近 6 轮对话 · @文件名.md 引用笔记"
             }))

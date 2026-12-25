@@ -41,18 +41,49 @@ impl AssetSource for Icons {
         Ok(PATHS.iter().map(|(n, _)| (*n).into()).collect())
     }
 }
-pub fn icon(name: &'static str) -> impl IntoElement {
-    svg().path(name).size(px(16.)).flex_shrink_0()
+pub fn icon(name: &'static str) -> Svg {
+    // GPUI's SVG painter skips elements without an explicit foreground.
+    svg()
+        .path(name)
+        .size(px(16.))
+        .flex_shrink_0()
+        .text_color(ink::muted())
 }
-pub fn tool(name: &'static str, label: &'static str, selected: bool) -> Stateful<Div> {
+#[cfg(test)]
+mod tests {
+    use super::{Icons, PATHS, icon};
+    use gpui::{AssetSource, Styled};
+    #[test]
+    fn toolbar_symbols_have_assets_and_paint_color() {
+        for &(name, _) in PATHS {
+            assert!(Icons.load(name).unwrap().is_some());
+            assert!(
+                icon(name)
+                    .text_style()
+                    .as_ref()
+                    .and_then(|s| s.color)
+                    .is_some(),
+                "invisible icon: {name}"
+            );
+        }
+    }
+}
+pub fn tool(
+    name: &'static str,
+    label: &'static str,
+    selected: bool,
+    show_label: bool,
+) -> Stateful<Div> {
     div()
         .id(name)
         .flex_shrink_0()
         .flex()
+        .h(px(30.))
         .gap_1()
+        .when(show_label, |d| d.px_2())
+        .when(!show_label, |d| d.w(px(30.)))
+        .justify_center()
         .items_center()
-        .px_2()
-        .py_1()
         .rounded_md()
         .cursor_pointer()
         .text_sm()
@@ -60,6 +91,7 @@ pub fn tool(name: &'static str, label: &'static str, selected: bool) -> Stateful
         .hover(|d| d.bg(ink::hover()).text_color(ink::accent()))
         .when(selected, |d| d.text_color(ink::accent()).bg(ink::active()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(icon(name))
-        .child(label)
+        .child(icon(name).when(selected, |i| i.text_color(ink::accent())))
+        .when(show_label, |d| d.child(label))
+        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(label).build(w, cx))
 }
