@@ -344,6 +344,15 @@ fn shape_run(
         )
     };
 
+    // Line breaking often groups an ideograph with its closing punctuation.
+    // If a face covers none of these characters, shaping it cannot fill any
+    // missing cluster. Preserve full shaping for marks, selectors and RTL.
+    let run = &line[start_run..end_run];
+    let simple_cjk = !missing.is_empty()
+        && !span_rtl
+        && run.chars().all(|c| {
+            matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF) || "、。，；：？！".contains(c)
+        });
     while !missing.is_empty() {
         let font = match font_iter.next() {
             Some(some) => some,
@@ -354,7 +363,11 @@ fn shape_run(
             "Evaluating fallback with font '{}'",
             font_iter.face_name(font.id())
         );
-        if han.is_some_and(|c| font.rustybuzz().glyph_index(c).is_none()) {
+        if simple_cjk
+            && run
+                .chars()
+                .all(|c| font.rustybuzz().glyph_index(c).is_none())
+        {
             continue;
         }
         let mut fb_glyphs = Vec::new();

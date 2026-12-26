@@ -9,6 +9,22 @@ struct CachedText {
     runs: Vec<TextRun>,
 }
 
+// Initial heights should approximate wrapped paragraphs before their first
+// layout. Use half-em units for Latin text and full em for CJK. The actual
+// measurement always supersedes this estimate, including for mixed fonts.
+fn estimated_lines(text: &str, width: f32, size: f32) -> usize {
+    let columns = (width / size).floor().max(1.) as usize;
+    if text.len() <= columns && !text.contains('\n') {
+        return 1;
+    }
+    text.split('\n')
+        .map(|line| {
+            let units: usize = line.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+            units.div_ceil(columns * 2).max(1)
+        })
+        .sum()
+}
+
 // Prefix sums include the inter-block gap. Until a row is measured use a
 // conservative estimate; only changed measurements invalidate the suffix.
 #[derive(Default)]
@@ -19,6 +35,7 @@ pub(crate) struct Layout {
     hidden: Vec<bool>,
     shown: Vec<usize>,
     pad: f32,
+    viewport_height: f32,
     starts: Vec<f32>,
     gap: f32,
     text: RefCell<HashMap<usize, CachedText>>,
@@ -84,11 +101,11 @@ impl Layout {
             (self.starts[r.end] - self.starts[r.start] - self.gap).max(0.)
         ))
     }
-    pub fn measure(&mut self, items: &[Bounds<Pixels>], y: f32) -> f32 {
+    pub fn measure(&mut self, rows: &[usize], items: &[Bounds<Pixels>], y: f32) -> f32 {
         let anchor = self.index(y);
         let before = self.starts[anchor];
         let mut first = self.heights.len();
-        for (i, item) in self.rows().into_iter().zip(items) {
+        for (i, item) in rows.iter().copied().zip(items) {
             let height = f32::from(item.size.height);
             if (self.heights[i] - height).abs() > 0.25 {
                 self.heights[i] = height;
@@ -98,9 +115,8 @@ impl Layout {
         self.rebuild(first);
         self.starts[anchor] - before
     }
-    pub fn needs_refresh(&self, y: f32, h: f32) -> bool {
-        let r = self.visible(y, h);
-        self.range != r
+    pub fn needs_refresh(&self, y: f32) -> bool {
+        self.range != self.visible(y, self.viewport_height)
     }
 }
 impl Editor {
@@ -134,7 +150,6 @@ impl Editor {
             width
         };
         let width = width.min(px(prefs.width()));
-        let key = (width, prefs.clone(), self.raw);
         let n = if self.raw { 1 } else { self.blocks.len() };
         let cache = &mut self.layout_cache;
         let pad = if self.tools.writing.typewriter && !self.raw {
@@ -169,7 +184,7 @@ impl Editor {
             *w != width || *raw != self.raw || !values.same_layout(prefs)
         }) {
             cache.invalidate_from(0);
-            cache.key = Some(key);
+            cache.key = Some((width, prefs.clone(), self.raw));
             cache.gap = 0.;
         }
         if cache.heights.len() != n {
@@ -178,6 +193,17 @@ impl Editor {
             cache
                 .heights
                 .extend(self.blocks.iter().take(n).skip(first).map(|b| {
+                    if !self.raw
+                        && let Some(view) = &b.inline
+                    {
+                        // Page padding is 32 px and paragraph padding 12 px per side.
+                        let lines = estimated_lines(
+                            &view.text,
+                            f32::from(width) - 88.,
+                            prefs.heading(b.heading),
+                        );
+                        return prefs.height(b.heading) * lines as f32 + 16.;
+                    }
                     let lines = if !b.rows.is_empty() {
                         b.rows.len()
                     } else if !b.fields.is_empty() {
@@ -203,6 +229,8 @@ impl Editor {
             } else {
                 1.
             };
+        // The refresh check in prepaint must use this same split-pane height.
+        cache.viewport_height = h;
         let mut y = -f32::from(self.sheet.offset().y) - pad;
         let mut range = cache.visible(y, h);
         let target = self
@@ -331,6 +359,27 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
 mod tests {
     use super::{Bounds, Layout, point, px, size};
     #[test]
+    fn estimates_wrapped_and_empty_lines() {
+        assert_eq!(super::estimated_lines("中文中文", 80., 20.), 1);
+        assert_eq!(super::estimated_lines("中文中文中", 80., 20.), 2);
+        assert_eq!(super::estimated_lines("12345678", 80., 20.), 1);
+        assert_eq!(super::estimated_lines("中\n\n文", 80., 20.), 3);
+        assert_eq!(super::estimated_lines("", 0., 20.), 1);
+    }
+    #[test]
+    fn split_view_refresh_uses_pane_height() {
+        let mut c = Layout {
+            heights: vec![50.; 100],
+            starts: vec![0.; 101],
+            viewport_height: 400.,
+            ..Default::default()
+        };
+        c.rebuild(0);
+        c.range = c.visible(1000., 400.);
+        assert!(!c.needs_refresh(1000.));
+        assert!(c.needs_refresh(1500.));
+    }
+    #[test]
     fn collapsed_tail_does_not_mount_hidden_rows() {
         let mut c = Layout {
             heights: vec![50., 0., 0., 50., 0.],
@@ -361,6 +410,7 @@ mod tests {
         let first = c.range.start;
         assert_eq!(
             c.measure(
+                &[first],
                 &[Bounds::new(point(px(0.), px(0.)), size(px(100.), px(96.)))],
                 290000.
             ),

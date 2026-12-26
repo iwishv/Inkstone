@@ -90,16 +90,37 @@ impl Editor {
             self.blocks[self.active.unwrap()].source.clone()
         }
     }
+    // Split panes observe every update, including scrolling and caret movement.
+    // Compare the three slices in place before allocating a new document.
+    pub(crate) fn snapshot_if_changed(&self, cx: &App, base: &str) -> Option<String> {
+        self.with_text(cx, |prefix, body, suffix| {
+            (base
+                .strip_prefix(prefix)
+                .and_then(|s| s.strip_suffix(suffix))
+                != Some(body))
+            .then(|| [prefix, body, suffix].concat())
+        })
+    }
     pub(crate) fn snapshot(&self, cx: &App) -> String {
-        let mut text = self.doc.clone();
-        if self.active.is_some() {
-            if let Some(l) = &self.live {
-                text.replace_range(self.range(), l.text());
-            } else {
-                text.replace_range(self.range(), &self.entry.read(cx).value());
-            }
+        self.with_text(cx, |prefix, body, suffix| [prefix, body, suffix].concat())
+    }
+    fn with_text<T>(&self, cx: &App, f: impl FnOnce(&str, &str, &str) -> T) -> T {
+        if self.active.is_none() {
+            return f("", &self.doc, "");
         }
-        text
+        let range = self.range();
+        let entry;
+        let replacement = if let Some(live) = &self.live {
+            live.text()
+        } else {
+            entry = self.entry.read(cx).value();
+            &entry
+        };
+        f(
+            &self.doc[..range.start],
+            replacement,
+            &self.doc[range.end..],
+        )
     }
     pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
         self.multi = Default::default();
