@@ -47,7 +47,10 @@ impl Editor {
         if self.raw || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
             return;
         }
-        let title = self.blocks[i].text.clone();
+        let Some(block) = self.blocks.get(i) else {
+            return;
+        };
+        let title = block.text.clone();
         self.finish(cx);
         if !self
             .blocks

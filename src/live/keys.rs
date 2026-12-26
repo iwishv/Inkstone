@@ -9,7 +9,10 @@ impl Editor {
         }
         if m.secondary() && key == "z" {
             let current = self.snapshot(cx);
-            if let Some((s, at)) = self.history.step(m.shift, &current) {
+            if let Some((s, at)) =
+                self.history
+                    .step_with_folds(m.shift, &current, &mut self.tools.writing.folds)
+            {
                 self.restore_doc(s, at, w, cx);
             }
             return true;

@@ -129,5 +129,6 @@ struct Editor {
 }
 
 fn main() {
+    app::diagnostics::install();
     app::run();
 }

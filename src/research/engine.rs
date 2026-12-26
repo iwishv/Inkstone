@@ -137,10 +137,20 @@ pub(crate) fn raster(bytes: Vec<u8>) -> Result<image::RgbaImage> {
 }
 impl Document {
     pub fn open(path: &Path) -> Result<Self> {
-        if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > 256 * 1024 * 1024 {
+        use std::io::Read;
+        const LIMIT: u64 = 256 * 1024 * 1024;
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
+        if size > LIMIT {
             return Err("PDF 超过 256 MiB".into());
         }
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::with_capacity(size as usize);
+        file.take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > LIMIT {
+            return Err("PDF 超过 256 MiB".into());
+        }
         engine()?
             .load_pdf_from_byte_vec(bytes, None)
             .map(Self)

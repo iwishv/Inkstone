@@ -81,7 +81,7 @@ impl Drop for Draft {
     }
 }
 
-fn save_existing(path: &Path, baseline: &str, text: &str) -> io::Result<()> {
+pub(crate) fn save_existing(path: &Path, baseline: &str, text: &str) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.permissions().readonly() {
         return Err(io::Error::other("原文件已更改或不可写"));

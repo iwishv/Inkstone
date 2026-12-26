@@ -298,6 +298,7 @@ impl Editor {
         self.active = None;
         self.live = None;
         self.raw = false;
+        self.tools.jump = None;
         self.update_document(text);
         let pos = self.doc.floor_char_boundary(pos.min(self.doc.len()));
         let idx = self

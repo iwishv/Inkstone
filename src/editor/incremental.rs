@@ -128,3 +128,92 @@ mod tests {
         }
     }
 }
+#[test]
+fn randomized_edit_history_and_incremental_parse() {
+    let pieces = [
+        "文",
+        "🍎",
+        "e\u{301}",
+        "**中文**",
+        "\r\n",
+        "\n\n",
+        "## 标题",
+        "- [ ] 项目",
+        "$$x^2$$",
+        "a",
+        " ",
+        "![图](a)",
+        "~",
+        "|a|b|\n|---|---|\n|1|2|",
+    ];
+    let mut hits = 0;
+    for seed in 1..=24u64 {
+        let mut state = seed;
+        let mut pick = |n: usize| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (state >> 32) as usize % n
+        };
+        let mut history = crate::history::History::default();
+        let mut doc = "段落\n\n接下来".to_owned();
+        let mut parsed = blocks(&doc);
+        let mut past = vec![];
+        let mut future = vec![];
+        for step in 0..200 {
+            let op = pick(10);
+            let next = if op < 3 {
+                let forward = op == 2;
+                let (src, dst) = if forward {
+                    (&mut future, &mut past)
+                } else {
+                    (&mut past, &mut future)
+                };
+                let result = history.step(forward, &doc);
+                let Some(expected) = src.pop() else {
+                    assert!(result.is_none());
+                    continue;
+                };
+                let (new, pos) = result.unwrap();
+                assert_eq!(new, expected);
+                assert!(new.is_char_boundary(pos));
+                dst.push(doc.clone());
+                new
+            } else {
+                let mut text = doc.clone();
+                let start = text.floor_char_boundary(pick(text.len() + 1));
+                let end = if op < 6 {
+                    text.ceil_char_boundary((start + 1 + pick(15)).min(text.len()))
+                } else {
+                    start
+                };
+                text.replace_range(
+                    start..end,
+                    if op < 5 {
+                        ""
+                    } else {
+                        pieces[pick(pieces.len())]
+                    },
+                );
+                if text == doc {
+                    continue;
+                }
+                history.observe(&doc, &text);
+                past.push(doc.clone());
+                future.clear();
+                text
+            };
+            let full = blocks(&next);
+            if patch(&doc, &next, &mut parsed, common_prefix(&doc, &next)) {
+                hits += 1;
+                assert_eq!(
+                    format!("{parsed:?}"),
+                    format!("{full:?}"),
+                    "seed {seed} step {step}: {doc:?} -> {next:?}"
+                );
+            } else {
+                parsed = full;
+            }
+            doc = next;
+        }
+    }
+    assert!(hits > 100);
+}

@@ -342,6 +342,31 @@ impl Editor {
                         })),
                 ),
             )
+            .child(section("维护"))
+            .child(
+                row()
+                    .child("本地诊断日志 · 最多 10 份")
+                    .child(button("打开目录").on_click(cx.listener(|s, _, _, cx| {
+                        match crate::app::diagnostics::directory() {
+                            Ok(path) => cx.open_with_system(&path),
+                            Err(e) => {
+                                s.message = format!("打开诊断目录失败：{e}");
+                                cx.notify();
+                            }
+                        }
+                    }))),
+            )
+            .child(
+                row()
+                    .child("图片与公式缓存")
+                    .child(button("清理缓存").on_click(cx.listener(|s, _, _, cx| {
+                        s.clear_figures();
+                        s.math_cache.clear();
+                        s.formulas = Default::default();
+                        s.message = "已清理缓存，当前可见内容将按需加载".into();
+                        cx.notify();
+                    }))),
+            )
             .child(section("应用更新"))
             .child(
                 row().child("启动时检查更新").child(
