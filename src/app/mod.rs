@@ -18,7 +18,7 @@ fn set_dock_icon() {
     let icon = if bin.ends_with("MacOS") {
         bin.join("../Resources/Inkstone.icns")
     } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Inkstone.png")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/icons/Inkstone.png")
     };
     let path = NSString::from_str(&icon.to_string_lossy());
     if let Some(image) = NSImage::initWithContentsOfFile(NSImage::alloc(), &path) {

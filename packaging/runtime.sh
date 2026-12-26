@@ -43,7 +43,7 @@ fi
 engine="$dir/tectonic$suffix"
 chmod +x "$engine"
 export TECTONIC_CACHE_DIR="$(python -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve().as_posix())' "$dir/tex-cache" | tr -d '\r')"
-"$engine" --untrusted -r 0 -o target smoke.tex
+"$engine" --untrusted -r 0 -o target tests/fixtures/latex/smoke.tex
 if [[ "$RUNNER_OS" == Linux ]]; then
   download AppImage/appimagetool continuous appimagetool-x86_64.AppImage target/appimagetool
   chmod +x target/appimagetool

@@ -70,11 +70,11 @@ jobs:
       - if: runner.os == 'macOS'
         run: make dmg
       - if: runner.os == 'Linux'
-        run: bash packaging/linux.sh "$VERSION"
+        run: bash packaging/linux/build.sh "$VERSION"
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" packaging/windows.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" packaging/windows/installer.iss
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.os }}

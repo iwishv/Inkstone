@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./Inkstone.png" width="128" alt="墨页应用图标">
+  <img src="./assets/icons/Inkstone.png" width="128" alt="墨页应用图标">
 </p>
 
 <h1 align="center">墨页 · Inkstone</h1>
@@ -294,7 +294,7 @@ Agent 不会执行脚本。原文重复、文件有未保存更改、预览后�
 - **密钥**：Windows 使用凭据管理器；Linux 使用桌面 Secret Service（如 GNOME Keyring，需要 D-Bus 和已解锁的密钥库）。不可用时会提示错误，不把 API Key 存入配置文件。第一阶段只保存在内存中的密钥需重新填写。
 - **输入和外观**：拼音组合时将选词键留给输入法；主题可以跟随系统或手动切换。缺少指定字体时按中文、英文和代码分别查找本机替代字体。
 - **PDF**：安装与 CPU 架构匹配的 [PDFium](https://github.com/bblanchon/pdfium-binaries/releases) 动态库，在墨页可执行文件旁放置 `pdfium.dll` 或 `libpdfium.so`，也可将 `INKSTONE_PDFIUM` 指向库文件的绝对路径。只使用可信来源。重新启动后可翻页、缩放、拖选、高亮、划线、添加批注、另存副本和引用原页。单份文件上限 256 MiB，扫描件不含文本层时无法选字。macOS 默认仍使用 PDFKit。
-- **LaTeX**：除 PDFium 外，还需安装 [Tectonic](https://tectonic-typesetting.github.io/)。将 `tectonic.exe` 或 `tectonic` 放在墨页可执行文件旁，或设置 `INKSTONE_TECTONIC` 为绝对路径。启动前将 `INKSTONE_TEX_CACHE` 和 `TECTONIC_CACHE_DIR` 指向同一个绝对缓存目录，创建该目录并在仓库根目录运行一次 `tectonic --untrusted -r 0 smoke.tex` 联网准备宏包。之后墨页只使用离线缓存；资源不全时采用简化显示。Windows 和 Linux 没有 macOS 的 sandbox-exec 系统隔离，仅对可信文档启用外部排版。
+- **LaTeX**：除 PDFium 外，还需安装 [Tectonic](https://tectonic-typesetting.github.io/)。将 `tectonic.exe` 或 `tectonic` 放在墨页可执行文件旁，或设置 `INKSTONE_TECTONIC` 为绝对路径。启动前将 `INKSTONE_TEX_CACHE` 和 `TECTONIC_CACHE_DIR` 指向同一个绝对缓存目录，创建该目录并在仓库根目录运行一次 `tectonic --untrusted -r 0 tests/fixtures/latex/smoke.tex` 联网准备宏包。之后墨页只使用离线缓存；资源不全时采用简化显示。Windows 和 Linux 没有 macOS 的 sandbox-exec 系统隔离，仅对可信文档启用外部排版。
 - **验证**：设置好动态库后执行 `cargo test --locked portable_pdf_roundtrip -- --ignored`，准备公式资源后执行 `cargo test --locked offline_math -- --ignored`。Mac 开发者可以增加 `--features portable-pdf` 并指定 `INKSTONE_PDFIUM` 来验证跨平台阅读器。
 
 ## 从源码构建
@@ -369,6 +369,6 @@ INKSTONE_LAYOUT_TEST=README.md cargo run --locked --features layout-test
 
 窗口测试会自动放大、还原并调整窗口大小，检查编辑区宽度。普通打包不包含此测试入口。
 
-`make prepare-tex` 通过编译 [smoke.tex](./smoke.tex) 预取资源。更新宏包时，请同时修改 [preamble.tex](./preamble.tex) 和 [smoke.tex](./smoke.tex)。
+`make prepare-tex` 通过编译 [smoke.tex](./tests/fixtures/latex/smoke.tex) 预取资源。更新宏包时，请同时修改 [preamble.tex](./assets/latex/preamble.tex) 和 [smoke.tex](./tests/fixtures/latex/smoke.tex)。
 
 </details>

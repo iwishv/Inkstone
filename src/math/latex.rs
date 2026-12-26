@@ -128,7 +128,10 @@ fn source(tex: &str, display: bool) -> String {
     } else {
         format!("$ {style} {tex}\n$")
     };
-    include_str!("../../preamble.tex").to_string() + "\n" + &expression + "\n\\end{document}\n"
+    include_str!("../../assets/latex/preamble.tex").to_string()
+        + "\n"
+        + &expression
+        + "\n\\end{document}\n"
 }
 pub fn render(tex: &str, display: bool) -> io::Result<Picture> {
     if tex.len() > 16384 || tex.is_empty() {
