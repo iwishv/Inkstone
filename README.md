@@ -5,17 +5,33 @@
 <h1 align="center">墨页 · Inkstone</h1>
 
 <p align="center">
-  为 macOS 打造的原生 Markdown 编辑器<br>
+  适用于 macOS、Windows 和 Linux 的原生 Markdown 编辑器<br>
   在同一页写正文、排公式、插图片、改表格，保存为本地 Markdown 文件。
 </p>
 
 <p align="center">
+  <a href="#下载安装">下载安装</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#编辑指南">编辑指南</a> ·
   <a href="#快捷键">快捷键</a> ·
   <a href="#保存与恢复">保存与恢复</a> ·
   <a href="#从源码构建">从源码构建</a>
 </p>
+
+## 下载安装
+
+**墨页 v0.1.0** · [发布说明](https://github.com/iwishv/Inkstone/releases/tag/v0.1.0) · [SHA-256 校验清单](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/SHA256SUMS)
+
+| 系统 | 下载安装包 | 安装方式 |
+| :--- | :--- | :--- |
+| macOS · Apple 芯片（M 系列） | [DMG · ARM64](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-macOS-arm64.dmg) | 打开 DMG，将墨页拖到「应用程序」 |
+| macOS · Intel | [DMG · x64](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-macOS-x64.dmg) | 打开 DMG，将墨页拖到「应用程序」 |
+| Windows · x64 | [EXE 安装程序](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-Windows-x64-Setup.exe) | 双击运行，按向导完成安装 |
+| Linux · x64（推荐 Ubuntu 24.04） | [DEB](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-Linux-x64.deb) · [AppImage](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-Linux-x64.AppImage) | 用软件安装器打开 DEB，或给 AppImage 添加执行权限后运行 |
+
+不确定 Mac 该选哪个版本？打开苹果菜单 →「关于本机」，查看「芯片」或「处理器」一栏。
+
+macOS 版仅作临时签名，未经 Apple 公证；Windows 安装程序未签名。Windows 和 Linux 版仍处于试验阶段。
 
 ## 墨页能做什么
 
@@ -32,7 +48,7 @@
 
 ## 快速上手
 
-还没有应用？请先按[从源码构建](#从源码构建)生成 `墨页.app`。
+[下载安装](#下载安装)后打开墨页。下文以 macOS 快捷键为例，Windows 和 Linux 上通常用 Ctrl 代替 ⌘，Shift 对应 ⇧。
 
 1. 按 **⌘⇧O** 打开笔记文件夹，或按 **⌘O** 一次选择多个文件。支持 `.md`、`.markdown` 和 `.txt`。
 2. 按 **⌘T** 新建标签，按 **⌘S** 选择保存位置。已有文件停笔约 2 秒后自动保存。
@@ -238,7 +254,7 @@ Agent 不会执行脚本。原文重复、文件有未保存更改、预览后�
 
 ## 跨平台开发状态
 
-macOS 为现有应用版本。Windows 和 Linux 处于试验阶段，安装包仍需在对应系统上验收。三平台原生检查见 [Desktop checks](.github/workflows/desktop.yml)，包含内核测试、应用编译和单元测试，不代替桌面交互验收。
+三个系统均提供[安装包](#下载安装)。[Desktop checks](.github/workflows/desktop.yml) 覆盖内核测试、应用编译和单元测试，不代替桌面交互验收。
 
 | 系统 | 用户数据目录 | 常用快捷键 |
 | --- | --- | --- |
@@ -270,7 +286,9 @@ macOS 为现有应用版本。Windows 和 Linux 处于试验阶段，安装包�
 - **LaTeX**：除 PDFium 外，还需安装 [Tectonic](https://tectonic-typesetting.github.io/)。将 `tectonic.exe` 或 `tectonic` 放在墨页可执行文件旁，或设置 `INKSTONE_TECTONIC` 为绝对路径。启动前将 `INKSTONE_TEX_CACHE` 和 `TECTONIC_CACHE_DIR` 指向同一个绝对缓存目录，创建该目录并在仓库根目录运行一次 `tectonic --untrusted -r 0 smoke.tex` 联网准备宏包。之后墨页只使用离线缓存；资源不全时采用简化显示。Windows 和 Linux 没有 macOS 的 sandbox-exec 系统隔离，仅对可信文档启用外部排版。
 - **验证**：设置好动态库后执行 `cargo test --locked portable_pdf_roundtrip -- --ignored`，准备公式资源后执行 `cargo test --locked offline_math -- --ignored`。Mac 开发者可以增加 `--features portable-pdf` 并指定 `INKSTONE_PDFIUM` 来验证跨平台阅读器。
 
-## 从源码构建（macOS）
+## 从源码构建
+
+以下步骤适用于 macOS。Windows 和 Linux 的构建环境见[跨平台开发状态](#跨平台开发状态)。
 
 需要 macOS、Rust 工具链、Xcode Command Line Tools 和独立的 Tectonic 可执行文件。首次下载依赖和准备公式资源需要联网。以下命令在仓库根目录执行。
 
