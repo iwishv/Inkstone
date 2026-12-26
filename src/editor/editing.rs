@@ -700,8 +700,8 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 "",
                 "",
                 "",
-                "",
-                "",
+                "cmd-z",
+                "cmd-shift-z",
             ]
             .iter()
             .enumerate()
@@ -761,9 +761,18 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         15 => {
                             assert!(s.layout_cache.pad() > 32.);
                             assert!(!s.layout_cache.hidden(1));
+                            assert!(s.layout_cache.hidden(3));
                             s.tools.writing.focus = false;
                             s.tools.writing.typewriter = false;
                             cx.notify();
+                        }
+                        16 => {
+                            assert_eq!(s.snapshot(cx), "# 甲\n\n段落\n\n# 乙\n\n结尾");
+                            assert!(s.tools.writing.folds.contains_key(&0));
+                        }
+                        17 => {
+                            assert_eq!(s.snapshot(cx), "# 乙\n\n结尾\n\n# 甲\n\n段落");
+                            assert!(s.tools.writing.folds.contains_key(&2));
                         }
                         _ => {}
                     })

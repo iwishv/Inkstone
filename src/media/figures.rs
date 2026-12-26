@@ -2,7 +2,7 @@ use super::*;
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 enum State {
     Loading,
-    Ready(Arc<RenderImage>),
+    Ready(Arc<RenderImage>, std::time::Instant),
     Failed(String),
 }
 #[derive(Default)]
@@ -66,7 +66,41 @@ fn fetch(url: &str) -> Result<Arc<RenderImage>, String> {
     Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
 }
 
+const BUDGET: usize = 96 * 1024 * 1024;
+fn reserve(map: &mut HashMap<String, State>, incoming: usize, new_slot: bool) -> bool {
+    if incoming > BUDGET {
+        return false;
+    }
+    let mut used = map
+        .values()
+        .map(|v| match v {
+            State::Ready(pic, _) => pic.as_bytes(0).map_or(0, |b| b.len()),
+            _ => 0,
+        })
+        .sum::<usize>();
+    while used + incoming > BUDGET || (new_slot && map.len() >= 128) {
+        // Do not evict visible images or in-flight requests.
+        let victim = map
+            .iter()
+            .filter_map(|(k, v)| match v {
+                State::Ready(pic, last) if last.elapsed().as_secs() >= 2 => {
+                    Some((*last, k.clone(), pic.as_bytes(0).map_or(0, |b| b.len())))
+                }
+                _ => None,
+            })
+            .min();
+        let Some((_, key, bytes)) = victim else {
+            return false;
+        };
+        map.remove(&key);
+        used -= bytes;
+    }
+    true
+}
 impl Editor {
+    pub(crate) fn clear_figures(&mut self) {
+        self.media.figures = Default::default();
+    }
     pub(crate) fn remote_figure(&self, url: &str, cx: &mut Context<Self>) -> Div {
         let mut map = self.media.figures.0.borrow_mut();
         let row = div()
@@ -75,8 +109,9 @@ impl Editor {
             .flex()
             .justify_center()
             .items_center();
-        match map.get(url) {
-            Some(State::Ready(image)) => {
+        match map.get_mut(url) {
+            Some(State::Ready(image, last)) => {
+                *last = std::time::Instant::now();
                 #[cfg(feature = "layout-test")]
                 let row = row.on_children_prepainted(|bounds, _, _| {
                     if std::env::var_os("INKSTONE_FIGURE_TEST").is_some() {
@@ -104,14 +139,7 @@ impl Editor {
             }
             Some(State::Loading) => {}
             None => {
-                let bytes: usize = map
-                    .values()
-                    .filter_map(|s| match s {
-                        State::Ready(pic) => pic.as_bytes(0).map(|b| b.len()),
-                        _ => None,
-                    })
-                    .sum();
-                if bytes >= 96 * 1024 * 1024 || map.len() >= 128 {
+                if !reserve(&mut map, 0, true) {
                     return row.child("本篇插图缓存已满");
                 }
                 if map.values().filter(|v| matches!(v, State::Loading)).count() < 3 {
@@ -126,13 +154,21 @@ impl Editor {
                         let result = job.await;
                         let _ = editor.update(cx, |_, cx| {
                             if let Some(cache) = cache.upgrade() {
-                                cache.0.borrow_mut().insert(
-                                    key,
-                                    match result {
-                                        Ok(pic) => State::Ready(pic),
-                                        Err(e) => State::Failed(e),
-                                    },
-                                );
+                                let mut map = cache.0.borrow_mut();
+                                let state = match result {
+                                    Ok(pic)
+                                        if reserve(
+                                            &mut map,
+                                            pic.as_bytes(0).map_or(0, |b| b.len()),
+                                            false,
+                                        ) =>
+                                    {
+                                        State::Ready(pic, std::time::Instant::now())
+                                    }
+                                    Ok(_) => State::Failed("图像缓存已满".into()),
+                                    Err(e) => State::Failed(e),
+                                };
+                                map.insert(key, state);
                                 cx.notify();
                             }
                         });
@@ -175,7 +211,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
 }
 #[cfg(test)]
 mod tests {
-    use super::{fetch, trusted};
+    use super::{Arc, BUDGET, HashMap, RenderImage, State, fetch, reserve, trusted};
     const URL: &str = "https://ar5iv.labs.arxiv.org/html/2301.10241/assets/x1.png";
     #[test]
     fn approved_assets() {
@@ -196,5 +232,25 @@ mod tests {
             let pic = fetch(&URL.replace("x1.png", name)).unwrap();
             assert!(!pic.as_bytes(0).unwrap().is_empty());
         }
+    }
+    #[test]
+    fn evicts_cold_images_before_inflight_or_recent() {
+        use std::time::{Duration, Instant};
+        let image = Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]));
+        let now = Instant::now();
+        let mut map = HashMap::from([
+            (
+                "cold".into(),
+                State::Ready(image.clone(), now - Duration::from_secs(3)),
+            ),
+            ("hot".into(), State::Ready(image, now)),
+            ("loading".into(), State::Loading),
+        ]);
+        assert!(reserve(&mut map, BUDGET - 4, false));
+        assert!(!map.contains_key("cold"));
+        assert!(!reserve(&mut map, BUDGET, false));
+        assert!(map.contains_key("hot") && map.contains_key("loading"));
     }
 }

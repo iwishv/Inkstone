@@ -212,8 +212,21 @@ impl Editor {
         };
         let target = if from < to { extent(to) - 1 } else { to };
         if let Some((after, pos)) = reorder(&doc, from, extent(from), target, self.newline) {
-            self.tools.writing.folds.clear();
-            self.history.observe(&doc, &after);
+            if doc == after {
+                return;
+            }
+            let end = extent(from);
+            let movement = crate::history::Move {
+                range: if target < from {
+                    (target, from, end)
+                } else {
+                    (from, end, target + 1)
+                },
+                caret: [parsed[from].source.start, pos],
+            };
+            self.history.observe(&self.doc, &doc);
+            self.history.record(&doc, &after, Some(movement));
+            movement.apply(&mut self.tools.writing.folds, true);
             self.restore_doc(after, pos, w, cx);
         } else if from != to {
             self.message = "无法安全移动此块，请检查引用或分隔行".into();

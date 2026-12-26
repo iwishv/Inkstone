@@ -208,7 +208,7 @@ impl Editor {
         let visible = book
             .by_block
             .range(range.clone())
-            .filter(|(i,_)| !self.layout_cache.hidden(**i))
+            .filter(|(i, _)| !self.layout_cache.hidden(**i))
             .flat_map(|(_, group)| group);
         let pinned = self
             .active
@@ -244,24 +244,10 @@ impl Editor {
         let Some(key) = next else {
             return;
         };
-        let bytes = self
-            .math_cache
-            .values()
-            .flatten()
-            .map(latex::Picture::bytes)
-            .sum::<usize>();
-        if bytes >= 96 * 1024 * 1024 || self.math_cache.len() >= 512 {
+        if self.math_cache.len() >= 512 {
             let used: HashSet<_> = self.formulas.keys.values().collect();
             self.math_cache.retain(|k, _| used.contains(k));
-            if bytes >= 96 * 1024 * 1024
-                && self
-                    .math_cache
-                    .values()
-                    .flatten()
-                    .map(latex::Picture::bytes)
-                    .sum::<usize>()
-                    >= 96 * 1024 * 1024
-            {
+            if self.math_cache.len() >= 512 {
                 return;
             }
         }
@@ -279,7 +265,28 @@ impl Editor {
                     if result.is_none() {
                         s.message = "部分公式无法编译，已使用简化显示".into();
                     }
-                    s.math_cache.insert(key, result);
+                    const LIMIT: usize = 96 * 1024 * 1024;
+                    let incoming = result.as_ref().map_or(0, latex::Picture::bytes);
+                    let fits = |s: &Editor| {
+                        s.math_cache
+                            .values()
+                            .flatten()
+                            .map(latex::Picture::bytes)
+                            .sum::<usize>()
+                            + incoming
+                            <= LIMIT
+                    };
+                    if !fits(s) {
+                        let used: HashSet<_> = s.formulas.keys.values().collect();
+                        s.math_cache.retain(|k, _| used.contains(k));
+                    }
+                    let pic = if fits(s) {
+                        result
+                    } else {
+                        s.message = "公式缓存已满，部分公式使用简化显示".into();
+                        None
+                    };
+                    s.math_cache.insert(key, pic);
                 }
                 cx.notify();
             });

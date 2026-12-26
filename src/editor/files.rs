@@ -63,12 +63,12 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let conflict = self
-            .path
-            .as_ref()
-            .is_some_and(|p| std::fs::read_to_string(p).ok().as_ref() != Some(&self.saved));
+        let conflict = self.path.as_ref().is_some_and(|p| {
+            !std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && !m.permissions().readonly())
+                || std::fs::read_to_string(p).ok().as_ref() != Some(&self.saved)
+        });
         if conflict {
-            self.message = "文件在外部已改变，请另存为新文件".into();
+            self.message = "文件已在外部改变或无法写入，请另存副本".into();
             cx.notify();
         }
         if let Some(path) = self.path.clone().filter(|_| !conflict) {
@@ -110,7 +110,11 @@ impl Editor {
                             }
                         }
                     }
-                    Ok(Ok(_)) => (),
+                    Ok(Ok(Some(_))) => {
+                        s.message = "原文件已改变，请使用其他文件名".into();
+                        cx.notify();
+                    }
+                    Ok(Ok(None)) => (),
                     _ => {
                         s.message = "无法打开保存窗口".into();
                         cx.notify();
@@ -127,7 +131,11 @@ impl Editor {
             return false;
         }
         let text = self.snapshot(cx);
-        let result = versions::save(&path, &text, None);
+        let result = if self.path.as_ref() == Some(&path) {
+            recovery::save_existing(&path, &self.saved, &text)
+        } else {
+            versions::save(&path, &text, None)
+        };
         let success = result.is_ok();
         match result {
             Ok(()) => {

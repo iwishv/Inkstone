@@ -75,6 +75,21 @@ fn record(base: &Path, path: &Path, old: &str) -> io::Result<()> {
 }
 
 pub(crate) fn save(path: &Path, next: &str, baseline: Option<&str>) -> io::Result<()> {
+    if baseline.is_none() {
+        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+        tmp.write_all(next.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        return tmp
+            .persist_noclobber(path)
+            .map(|_| ())
+            .map_err(|e| match e.error.kind() {
+                io::ErrorKind::AlreadyExists => io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "文件已存在，请使用新文件名保存副本",
+                ),
+                _ => e.error,
+            });
+    }
     if let Some(base) = base()
         && crate::workspace::note(path)
         && path.try_exists()?
@@ -157,4 +172,20 @@ mod tests {
         assert_eq!(fs::read_to_string(&files[29]).unwrap(), "2");
         assert_ne!(bucket(base, &path), bucket(base, &base.join("另/甲.md")));
     }
+}
+#[test]
+fn save_copy_never_overwrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("笔记.md");
+    save(&p, "外部修改", None).unwrap();
+    assert!(save(&p, "编辑", Some("原文")).is_err());
+    assert_eq!(
+        save(&p, "编辑", None).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read_to_string(&p).unwrap(), "外部修改");
+    fs::remove_file(&p).unwrap();
+    assert!(save(&p, "编辑", Some("原文")).is_err());
+    assert!(!p.exists());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
