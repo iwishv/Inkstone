@@ -136,7 +136,7 @@ impl Autosave {
 impl Editor {
     pub(crate) fn track_changes(&mut self, dirty: bool, cx: &mut Context<Self>) {
         self.formulas.invalidate();
-        self.tabs.stats = None;
+        self.tabs.invalidate_statistics();
         self.dirty = dirty || self.autosave.recovered;
         if self.embedded {
             return;

@@ -8,9 +8,10 @@ Inkstone changes in src/shape.rs and src/font/system.rs
 
 - Each font system reuses up to 32 Rustybuzz OpenType plans. Keys cover the
   face, direction, script, language, and features passed to the planner.
-- For a standalone BMP Han ideograph in the Unified Ideographs or Extension A
-  block, skip fallback faces without a corresponding cmap entry. Keep the
-  normal fallback path for multi-character runs, including variation selectors.
+- For left-to-right runs of BMP Unified Ideographs, Extension A and common
+  Chinese punctuation, skip fallback faces with no cmap entry for any
+  character in the run. Keep full shaping for partial coverage, variation
+  selectors, combining marks and other scripts.
 - Cache single-glyph results by code point, direction and full attributes.
   Set byte offsets again at the destination. Clear at 8192 entries and
   invalidate both caches before mutable access to the font database.

@@ -40,6 +40,34 @@ pub struct History {
     redo: Vec<Change>,
 }
 
+// Skip equal spans in bulk, then inspect only the first differing chunk.
+// Byte indices are rounded to UTF-8 boundaries by the caller.
+fn shared_bytes(a: &[u8], b: &[u8], reverse: bool) -> usize {
+    let mut n = 0;
+    let len = a.len().min(b.len());
+    while n < len {
+        let end = (n + 256).min(len);
+        let span = |size: usize| {
+            if reverse {
+                size - end..size - n
+            } else {
+                n..end
+            }
+        };
+        let (x, y) = (&a[span(a.len())], &b[span(b.len())]);
+        if x != y {
+            let bytes = x.iter().zip(y);
+            return n + if reverse {
+                bytes.rev().take_while(|(a, b)| a == b).count()
+            } else {
+                bytes.take_while(|(a, b)| a == b).count()
+            };
+        }
+        n = end;
+    }
+    n
+}
+
 impl History {
     pub fn observe(&mut self, original: &str, current: &str) {
         self.record(original, current, None)
@@ -49,18 +77,9 @@ impl History {
         if old == current {
             return;
         }
-        let prefix = old
-            .bytes()
-            .zip(current.bytes())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let prefix = shared_bytes(old.as_bytes(), current.as_bytes(), false);
         let at = old.floor_char_boundary(prefix);
-        let suffix = old[at..]
-            .bytes()
-            .rev()
-            .zip(current[at..].bytes().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let suffix = shared_bytes(&old.as_bytes()[at..], &current.as_bytes()[at..], true);
         let tail = old.len() - old.ceil_char_boundary(old.len() - suffix);
         self.undo.push_back(Change {
             movement,
@@ -130,6 +149,21 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn undo_across_chunk_boundaries() {
+        for pos in [0, 1, 255, 256, 257, 1024] {
+            let prefix = "a".repeat(pos);
+            let suffix = "中".repeat(513);
+            let before = format!("{prefix}😀{suffix}");
+            for change in ["", "😃", "新文本", "😀x"] {
+                let after = format!("{prefix}{change}{suffix}");
+                let mut h = History::default();
+                h.observe(&before, &after);
+                assert_eq!(h.step(false, &after).unwrap().0, before);
+                assert_eq!(h.step(true, &before).unwrap().0, after);
+            }
+        }
+    }
     #[test]
     fn multiple_paragraphs_and_unicode() {
         let mut h = History::default();

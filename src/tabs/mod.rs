@@ -53,12 +53,27 @@ pub(super) struct Tabs {
     index: usize,
     pub(super) recent: Vec<PathBuf>,
     pub recent_view: bool,
-    pub stats: Option<String>,
+    pub stats: Option<Statistics>,
     last: String,
     strip: ScrollHandle,
     welcome: bool,
 }
+// One cancellable job per active document. Dropping the tab state also
+// drops its job, so a late result cannot replace the next tab's counters.
+#[derive(Default)]
+pub(crate) struct Statistics {
+    label: Option<String>,
+    job: Option<Task<()>>,
+    stale: bool,
+}
 impl Tabs {
+    pub(crate) fn invalidate_statistics(&mut self) {
+        if let Some(stats) = &mut self.stats {
+            stats.job = None;
+            stats.stale = true;
+        }
+    }
+
     pub fn batch_ready(&self, path: &Path, expected: Option<&str>, remove: bool) -> bool {
         self.parked
             .iter()
@@ -484,15 +499,38 @@ impl Editor {
         })))
     }
 
-    pub(super) fn statistics(&mut self, cx: &App) -> String {
-        if let Some(v) = &self.tabs.stats {
-            return v.clone();
+    pub(super) fn statistics(&mut self, cx: &mut Context<Self>) -> String {
+        let fresh = self.tabs.stats.is_none();
+        let stats = self.tabs.stats.get_or_insert_with(Statistics::default);
+        if fresh || stats.stale {
+            stats.stale = false;
+            stats.job = Some(cx.spawn(async move |editor, cx| {
+                // Coalesce keystrokes before copying or parsing the document.
+                if !fresh {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                }
+                let Ok(text) = editor.read_with(cx, |s, cx| s.snapshot(cx)) else {
+                    return;
+                };
+                let status = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let (han, words) = counts(&text);
+                        let minutes = (han * 2 + words * 3).div_ceil(600);
+                        format!("中文 {han} 字  ·  英文 {words} 词  ·  约 {minutes} 分钟")
+                    })
+                    .await;
+                let _ = editor.update(cx, |s, cx| {
+                    if let Some(stats) = &mut s.tabs.stats {
+                        stats.label = Some(status);
+                        cx.notify();
+                    }
+                });
+            }));
         }
-        let (han, words) = counts(&self.snapshot(cx));
-        let minutes = (han * 2 + words * 3).div_ceil(600);
-        let status = format!("中文 {han} 字  ·  英文 {words} 词  ·  约 {minutes} 分钟");
-        self.tabs.stats = Some(status.clone());
-        status
+        stats.label.clone().unwrap_or_else(|| "统计中…".into())
     }
 }
 fn counts(src: &str) -> (usize, usize) {

@@ -424,14 +424,14 @@ impl Editor {
     pub(crate) fn page_layout(
         &mut self,
         items: &[Bounds<Pixels>],
-        w: &mut Window,
+        _w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.media.centers = items.iter().map(|r| r.top() + r.size.height / 2.).collect();
         let top = self.sheet.bounds().top();
         let rows = self.layout_cache.rows();
         let y = -f32::from(self.sheet.offset().y) - self.layout_cache.pad();
-        let delta = self.layout_cache.measure(items, y);
+        let delta = self.layout_cache.measure(&rows, items, y);
         if let Some(i) = self.tools.jump.take()
             && let Some(item) = rows.binary_search(&i).ok().and_then(|j| items.get(j))
         {
@@ -448,11 +448,7 @@ impl Editor {
             self.sheet
                 .set_offset(self.sheet.offset() - point(px(0.), px(delta)));
         }
-        if delta.abs() > 0.25
-            || self
-                .layout_cache
-                .needs_refresh(y + delta, f32::from(w.viewport_size().height))
-        {
+        if delta.abs() > 0.25 || self.layout_cache.needs_refresh(y + delta) {
             cx.notify();
         }
         if self.visible && self.tools.outline && !self.raw {

@@ -135,15 +135,16 @@ pub(crate) struct Source {
     stale: bool,
 }
 impl Editor {
-    fn buffer(&self, id: &Buffer, cx: &App) -> Option<String> {
+    // Missing tab, unchanged tab, or an updated snapshot.
+    fn buffer_change(&self, id: &Buffer, base: &str, cx: &App) -> Option<Option<String>> {
         if self.buffer_id.same(id) {
-            Some(self.snapshot(cx))
+            Some(self.snapshot_if_changed(cx, base))
         } else {
             self.tabs
                 .parked
                 .iter()
                 .find(|t| t.id.same(id))
-                .map(|t| t.text.clone())
+                .map(|t| (t.text != base).then(|| t.text.clone()))
         }
     }
     fn sync_source(
@@ -153,7 +154,7 @@ impl Editor {
         next: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.pending || self.buffer(id, cx).as_deref() != Some(base) {
+        if self.pending || !matches!(self.buffer_change(id, base, cx), Some(None)) {
             return false;
         }
         if self.buffer_id.same(id) {
@@ -284,10 +285,9 @@ impl Source {
             if child.live.as_ref().is_some_and(|l| l.marked.is_some()) {
                 return;
             }
-            let next = child.snapshot(cx);
-            if next == s.base {
+            let Some(next) = child.snapshot_if_changed(cx, &s.base) else {
                 return;
-            }
+            };
             let ok = s
                 .editor
                 .update(cx, |editor, cx| {
@@ -314,26 +314,27 @@ impl Source {
             {
                 return;
             }
-            let Some(text) = editor.read(cx).buffer(&s.id, cx) else {
+            let Some(change) = editor.read(cx).buffer_change(&s.id, &s.base, cx) else {
                 s.stale = true;
                 cx.notify();
                 return;
             };
             let prefs = editor.read(cx).settings.values.clone();
             let child = s.input.read(cx);
-            if text != s.base
+            if change.is_some()
                 && (child.live.as_ref().is_some_and(|l| l.marked.is_some())
-                    || child.snapshot(cx) != s.base)
+                    || child.snapshot_if_changed(cx, &s.base).is_some())
             {
                 s.stale = true;
                 cx.notify();
                 return;
             }
-            if text != s.base || prefs != child.settings.values {
+            if change.is_some() || prefs != child.settings.values {
                 s.input.update(cx, |v, cx| {
                     v.settings.values = prefs;
-                    if text != s.base {
+                    if let Some(text) = change {
                         v.finish(cx);
+                        v.tabs.invalidate_statistics();
                         v.history = Default::default();
                         v.saved = text.clone();
                         v.update_document(text.clone());

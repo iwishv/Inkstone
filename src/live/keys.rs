@@ -382,6 +382,16 @@ impl Editor {
         }
         cx.stop_propagation();
         w.prevent_default();
-        self.changed(cx);
+        if matches!(
+            key,
+            "left" | "right" | "up" | "down" | "home" | "end" | "a" | "c"
+        ) {
+            // Navigation and copying must not restart the autosave deadline.
+            self.prediction_changed(false, cx);
+            self.follow = true;
+            cx.notify();
+        } else {
+            self.changed(cx);
+        }
     }
 }
