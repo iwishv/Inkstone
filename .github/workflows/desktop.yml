@@ -1,14 +1,47 @@
 name: Desktop checks
+# The PR SHA identifies the synthetic merge commit, not just the feature branch.
+run-name: Desktop checks · ${{ github.event_name }} · ${{ github.sha }}
 on:
   push:
+    branches: [main]
+    paths-ignore: ['README.md', 'CONTRIBUTING.md', 'docs/**']
   pull_request:
+    paths-ignore: ['README.md', 'CONTRIBUTING.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  reuse:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.compare.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare merged tree with successful PR checks
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: bash .github/workflows/reuse-desktop.sh
+
   desktop:
+    needs: reuse
+    # The reuse job is skipped on PRs and manual runs.
+    if: ${{ !cancelled() && needs.reuse.outputs.tested != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -22,17 +55,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test reuse decisions
+        if: runner.os == 'Linux'
+        run: bash tests/ci/reuse-desktop.sh
       - name: Linux desktop dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config clang libclang-dev libssl-dev libfontconfig1-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libxcb-xkb-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-render0-dev libxcb-shm0-dev libxi-dev libxrandr-dev libvulkan-dev libasound2-dev libdbus-1-dev
       - name: Rust stable
-        run: rustup toolchain install stable --profile minimal
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop-${{ matrix.os }}-${{ runner.arch }}
+          cache-bin: false
+          workspaces: |
+            .
+            core
       - name: Markdown core
         run: cargo +stable test --locked --manifest-path core/Cargo.toml
-      - name: Check native application and layout fixtures
-        run: cargo +stable check --locked --all-targets --features layout-test
+      # Build dependencies once with codegen so the default build can reuse them.
+      - name: Build native application and layout fixtures
+        run: cargo +stable build --locked --all-targets --features layout-test
       - name: Build native executable
         run: cargo +stable build --locked
       - name: Test native application

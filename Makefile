@@ -31,7 +31,11 @@ dmg:
 	bash packaging/macos/build.sh "$(VERSION)"
 
 app: target/Inkstone.icns
+ifeq ($(INKSTONE_PREBUILT),1)
+	test -x target/release/inkstone
+else
 	cargo build --release --locked -j 4
+endif
 	mkdir -p "$(APP)/Contents/MacOS"
 	install -m 644 packaging/macos/Info.plist "$(APP)/Contents/Info.plist"
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" "$(APP)/Contents/Info.plist"
