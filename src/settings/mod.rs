@@ -1,3 +1,9 @@
+mod dav;
+mod extras;
+mod git;
+mod monitor;
+mod plugins;
+pub(crate) use monitor::{first_frame, start_clock};
 mod panel;
 pub(crate) mod shortcuts;
 use super::*;
@@ -48,6 +54,8 @@ impl Paper {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub(super) struct Values {
+    palettes: [Option<[u32; 3]>; 2],
+    disabled: Vec<String>,
     mode: Mode,
     paper: Paper,
     pub fonts: [String; 3],
@@ -59,6 +67,8 @@ pub(super) struct Values {
 impl Default for Values {
     fn default() -> Self {
         Self {
+            palettes: Default::default(),
+            disabled: vec![],
             mode: Mode::System,
             paper: Paper::default(),
             fonts: if cfg!(windows) {
@@ -78,9 +88,14 @@ impl Default for Values {
 }
 impl Values {
     pub fn page_color(&self) -> Rgba {
-        self.paper.color()
+        ink::custom()
+            .map(|p| rgb(p[0]))
+            .unwrap_or_else(|| self.paper.color())
     }
     pub fn margin_color(&self) -> Rgba {
+        if ink::custom().is_some() {
+            return ink::sidebar();
+        }
         if self.paper == Paper::Classic {
             ink::paper()
         } else {
@@ -88,6 +103,9 @@ impl Values {
         }
     }
     pub fn paragraph_color(&self) -> Rgba {
+        if ink::custom().is_some() {
+            return ink::current();
+        }
         match self.paper {
             Paper::Ivory => ink::pair(0xf5f2e7, 0x2b2a25),
             Paper::Mist => ink::pair(0xe6f1ea, 0x22332d),
@@ -246,6 +264,7 @@ impl Values {
     }
 }
 pub(super) struct Settings {
+    extras: extras::Extras,
     pub open: bool,
     pub values: Values,
     names: Vec<String>,
@@ -303,6 +322,7 @@ impl Settings {
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         let s = Self {
+            extras: Default::default(),
             values,
             open: false,
             #[cfg(target_os = "macos")]
@@ -324,6 +344,7 @@ impl Settings {
     pub fn apply_theme(&self, w: &mut Window, cx: &mut App) {
         let mode = self.values.mode.resolve(w.appearance());
         ink::set_dark(mode.is_dark());
+        ink::set_custom(self.values.palettes[usize::from(mode.is_dark())]);
         Theme::change(mode, Some(w), cx);
         // Source mode and split editors use the multiline input's own scroll handle.
         Theme::global_mut(cx).scrollbar_show = gpui_component::scroll::ScrollbarShow::Always;
@@ -410,7 +431,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..19 {
+            for i in 0..25 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(480))
                     .await;
@@ -421,7 +442,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     if i == 5 {
                         w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
                     }
-                    if i >= 8 {
+                    if (8..19).contains(&i) {
                         let key = [
                             "cmd-s",
                             "cmd-2",
@@ -499,6 +520,31 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             13 => assert!(s.snapshot(cx).contains("\n# 中文")),
                             14 => assert!(s.snapshot(cx).contains("\n## 中文")),
                             16 | 18 => assert!(s.snapshot(cx).contains("\n- 中文")),
+                            19 => {
+                                s.toggle_settings(w, cx);
+                                s.open_extra(extras::Tool::Theme, w, cx);
+                            }
+                            20 => {
+                                assert_eq!(s.settings.extras.fields.len(), 3);
+                                s.open_extra(extras::Tool::Dav, w, cx);
+                            }
+                            21 => {
+                                assert_eq!(s.settings.extras.fields.len(), 4);
+                                s.tree = None;
+                                s.open_extra(extras::Tool::Git, w, cx);
+                            }
+                            22 => {
+                                assert_eq!(s.settings.extras.fields.len(), 1);
+                                s.open_extra(extras::Tool::Monitor, w, cx);
+                            }
+                            23 => {
+                                assert!(!s.settings.extras.samples.is_empty());
+                                s.open_extra(extras::Tool::Plugins, w, cx);
+                            }
+                            24 => {
+                                assert!(!s.settings.extras.plugins.is_empty());
+                                s.close_extra(w, cx);
+                            }
                             _ => unreachable!(),
                         }
                     })

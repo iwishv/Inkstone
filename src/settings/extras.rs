@@ -1,0 +1,250 @@
+use super::panel::{row, section};
+use super::*;
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Tool {
+    Plugins,
+    Theme,
+    Git,
+    Dav,
+    Monitor,
+}
+use Tool::*;
+pub(super) const TOOLS: [Tool; 5] = [Plugins, Theme, Git, Dav, Monitor];
+impl Tool {
+    pub fn name(self) -> &'static str {
+        match self {
+            Plugins => "插件管理",
+            Theme => "自定义主题",
+            Git => "Git 版本管理",
+            Dav => "WebDAV 同步",
+            Monitor => "性能监控",
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Extras {
+    pub window: Option<AnyWindowHandle>,
+    pub tool: Option<Tool>,
+    pub fields: Vec<Entity<InputState>>,
+    pub notice: String,
+    pub plugins: Vec<plugins::Plugin>,
+    pub report: String,
+    pub busy: bool,
+    pub generation: u64,
+    pub compare: Option<dav::Comparison>,
+    pub samples: Vec<u64>,
+    pub peak: u64,
+    pub root: Option<PathBuf>,
+    pub target: Option<PathBuf>,
+}
+impl Extras {
+    pub fn value(&self, i: usize, cx: &App) -> String {
+        self.fields[i].read(cx).value().to_string()
+    }
+    pub fn field(&self, i: usize) -> Div {
+        div()
+            .w_full()
+            .min_w_0()
+            .child(Input::new(&self.fields[i]).w_full())
+    }
+}
+impl Editor {
+    pub(super) fn close_extra(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let e = &mut self.settings.extras;
+        if e.tool == Some(Dav)
+            && let Some(p) = e.fields.get(2)
+        {
+            p.update(cx, |v, cx| v.set_value("", w, cx));
+        }
+        *e = Extras {
+            generation: e.generation.wrapping_add(1),
+            ..Default::default()
+        };
+        w.focus(&self.settings.focus);
+        cx.notify();
+    }
+    pub(super) fn open_extra(&mut self, tool: Tool, w: &mut Window, cx: &mut Context<Self>) {
+        self.close_extra(w, cx);
+        let root = self.tree.as_ref().map(|t| t.root.clone());
+        let target = self.path.clone();
+        let e = &mut self.settings.extras;
+        e.window = Some(w.window_handle());
+        e.tool = Some(tool);
+        e.root = root;
+        e.target = target;
+        let mut input = |label: &'static str, value: String, secret: bool| {
+            e.fields.push(cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(label)
+                    .masked(secret)
+                    .default_value(value)
+            }));
+        };
+        match tool {
+            Theme => {
+                let values = ink::custom().unwrap_or(if ink::dark() {
+                    [0x191d20, 0xe5eae7, 0x8cdcc1]
+                } else {
+                    [0xfcfcfa, 0x23332f, 0x14644f]
+                });
+                for v in values {
+                    input("#RRGGBB", format!("#{v:06X}"), false);
+                }
+            }
+            Git => {
+                input("本地提交说明", String::new(), false);
+                self.git_run(git::Op::Status, cx);
+            }
+            Dav => {
+                input("https://服务地址/已有目录/", String::new(), false);
+                input("用户名", String::new(), false);
+                input("应用专用密码（仅本次）", String::new(), true);
+                let name = self
+                    .path
+                    .as_ref()
+                    .and_then(|p| {
+                        self.tree
+                            .as_ref()
+                            .and_then(|t| p.strip_prefix(&t.root).ok())
+                    })
+                    .and_then(Path::to_str)
+                    .map(platform::relative_name)
+                    .unwrap_or_default();
+                input("相对路径，例如 笔记.md", name, false);
+            }
+            Plugins => self.reload_plugins(cx),
+            Monitor => self.monitor(cx),
+        }
+        cx.notify();
+    }
+    pub(super) fn extra_panel(&self, tool: Tool, cx: &mut Context<Self>) -> Div {
+        let e = &self.settings.extras;
+        let body = match tool {
+            Theme => self.palette_panel(cx),
+            Plugins => self.plugin_panel(cx),
+            Git => self.git_panel(cx),
+            Dav => self.dav_panel(cx),
+            Monitor => self.monitor_panel(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .flex_1()
+            .gap_2()
+            .child(
+                row()
+                    .child(
+                        button("‹ 返回").on_click(cx.listener(|s, _, w, cx| s.close_extra(w, cx))),
+                    )
+                    .child(tool.name()),
+            )
+            .when(!e.notice.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(ink::accent())
+                        .child(e.notice.clone()),
+                )
+            })
+            .when_some(self.settings.error.clone(), |d, m| d.child(m))
+            .child(
+                div()
+                    .id("extra-scroll")
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+    }
+    fn palette_panel(&self, cx: &mut Context<Self>) -> Div {
+        let e = &self.settings.extras;
+        let mut d = stack().child(if ink::dark() {
+            "编辑深色模式 · HEX 色值"
+        } else {
+            "编辑浅色模式 · HEX 色值"
+        });
+        for (i, title) in ["纸张与面板", "正文", "强调色"].into_iter().enumerate() {
+            d = d.child(section(title)).child(e.field(i));
+        }
+        d.child(
+            div()
+                .bg(self.settings.values.page_color())
+                .rounded_md()
+                .p_3()
+                .child("墨页 · 文字预览")
+                .child(div().text_color(ink::accent()).child("链接与强调")),
+        )
+        .child(
+            button("应用并保存")
+                .bg(ink::active())
+                .on_click(cx.listener(|s, _, w, cx| {
+                    let e = &s.settings.extras;
+                    let values = std::array::from_fn(|i| e.value(i, cx));
+                    match palette(values, ink::dark()) {
+                        Ok(p) => {
+                            s.settings.values.palettes[usize::from(ink::dark())] = Some(p);
+                            s.layout_cache.invalidate_from(0);
+                            s.apply_settings(w, cx);
+                            s.settings.extras.notice = "主题已应用".into();
+                        }
+                        Err(m) => s.settings.extras.notice = m.into(),
+                    }
+                    cx.notify();
+                })),
+        )
+        .child(
+            button("恢复本模式默认配色").on_click(cx.listener(|s, _, w, cx| {
+                s.settings.values.palettes[usize::from(ink::dark())] = None;
+                s.layout_cache.invalidate_from(0);
+                s.apply_settings(w, cx);
+                s.open_extra(Theme, w, cx);
+            })),
+        )
+    }
+}
+pub(super) fn stack() -> Div {
+    div().w_full().min_w_0().flex().flex_col().gap_2()
+}
+fn luminance(n: u32) -> f64 {
+    let channel = |shift: u32| {
+        let v = ((n >> shift) & 255) as f64 / 255.;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    channel(16) * 0.2126 + channel(8) * 0.7152 + channel(0) * 0.0722
+}
+fn palette(values: [String; 3], dark: bool) -> Result<[u32; 3], &'static str> {
+    let mut out = [0; 3];
+    for (v, dest) in values.iter().zip(&mut out) {
+        let h = v.trim().trim_start_matches('#');
+        if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("请输入六位颜色，例如 #14644F");
+        }
+        *dest = u32::from_str_radix(h, 16).map_err(|_| "颜色无效")?;
+    }
+    let bg = luminance(out[0]);
+    if (dark && bg > 0.15) || (!dark && bg < 0.55) {
+        return Err("背景明暗不适合当前模式，请先切换外观");
+    }
+    for (c, min) in [(out[1], 4.5), (out[2], 3.)] {
+        let fg = luminance(c);
+        if (bg.max(fg) + 0.05) / (bg.min(fg) + 0.05) < min {
+            return Err("对比度不足，请调整文字或强调色");
+        }
+    }
+    Ok(out)
+}
+#[cfg(test)]
+mod tests {
+    use super::palette;
+    #[test]
+    fn colors() {
+        assert!(palette(["#ffffff", "111111", "14644F"].map(String::from), false).is_ok());
+        assert!(palette(["ffffff", "eeeeee", "14644F"].map(String::from), false).is_err());
+        assert!(palette(["000000", "ffffff", "abc"].map(String::from), true).is_err());
+    }
+}

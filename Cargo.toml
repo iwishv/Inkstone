@@ -8,6 +8,7 @@ layout-test = []
 portable-pdf = []
 
 [dependencies]
+sysinfo = "0.31"
 html5ever = "0.27"
 markup5ever_rcdom = "0.3"
 sha2 = "0.10"

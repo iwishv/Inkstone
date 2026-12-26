@@ -133,6 +133,7 @@ struct Editor {
 }
 
 fn main() {
+    settings::start_clock();
     app::diagnostics::install();
     app::run();
 }

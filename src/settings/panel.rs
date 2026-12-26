@@ -7,7 +7,7 @@ fn font_label(name: &str) -> &str {
         name
     }
 }
-fn section(s: &'static str) -> Div {
+pub(super) fn section(s: &'static str) -> Div {
     div()
         .mt_3()
         .mb_1()
@@ -16,7 +16,7 @@ fn section(s: &'static str) -> Div {
         .text_color(ink::muted())
         .child(s)
 }
-fn row() -> Div {
+pub(super) fn row() -> Div {
     div().flex().items_center().justify_between().gap_2().py_1()
 }
 impl Editor {
@@ -24,6 +24,7 @@ impl Editor {
         if self.pending {
             return;
         }
+        self.close_extra(w, cx);
         self.settings.open = !self.settings.open;
         self.settings.picker = None;
         self.settings.keys_open = false;
@@ -266,6 +267,9 @@ impl Editor {
             .border_color(ink::line())
             .shadow_lg()
             .child(top);
+        if let Some(tool) = s.extras.tool {
+            return pane.child(self.extra_panel(tool, cx));
+        }
         if let Some(i) = s.picker {
             return pane.child(self.font_list(i, cx));
         }
@@ -342,6 +346,14 @@ impl Editor {
                         })),
                 ),
             )
+            .child(section("扩展与工具"))
+            .children(super::extras::TOOLS.into_iter().map(|tool| {
+                row().child(tool.name()).child(
+                    button("打开  ›")
+                        .id(tool.name())
+                        .on_click(cx.listener(move |s, _, w, cx| s.open_extra(tool, w, cx))),
+                )
+            }))
             .child(section("维护"))
             .child(
                 row()
@@ -461,7 +473,9 @@ impl Editor {
                     .border_color(ink::line())
                     .pt_3()
                     .child(button("恢复默认值").on_click(cx.listener(|s, _, w, cx| {
+                        let disabled = std::mem::take(&mut s.settings.values.disabled);
                         s.settings.values = Values::default();
+                        s.settings.values.disabled = disabled;
                         s.apply_settings(w, cx);
                     })))
                     .child(
