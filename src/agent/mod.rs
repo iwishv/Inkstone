@@ -431,6 +431,7 @@ impl Editor {
         if self.pending {
             return;
         }
+        self.tools.writing.focus=false;
         if self.ai_open() && !selection {
             let a = self.ai();
             a.work.inline = false;

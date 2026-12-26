@@ -191,6 +191,7 @@ impl Editor {
         if self.pending {
             return;
         }
+        self.tools.writing.focus=false;
         let i = visual.unwrap_or(self.tabs.index);
         let (id, path, text) = if i == self.tabs.index {
             (self.buffer_id.clone(), self.path.clone(), self.snapshot(cx))

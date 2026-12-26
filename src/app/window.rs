@@ -22,6 +22,9 @@ pub(super) fn open_editor(cx: &mut App) {
             editor.update(cx, |s, cx| {
                 s.resume_session(window, cx);
                 s.offer_recovery(window, cx);
+                if s.settings.values.updates && !cfg!(any(test, feature = "layout-test")) {
+                    s.check_updates(cx);
+                }
             });
             #[cfg(all(
                 feature = "layout-test",

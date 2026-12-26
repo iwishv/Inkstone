@@ -1,7 +1,29 @@
 use super::*;
 #[cfg(test)]
 mod tests {
-    use super::{continuation, moved};
+    use super::{continuation, moved, reorder};
+    #[test]
+    fn move_section_and_rich_blocks() {
+        let doc = "# A\n\n![图](p)\n\n## 子标题\n\n- 一\n- 二\n\n# B\n\n正文";
+        let (after, at) = reorder(doc, 0, 4, 5, "\n").unwrap();
+        assert_eq!(
+            after,
+            format!("# B\n\n正文\n\n{}", doc.split("\n\n# B").next().unwrap())
+        );
+        assert!(after[at..].starts_with("# A"));
+        for rich in [
+            "|a|b|\n|---|---|\n|1|2|",
+            "$x^2$",
+            "- a\n- b",
+            "~~~rust\nfn main() {}\n~~~",
+            "![图片](p)",
+        ] {
+            let original = format!("正文\n\n{rich}\n");
+            let next = moved(&original, 1, 0, "\n").unwrap().0;
+            assert_eq!(next, format!("{rich}\n\n正文\n"));
+            assert_eq!(moved(&next, 0, 1, "\n").unwrap().0, original);
+        }
+    }
     #[test]
     fn increment_and_reset() {
         assert_eq!(continuation("  9) [x] 完成").unwrap().1, "  10) [ ] ");
@@ -95,7 +117,7 @@ impl Editor {
     }
 }
 #[derive(Clone)]
-pub(crate) struct DragBlock(pub usize);
+pub(crate) struct DragBlock(pub usize, pub tabs::split::Buffer);
 impl Render for DragBlock {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -104,34 +126,56 @@ impl Render for DragBlock {
             .rounded_md()
             .bg(ink::active())
             .text_color(ink::accent())
-            .child("移动段落")
+            .child("移动内容块")
     }
 }
+#[cfg(test)]
 fn moved(doc: &str, from: usize, to: usize, nl: &str) -> Option<(String, usize)> {
-    let blocks = blocks(doc);
-    if from == to || blocks.get(from)?.inline.is_none() || blocks.get(to)?.inline.is_none() {
+    reorder(doc, from, from + 1, to, nl)
+}
+
+// Rotate two contiguous source slices, leaving everything outside the move untouched.
+fn reorder(doc: &str, from: usize, end: usize, to: usize, nl: &str) -> Option<(String, usize)> {
+    let parsed = blocks(doc);
+    if (from..end).contains(&to) || end <= from {
         return None;
     }
-    let mut order: Vec<_> = (0..blocks.len()).collect();
-    order.remove(from);
-    order.insert(to, from);
-    let mut out = String::new();
-    let mut end = 0;
-    let mut pos = 0;
-    for (i, &index) in order.iter().enumerate() {
-        let gap = doc.get(end..blocks[i].source.start)?;
-        out.push_str(gap);
-        if i > 0 && order[i - 1] + 1 != index && gap.matches('\n').count() == 1 {
-            out.push_str(nl);
-        }
-        if index == from {
-            pos = out.len();
-        }
-        out.push_str(doc.get(blocks[index].source.clone())?);
-        end = blocks[i].source.end;
+    let (first, middle, last) = if to < from {
+        (to, from, end - 1)
+    } else {
+        (from, end, to)
+    };
+    let start = |i: usize| -> Option<usize> {
+        let pos = parsed.get(i)?.source.start;
+        let line = doc[..pos].rfind('\n').map_or(0, |n| n + 1);
+        doc[line..pos].trim().is_empty().then_some(line)
+    };
+    let a = start(first)?;
+    let b = parsed.get(middle - 1)?.source.end;
+    let c = start(middle)?;
+    let d = parsed.get(last)?.source.end;
+    let gap = doc.get(b..c)?;
+    if !gap.trim().is_empty() || !gap.contains('\n') {
+        return None;
     }
-    out.push_str(&doc[end..]);
-    Some((out, pos))
+    let mut out = String::with_capacity(doc.len() + nl.len() * 3);
+    out.push_str(&doc[..a]);
+    if a > 0 && !doc[..a].ends_with(&nl.repeat(2)) {
+        out.push_str(nl);
+    }
+    let before = out.len();
+    out.push_str(doc.get(c..d)?);
+    out.push_str(gap);
+    if gap.matches('\n').count() == 1 {
+        out.push_str(nl);
+    }
+    let after = out.len();
+    out.push_str(doc.get(a..b)?);
+    if !doc[d..].trim().is_empty() && !doc[d..].starts_with(&nl.repeat(2)) {
+        out.push_str(nl);
+    }
+    out.push_str(&doc[d..]);
+    Some((out, if to < from { before } else { after }))
 }
 impl Editor {
     pub(crate) fn move_block(
@@ -156,9 +200,24 @@ impl Editor {
         }) {
             return;
         }
-        if let Some((after, pos)) = moved(&doc, from, to, self.newline) {
+        if self.raw || self.pending || parsed.len() != self.blocks.len() {
+            return;
+        }
+        let extent = |i| {
+            if self.tools.writing.folds.contains_key(&i) {
+                super::writing::section_end(&parsed, i)
+            } else {
+                i + 1
+            }
+        };
+        let target = if from < to { extent(to) - 1 } else { to };
+        if let Some((after, pos)) = reorder(&doc, from, extent(from), target, self.newline) {
+            self.tools.writing.folds.clear();
             self.history.observe(&doc, &after);
             self.restore_doc(after, pos, w, cx);
+        } else if from != to {
+            self.message = "无法安全移动此块，请检查引用或分隔行".into();
+            cx.notify();
         }
     }
 }

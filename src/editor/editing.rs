@@ -2,6 +2,7 @@ use super::*;
 use regex::{NoExpand, Regex, RegexBuilder};
 
 pub(crate) struct Tools {
+    pub writing: super::writing::Writing,
     query: Entity<InputState>,
     replacement: Entity<InputState>,
     pub open: bool,
@@ -64,6 +65,7 @@ impl Tools {
             section: None,
             jump: None,
             anchor: None,
+            writing: Default::default(),
         }
     }
     pub fn close(&mut self) {
@@ -427,11 +429,11 @@ impl Editor {
     ) {
         self.media.centers = items.iter().map(|r| r.top() + r.size.height / 2.).collect();
         let top = self.sheet.bounds().top();
-        let start = self.layout_cache.range.start;
-        let y = -f32::from(self.sheet.offset().y) - 32.;
+        let rows = self.layout_cache.rows();
+        let y = -f32::from(self.sheet.offset().y) - self.layout_cache.pad();
         let delta = self.layout_cache.measure(items, y);
         if let Some(i) = self.tools.jump.take()
-            && let Some(item) = i.checked_sub(start).and_then(|j| items.get(j))
+            && let Some(item) = rows.binary_search(&i).ok().and_then(|j| items.get(j))
         {
             self.sheet
                 .set_offset(self.sheet.offset() + point(px(0.), top + px(16.) - item.top()));
@@ -479,8 +481,15 @@ impl Editor {
         };
         let text = self.snapshot(cx);
         if text[r.clone()].contains('\n') {
-            self.message = "请选择单行文字设置行内格式".into();
-            cx.notify();
+            if matches!(mark, "[" | "$") {
+                self.message = "链接和行内公式需要单行选区".into();
+                cx.notify();
+                return;
+            }
+            let next = format_lines(&text[r.clone()], mark);
+            if next != text[r.clone()] {
+                self.splice_doc(r, &next, w, cx);
+            }
             return;
         }
         if self.span.is_none()
@@ -496,22 +505,24 @@ impl Editor {
     }
     pub(crate) fn toolbar(&self, w: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let l = self.live.as_ref()?;
-        if l.drag
+        if !self.settings.values.toolbar
+            || self.tools.open
+            || l.drag
             || l.marked.is_some()
-            || l.selection().is_empty()
-            || self.span.is_some()
+            || self.selection_range()?.is_empty()
             || !self.focus.is_focused(w)
-            || l.text()[l.selection()].contains('\n')
         {
             return None;
         }
         let anchor = self.tools.anchor?;
+        let multi = self.span.is_some() || l.text()[l.selection()].contains('\n');
         let bounds = self.sheet.bounds();
         if anchor.y < bounds.top() || anchor.y > bounds.bottom() {
             return None;
         }
+        let compact = bounds.size.width < px(300.);
         let x = (anchor.x - px(90.))
-            .min(bounds.right() - px(295.))
+            .min(bounds.right() - px(if compact { 210. } else { 294. }))
             .max(bounds.left() + px(6.));
         let y = if anchor.y < bounds.top() + px(46.) {
             anchor.y + px(44.)
@@ -521,8 +532,10 @@ impl Editor {
         let mut bar = div()
             .absolute()
             .left(x)
-            .top(y)
+            .top(y.min(bounds.bottom() - px(42.)).max(bounds.top()))
+            .max_w((bounds.size.width - px(12.)).max(px(50.)))
             .flex()
+            .flex_wrap()
             .gap_1()
             .p_1()
             .rounded_lg()
@@ -537,8 +550,12 @@ impl Editor {
             ("公式", "$"),
             ("链接", "["),
         ] {
+            if multi && matches!(mark, "[" | "$") {
+                continue;
+            }
             bar = bar.child(
                 button_base(name)
+                    .px(px(if compact { 4. } else { 9. }))
                     .bg(rgb(0x183c34))
                     .text_color(rgb(0xf2f9f6))
                     .hover(|d| d.bg(rgb(0x386256)))
@@ -551,6 +568,7 @@ impl Editor {
         Some(
             bar.child(
                 button_base("AI")
+                    .px_2()
                     .text_color(rgb(0xf2f9f6))
                     .on_click(cx.listener(|s, _, w, cx| s.toggle_ai(true, true, w, cx))),
             ),
@@ -565,6 +583,23 @@ fn toggle_button(label: &'static str, on: bool) -> Stateful<Div> {
         .bg(ink::active())
         .font_weight(FontWeight::SEMIBOLD)
         .hover(|d| d.bg(ink::hover()))
+}
+
+fn format_lines(text: &str, mark: &str) -> String {
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        let start = settings::shortcuts::prefix_range(line).end;
+        let end = line.trim_end().len();
+        if start >= end {
+            out.push_str(line);
+            continue;
+        }
+        let (_, value, _) = formatted(line, start..end, mark);
+        out.push_str(&line[..start]);
+        out.push_str(&value);
+        out.push_str(&line[end..]);
+    }
+    out
 }
 
 fn formatted(text: &str, r: Range<usize>, mark: &str) -> (Range<usize>, String, Range<usize>) {
@@ -613,6 +648,13 @@ mod tests {
         assert_eq!(formatted("甲", 3..3, "*").2, 4..4);
     }
     #[test]
+    fn multiline_keeps_prefixes() {
+        let s = "# 标题\r\n\r\n- [ ] 待办  \r\n正文";
+        let a = super::format_lines(s, "**");
+        assert_eq!(a, "# **标题**\r\n\r\n- [ ] **待办**  \r\n**正文**");
+        assert_eq!(super::format_lines(&a, "**"), s);
+    }
+    #[test]
     fn literal_and_regex() {
         assert_eq!(
             pattern("a.", false, false)
@@ -656,6 +698,10 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 "cmd-z",
                 "cmd-k",
                 "",
+                "",
+                "",
+                "",
+                "",
             ]
             .iter()
             .enumerate()
@@ -696,6 +742,29 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         10 => assert!(!s.tools.open),
                         11 => assert_eq!(s.snapshot(cx), s.saved),
                         12 => assert_eq!(&s.snapshot(cx)[s.selection_range().unwrap()], "https://"),
+                        13 => {
+                            s.finish(cx);
+                            s.update_document("# 甲\n\n段落\n\n# 乙\n\n结尾".into());
+                            s.sheet.set_offset(point(px(0.), px(0.)));
+                            s.fold(0, cx);
+                        }
+                        14 => {
+                            assert!(s.layout_cache.hidden(1));
+                            assert!(!s.layout_cache.hidden(2));
+                            s.move_block(0, 3, w, cx);
+                            assert_eq!(s.snapshot(cx), "# 乙\n\n结尾\n\n# 甲\n\n段落");
+                            s.tools.writing.focus = true;
+                            s.tools.writing.typewriter = true;
+                            s.follow = true;
+                            cx.notify();
+                        }
+                        15 => {
+                            assert!(s.layout_cache.pad() > 32.);
+                            assert!(!s.layout_cache.hidden(1));
+                            s.tools.writing.focus = false;
+                            s.tools.writing.typewriter = false;
+                            cx.notify();
+                        }
                         _ => {}
                     })
                 })

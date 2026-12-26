@@ -291,7 +291,7 @@ pub fn validate(key: &str, index: usize, v: &settings::Values) -> Result<(), Str
     Ok(())
 }
 
-fn prefix_range(line: &str) -> Range<usize> {
+pub(crate) fn prefix_range(line: &str) -> Range<usize> {
     static PREFIX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"^([ \t]*)(?:#{1,6}(?:[ \t]+|$)|>[ \t]?|[-+*][ \t]+(?:\[[ xX]\][ \t]+)?|[0-9]{1,9}[.)][ \t]+)").unwrap()
     });

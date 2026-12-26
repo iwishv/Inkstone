@@ -1,6 +1,7 @@
 use crate::*;
 pub(crate) mod termination;
 mod window;
+pub(crate) mod updates;
 use window::open_editor;
 #[cfg(target_os = "macos")]
 fn set_dock_icon() {

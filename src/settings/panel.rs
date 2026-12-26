@@ -332,6 +332,28 @@ impl Editor {
                         cx.notify();
                     }))),
             )
+            .child(
+                row().child("选中文字显示工具栏").child(
+                    button(if v.toolbar { "已开启" } else { "已关闭" })
+                        .id("toggle-toolbar")
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            s.settings.values.toolbar = !s.settings.values.toolbar;
+                            s.apply_settings(w, cx);
+                        })),
+                ),
+            )
+            .child(section("应用更新"))
+            .child(
+                row().child("启动时检查更新").child(
+                    button(if v.updates { "已开启" } else { "已关闭" })
+                        .id("toggle-updates")
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            s.settings.values.updates = !s.settings.values.updates;
+                            s.apply_settings(w, cx);
+                        })),
+                ),
+            )
+            .child(self.update_panel(cx))
             .child(section("外观"))
             .child(modes)
             .child(section("写作背景"))

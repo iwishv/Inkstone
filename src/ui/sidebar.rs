@@ -34,7 +34,8 @@ impl Editor {
         cx.notify();
     }
     pub fn sidebar_toggle(&mut self, _: &Sidebar, w: &mut Window, cx: &mut Context<Self>) {
-        self.visible = !self.visible;
+        self.visible = self.tools.writing.focus || !self.visible;
+        self.tools.writing.focus=false;
         if self.naming.take().is_some() {
             w.focus(&self.focus)
         }

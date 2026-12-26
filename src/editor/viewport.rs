@@ -16,11 +16,28 @@ pub(crate) struct Layout {
     pub range: Range<usize>,
     key: Option<(Pixels, settings::Values, bool)>,
     heights: Vec<f32>,
+    hidden: Vec<bool>,
+    shown: Vec<usize>,
+    pad: f32,
     starts: Vec<f32>,
     gap: f32,
     text: RefCell<HashMap<usize, CachedText>>,
 }
 impl Layout {
+    pub(crate) fn hidden(&self, i: usize) -> bool {
+        self.hidden.get(i).copied().unwrap_or(false)
+    }
+    pub(crate) fn rows(&self) -> Vec<usize> {
+        if self.hidden.is_empty() {
+            return self.range.clone().collect();
+        }
+        let a = self.shown.partition_point(|i| *i < self.range.start);
+        let b = self.shown.partition_point(|i| *i < self.range.end);
+        self.shown[a..b].to_vec()
+    }
+    pub(crate) fn pad(&self) -> f32 {
+        self.pad
+    }
     pub(crate) fn invalidate_from(&mut self, first: usize) {
         self.heights.truncate(first);
         self.starts.truncate(first + 1);
@@ -60,7 +77,7 @@ impl Layout {
         self.starts
             .partition_point(|v| *v <= y)
             .saturating_sub(1)
-            .min(self.heights.len() - 1)
+            .min(self.shown.last().copied().unwrap_or(self.heights.len() - 1))
     }
     pub fn spacer(&self, r: Range<usize>) -> Div {
         div().flex_shrink_0().w_full().h(px(
@@ -71,7 +88,7 @@ impl Layout {
         let anchor = self.index(y);
         let before = self.starts[anchor];
         let mut first = self.heights.len();
-        for (i, item) in self.range.clone().zip(items) {
+        for (i, item) in self.rows().into_iter().zip(items) {
             let height = f32::from(item.size.height);
             if (self.heights[i] - height).abs() > 0.25 {
                 self.heights[i] = height;
@@ -89,17 +106,19 @@ impl Layout {
 impl Editor {
     pub(crate) fn prepare_layout(&mut self, w: &Window) {
         let prefs = &self.settings.values;
-        let sidebar = self.visible && (!self.ai_open() || w.viewport_size().width >= px(990.));
+        let focused = self.tools.writing.focus;
+        let sidebar =
+            !focused && self.visible && (!self.ai_open() || w.viewport_size().width >= px(990.));
         let width = (w.viewport_size().width
-            - if self.reader.is_some() {
+            - if !focused && self.reader.is_some() {
                 w.viewport_size().width * 0.45
             } else {
                 px(0.)
             }
             - px(if sidebar { 248. } else { 0. })
-            - px(if self.ai_open() { 338. } else { 0. }))
+            - px(if !focused && self.ai_open() { 338. } else { 0. }))
         .max(px(1.));
-        let width = if self.split.as_ref().is_some_and(|p| !p.below) {
+        let width = if !focused && self.split.as_ref().is_some_and(|p| !p.below) {
             width * 0.5
         } else {
             width
@@ -108,13 +127,40 @@ impl Editor {
         let key = (width, prefs.clone(), self.raw);
         let n = if self.raw { 1 } else { self.blocks.len() };
         let cache = &mut self.layout_cache;
+        let pad = if self.tools.writing.typewriter && !self.raw {
+            (f32::from(w.viewport_size().height) * 0.5 - 48.).max(32.)
+        } else {
+            32.
+        };
+        cache.pad = pad;
+        let reveal = self.tools.jump.or(self.active);
+        let folding = !self.raw && !self.tools.open && !self.tools.writing.folds.is_empty();
+        if folding == cache.hidden.is_empty()
+            || (folding && (cache.heights.len() != n || reveal.is_some_and(|i| cache.hidden(i))))
+        {
+            let mask = if !folding {
+                vec![]
+            } else {
+                super::writing::hidden(&self.blocks, &mut self.tools.writing.folds, reveal)
+            };
+            if mask != cache.hidden {
+                cache.shown = mask
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, hidden)| (!hidden).then_some(i))
+                    .collect();
+                cache.hidden = mask;
+                cache.invalidate_from(0);
+                self.formulas.refresh_visible();
+            }
+        }
         // Background and theme changes do not affect paragraph measurements.
         if cache.key.as_ref().is_none_or(|(w, values, raw)| {
             *w != width || *raw != self.raw || !values.same_layout(prefs)
         }) {
             cache.invalidate_from(0);
             cache.key = Some(key);
-            cache.gap = prefs.spacing();
+            cache.gap = 0.;
         }
         if cache.heights.len() != n {
             cache.invalidate_from(n);
@@ -131,16 +177,23 @@ impl Editor {
                     };
                     (prefs.height(b.heading) + 16.) * lines as f32 + 180. * b.images.len() as f32
                 }));
+            for i in first..n {
+                if cache.hidden(i) {
+                    cache.heights[i] = 0.;
+                } else {
+                    cache.heights[i] += prefs.spacing();
+                }
+            }
             cache.starts.resize(n + 1, 0.);
             cache.rebuild(first);
         }
         let h = f32::from(w.viewport_size().height)
-            * if self.split.as_ref().is_some_and(|p| p.below) {
+            * if !focused && self.split.as_ref().is_some_and(|p| p.below) {
                 0.5
             } else {
                 1.
             };
-        let mut y = -f32::from(self.sheet.offset().y) - 32.;
+        let mut y = -f32::from(self.sheet.offset().y) - pad;
         let mut range = cache.visible(y, h);
         let target = self
             .tools
@@ -148,7 +201,7 @@ impl Editor {
             .or(if self.follow { self.active } else { None });
         if let Some(i) = target.filter(|i| *i < n && !range.contains(i)) {
             y = cache.starts[i].min((cache.starts[n] - h).max(0.));
-            self.sheet.set_offset(point(px(0.), px(-y - 16.)));
+            self.sheet.set_offset(point(px(0.), px(-y - pad + 16.)));
             range = cache.visible(y, h);
         }
         if cache.range != range {
@@ -267,6 +320,20 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{Bounds, Layout, point, px, size};
+    #[test]
+    fn collapsed_tail_does_not_mount_hidden_rows() {
+        let mut c = Layout {
+            heights: vec![50., 0., 0., 50., 0.],
+            starts: vec![0.; 6],
+            hidden: vec![false, true, true, false, true],
+            shown: vec![0, 3],
+            range: 0..5,
+            ..Default::default()
+        };
+        c.rebuild(0);
+        assert_eq!(c.index(500.), 3);
+        assert_eq!(c.rows(), vec![0, 3]);
+    }
     #[test]
     fn bounds_work_for_large_documents() {
         let mut c = Layout {
