@@ -181,6 +181,9 @@ impl Editor {
             ai.reset_document(w, cx);
         }
         let t = self.tabs.parked.remove(i);
+        self.smooth = None;
+        self.multi = Default::default();
+        self.grid_state = Default::default();
         self.buffer_id = t.id;
         self.tools.writing.folds = t.folds;
         self.media = Default::default();

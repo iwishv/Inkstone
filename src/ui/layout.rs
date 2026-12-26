@@ -156,10 +156,24 @@ impl Render for Editor {
         );
         #[cfg(target_os = "macos")]
         let menu: Option<Div> = None;
-        div()
+        let root = div()
             .size_full()
             .track_focus(&self.focus)
-            .on_mouse_move(cx.listener(Self::resize_move))
+            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
+                if let Some((idx, col, x, width)) = s.grid_state.resizing {
+                    if e.pressed_button != Some(MouseButton::Left) {
+                        s.grid_state.resizing = None;
+                        return;
+                    }
+                    s.grid_state.widths.insert(
+                        (idx, col),
+                        (width + f32::from(e.position.x - x)).clamp(56., 900.),
+                    );
+                    cx.notify();
+                } else {
+                    s.resize_move(e, w, cx);
+                }
+            }))
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|s, _, w, cx| s.resize_end(w, cx)),
@@ -167,6 +181,7 @@ impl Render for Editor {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|s, _, w, cx| {
+                    s.grid_state.resizing = None;
                     s.resize_end(w, cx);
                     if let Some(l) = &mut s.live {
                         l.drag = false;
@@ -200,8 +215,43 @@ impl Render for Editor {
             .flex()
             .flex_col()
             .bg(ink::paper())
-            .text_color(ink::text())
-            .on_action(cx.listener(Self::save))
+            .text_color(ink::text());
+        if self.embedded {
+            return root
+                .on_action(cx.listener(|s, _: &Finish, w, cx| {
+                    s.finish(cx);
+                    w.focus(&s.focus);
+                    cx.stop_propagation();
+                }))
+                .on_action(cx.listener(|s, _: &Bold, w, cx| s.format_selection("**", w, cx)))
+                .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
+                .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .id("secondary-sheet")
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .flex_1()
+                                .min_h_0()
+                                .min_w_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.sheet)
+                                .on_scroll_wheel(cx.listener(Self::wheel))
+                                .child(page),
+                        )
+                        .child(Scrollbar::vertical(&self.sheet).id("secondary-scroll")),
+                )
+                .into_any_element();
+        }
+        root.on_action(cx.listener(Self::save))
             .on_action(cx.listener(|s, _: &SplitRight, w, cx| s.open_split(None, 0, w, cx)))
             .on_action(cx.listener(|s, _: &SplitBelow, w, cx| s.open_split(None, 1, w, cx)))
             .on_action(cx.listener(|s, _: &Detach, w, cx| s.open_split(None, 2, w, cx)))
@@ -248,6 +298,11 @@ impl Render for Editor {
             .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
             .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
             .on_action(cx.listener(|s, _: &Finish, w, cx| {
+                if !s.multi.ranges.is_empty() {
+                    s.multi = Default::default();
+                    cx.notify();
+                    return;
+                }
                 if s.live.as_ref().is_some_and(|l| l.marked.is_some()) {
                     return;
                 }
@@ -382,6 +437,7 @@ impl Render for Editor {
                                     .child(
                                         div()
                                             .id("sheet")
+                                            .on_scroll_wheel(cx.listener(Self::wheel))
                                             .min_h_0()
                                             .on_drop(cx.listener(|s, t: &tabs::DragTab, w, cx| {
                                                 let pos = w.mouse_position();
@@ -513,5 +569,6 @@ impl Render for Editor {
             .when(self.nav.mode.is_some(), |d| {
                 d.child(self.nav_view(window, cx))
             })
+            .into_any_element()
     }
 }

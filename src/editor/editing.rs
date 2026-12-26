@@ -441,6 +441,10 @@ impl Editor {
             return;
         }
         if delta.abs() > 0.25 {
+            if let Some((prior, goal)) = &mut self.smooth {
+                *prior -= px(delta);
+                *goal -= px(delta);
+            }
             self.sheet
                 .set_offset(self.sheet.offset() - point(px(0.), px(delta)));
         }

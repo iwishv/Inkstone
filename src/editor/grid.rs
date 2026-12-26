@@ -4,7 +4,9 @@ use pulldown_cmark::Alignment;
 use pulldown_cmark::Alignment::{Center, Left, Right};
 
 #[derive(Clone, Copy)]
-enum Edit {
+enum Edit<'a> {
+    Move(bool, usize),
+    Paste(&'a [Vec<String>]),
     Row(usize),
     Column(usize),
     RemoveRow,
@@ -132,6 +134,35 @@ fn rewrite(
         })
         .collect();
     match edit {
+        Edit::Move(true, to) if to < width => {
+            let a = align.remove(col);
+            align.insert(to, a);
+            for r in &mut rows {
+                let cell = r.remove(col);
+                r.insert(to, cell);
+            }
+        }
+        Edit::Move(false, to) if to < rows.len() => {
+            let r = rows.remove(row);
+            rows.insert(to, r);
+        }
+        Edit::Paste(data) => {
+            let cols = width.max(col + data.iter().map(Vec::len).max().unwrap_or(0));
+            let height = rows.len().max(row + data.len());
+            if cols.saturating_mul(height) > 50000 {
+                return Err("粘贴区域过大");
+            }
+            align.resize(cols, Alignment::None);
+            rows.resize_with(height, Vec::new);
+            for r in &mut rows {
+                r.resize(cols, "");
+            }
+            for (i, line) in data.iter().enumerate() {
+                for (j, v) in line.iter().enumerate() {
+                    rows[row + i][col + j] = v;
+                }
+            }
+        }
         Edit::Row(offset) => rows.insert(row + offset, vec![""; width]),
         Edit::Column(offset) => {
             align.insert(col + offset, Alignment::None);
@@ -187,6 +218,18 @@ fn rewrite(
 mod tests {
     use super::{Center, Edit, blocks, rewrite};
     #[test]
+    fn move_and_expand() {
+        let text = "| a | b |\n| :--- | ---: |\n| c | d |\n| e | f |";
+        let apply = |s: &str, edit| rewrite(s, &blocks(s)[0], 1, 0, edit, "\n").unwrap();
+        let data = vec![vec!["甲".into(), "**乙**".into(), "丙".into()]];
+        let t = apply(text, Edit::Move(true, 1));
+        assert!(t.starts_with("| b | a |\n| ---: | :--- |"));
+        let t = apply(&t, Edit::Move(false, 2));
+        assert!(t.ends_with("| d | c |"));
+        let t = apply(&t, Edit::Paste(&data));
+        assert!(t.contains("| 甲 | **乙** | 丙 |") && t.ends_with("| d | c |  |"));
+    }
+    #[test]
     fn structural_edits() {
         let mut s = "> | 姓名 | **数据** |\r\n> |:---|---:|\r\n> | 甲 | x\\|y |".to_string();
         for op in [
@@ -212,6 +255,103 @@ mod tests {
             "| a | b |\n|---|---|\n| 1 | 2 | extra |",
         ] {
             assert!(rewrite(s, &blocks(s)[0], 0, 0, Edit::RemoveColumn, "\n").is_err());
+        }
+    }
+}
+#[derive(Default)]
+pub(crate) struct GridState {
+    pub widths: std::collections::HashMap<(usize, usize), f32>,
+    pub resizing: Option<(usize, usize, Pixels, f32)>,
+}
+#[derive(Clone)]
+pub(crate) struct Handle(pub EntityId, pub usize, pub bool, pub usize);
+impl Render for Handle {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .bg(ink::active())
+            .p_1()
+            .child(if self.2 { "移动列" } else { "移动行" })
+    }
+}
+impl Editor {
+    pub(crate) fn grid_drag(
+        &mut self,
+        drag: &Handle,
+        index: usize,
+        row: usize,
+        col: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if drag.0 != cx.entity_id() || drag.1 != index {
+            return;
+        }
+        let to = if drag.2 { col } else { row };
+        if drag.3 == to {
+            return;
+        }
+        self.grid_edit(
+            index,
+            if drag.2 { row } else { drag.3 },
+            if drag.2 { drag.3 } else { col },
+            Edit::Move(drag.2, to),
+            w,
+            cx,
+        );
+    }
+    pub(crate) fn grid_paste(
+        &mut self,
+        data: &[Vec<String>],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (Some(index), Some(p)) = (
+            self.active,
+            self.live.as_ref().filter(|l| l.cell).and_then(|l| l.part),
+        ) else {
+            return false;
+        };
+        let width = self.blocks[index].align.len().max(1);
+        self.grid_edit(index, p / width, p % width, Edit::Paste(data), w, cx);
+        true
+    }
+    fn grid_edit(
+        &mut self,
+        index: usize,
+        row: usize,
+        col: usize,
+        action: Edit,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending
+            || self.live.as_ref().is_some_and(|l| l.marked.is_some())
+            || index >= self.blocks.len()
+        {
+            return;
+        }
+        let text = self.snapshot(cx);
+        let parsed = blocks(&text);
+        let Some(b) = parsed.get(index).filter(|b| {
+            b.source.start == self.block_start(index)
+                && b.align.len() == self.blocks[index].align.len()
+                && b.rows.len() == self.blocks[index].rows.len()
+        }) else {
+            self.message = "表格已变更，请重试".into();
+            cx.notify();
+            return;
+        };
+        match rewrite(&text, b, row, col, action, self.newline) {
+            Ok(next) => {
+                self.splice_doc(b.source.clone(), &next, w, cx);
+                self.finish(cx);
+                self.follow = false;
+                w.focus(&self.focus);
+            }
+            Err(e) => {
+                self.message = e.into();
+                cx.notify();
+            }
         }
     }
 }

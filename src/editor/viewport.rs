@@ -123,6 +123,11 @@ impl Editor {
         } else {
             width
         };
+        let width = if self.embedded && self.sheet.bounds().size.width > px(0.) {
+            self.sheet.bounds().size.width
+        } else {
+            width
+        };
         let width = width.min(px(prefs.width()));
         let key = (width, prefs.clone(), self.raw);
         let n = if self.raw { 1 } else { self.blocks.len() };
@@ -358,5 +363,57 @@ mod tests {
         );
         assert_eq!(c.starts[first + 1] - c.starts[first], 108.);
         assert_eq!(c.index(290050.), 5000);
+    }
+}
+impl Editor {
+    pub(crate) fn wheel(&mut self, e: &ScrollWheelEvent, w: &mut Window, cx: &mut Context<Self>) {
+        self.follow = false;
+        let ScrollDelta::Lines(d) = e.delta else {
+            self.smooth = None;
+            return;
+        };
+        if d.y == 0. || d.x.abs() > d.y.abs() {
+            return;
+        }
+        let limit = self.sheet.max_offset().height;
+        if limit <= px(0.) {
+            return;
+        }
+        let y = self.sheet.offset().y;
+        let prev = self.smooth.map_or(y, |(_, goal)| goal);
+        self.ease_to(
+            (prev + px(d.y * self.settings.values.height(0) * 1.6)).clamp(-limit, px(0.)),
+            w,
+            cx,
+        );
+        cx.stop_propagation();
+        w.prevent_default();
+    }
+    pub(crate) fn ease_to(&mut self, goal: Pixels, w: &mut Window, cx: &mut Context<Self>) {
+        if self.smooth.is_none() {
+            cx.on_next_frame(w, Self::animate_scroll);
+        }
+        self.smooth = Some((self.sheet.offset().y, goal));
+        cx.notify();
+    }
+    fn animate_scroll(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((prior, goal)) = self.smooth.take() else {
+            return;
+        };
+        let mut offset = self.sheet.offset();
+        if (offset.y - prior).abs() > px(1.) {
+            return;
+        }
+        let goal = goal.clamp(-self.sheet.max_offset().height, px(0.));
+        let dy = goal - offset.y;
+        if dy.abs() < px(1.) {
+            offset.y = goal;
+        } else {
+            offset.y += dy * 0.32;
+            self.smooth = Some((offset.y, goal));
+            cx.on_next_frame(w, Self::animate_scroll);
+        }
+        self.sheet.set_offset(offset);
+        cx.notify();
     }
 }

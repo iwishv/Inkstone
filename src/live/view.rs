@@ -96,12 +96,44 @@ impl Editor {
         let height = px(prefs.height(view.heading));
         let ghost = live.and_then(|l| self.hint().map(|g| (view.visible(l.cursor()), g)));
         let ghost_range = ghost.map_or(0..0, |(at, g)| at..at + g.len());
+        let len = live.map_or(self.blocks[i].source.len(), |l| l.text().len());
+        let extras: Vec<_> = self
+            .multi
+            .ranges
+            .iter()
+            .skip(1)
+            .filter(|r| {
+                self.live.as_ref().is_none_or(|l| l.marked.is_none())
+                    && part.is_none()
+                    && r.start >= start
+                    && r.end <= start + len
+            })
+            .map(|r| r.start - start..r.end - start)
+            .collect();
         let build = || {
             let mut label = view.text.clone();
             if label.is_empty() || label.ends_with('\n') {
                 label.push('\u{200b}');
             }
             let mut marks = math_input::highlights(&view, live);
+            for r in extras.iter().filter(|r| !r.is_empty()) {
+                marks.push((
+                    view.visible(r.start)..view.visible(r.end),
+                    HighlightStyle {
+                        background_color: Some(ink::selection().into()),
+                        ..Default::default()
+                    },
+                ));
+            }
+            if !extras.is_empty() {
+                marks.sort_by_key(|(r, _)| r.start);
+                let mut end = 0;
+                marks.retain_mut(|(r, _)| {
+                    r.start = r.start.max(end);
+                    end = end.max(r.end);
+                    r.start != r.end
+                });
+            }
             if let Some((at, g)) = ghost {
                 label.insert_str(at, g);
                 let mut right = Vec::new();
@@ -127,7 +159,7 @@ impl Editor {
             let runs = prefs.runs(&label, marks, view.heading > 0, false);
             (SharedString::from(label), runs)
         };
-        let text = if part.is_none() && !active && self.span.is_none() {
+        let text = if part.is_none() && !active && self.span.is_none() && extras.is_empty() {
             self.layout_cache.styled(i, &view, build)
         } else {
             let (label, runs) = build();
@@ -168,6 +200,7 @@ impl Editor {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                    s.multi = Default::default();
                     let at = click.hit(e.position);
                     if e.modifiers.secondary() {
                         let text = if active {
@@ -223,6 +256,24 @@ impl Editor {
                     }
                 }),
             );
+        if extras.iter().any(|r| r.is_empty()) {
+            let f = frame.clone();
+            row = row.child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, w, _| {
+                        for r in &extras {
+                            w.paint_quad(fill(
+                                Bounds::new(f.point(r.start), size(px(1.5), height)),
+                                ink::accent(),
+                            ));
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        }
         if let Some(l) = live {
             let cursor = l.state.cursor;
             let caret = self.span.is_none();
@@ -295,7 +346,7 @@ impl Editor {
                                         px(0.)
                                     };
                                     if dy != px(0.) && bounds.size.height > height {
-                                        s.sheet.set_offset(s.sheet.offset() + point(px(0.), dy));
+                                        s.ease_to(s.sheet.offset().y + dy, w, cx);
                                         cx.notify();
                                     }
                                 }

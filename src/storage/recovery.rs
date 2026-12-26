@@ -138,6 +138,9 @@ impl Editor {
         self.formulas.invalidate();
         self.tabs.stats = None;
         self.dirty = dirty || self.autosave.recovered;
+        if self.embedded {
+            return;
+        }
         if cfg!(feature = "layout-test") {
             return;
         }

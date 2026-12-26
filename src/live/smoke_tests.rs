@@ -63,6 +63,40 @@ pub(crate) fn continuous_test(editor: Entity<Editor>, w: &mut Window, cx: &mut A
                 assert_eq!(range, Some(0..8));
             })
             .unwrap();
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    s.restore_doc("甲😀甲\n\n甲".into(), 0, w, cx);
+                    s.live.as_mut().unwrap().select(0..3);
+                });
+            })
+            .unwrap();
+            for key in ["cmd-d", "cmd-d", "x", "y", "backspace", "cmd-z"] {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(180))
+                    .await;
+                cx.update(|w, cx| {
+                    w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                    let s = editor.read(cx);
+                    eprintln!("multi {key}: {:?}", s.snapshot(cx));
+                    match key {
+                        "x" | "backspace" => assert_eq!(s.snapshot(cx), "x😀x\n\nx"),
+                        "y" | "cmd-z" => assert_eq!(s.snapshot(cx), "xy😀xy\n\nxy"),
+                        _ => {}
+                    }
+                })
+                .unwrap();
+            }
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    s.restore_doc("甲😀甲".into(), 0, w, cx);
+                    s.live.as_mut().unwrap().select(0..3);
+                    s.multi_key(&Keystroke::parse("cmd-d").unwrap(), w, cx);
+                    s.replace_and_mark_text_in_range(None, "ren", None, w, cx);
+                    s.replace_text_in_range(None, "人", w, cx);
+                    assert_eq!(s.snapshot(cx), "人😀人");
+                });
+            })
+            .unwrap();
             std::process::exit(0);
         })
         .detach();

@@ -86,6 +86,10 @@ enum Exit {
 }
 
 struct Editor {
+    embedded: bool,
+    smooth: Option<(Pixels, Pixels)>,
+    multi: live::multi::Multi,
+    grid_state: grid::GridState,
     #[cfg(not(target_os = "macos"))]
     menu_bar: Entity<gpui_component::menu::AppMenuBar>,
     buffer_id: tabs::split::Buffer,
