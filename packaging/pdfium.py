@@ -18,4 +18,4 @@ if not (runtime / "licenses").exists():
     raise RuntimeError("PDFium notices missing")
 if windows:
     from PIL import Image
-    Image.open("Inkstone.png").save("target/Inkstone.ico")
+    Image.open("assets/icons/Inkstone.png").save("target/Inkstone.ico")

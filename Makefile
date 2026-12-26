@@ -4,12 +4,12 @@ TECTONIC ?= tectonic
 prepare-tex:
 	mkdir -p target/tex-cache
 	install -m 755 "$$(command -v $(TECTONIC))" target/tectonic
-	TECTONIC_CACHE_DIR="$(CURDIR)/target/tex-cache" target/tectonic --untrusted -r 0 -o target smoke.tex
+	TECTONIC_CACHE_DIR="$(CURDIR)/target/tex-cache" target/tectonic --untrusted -r 0 -o target tests/fixtures/latex/smoke.tex
 
 test-tex:
 	cargo test --locked offline_math -- --ignored --nocapture
 
-target/Inkstone.icns: Inkstone.png
+target/Inkstone.icns: assets/icons/Inkstone.png
 	mkdir -p target/Inkstone.iconset
 	sips -z 16 16 $< --out target/Inkstone.iconset/icon_16x16.png
 	sips -z 32 32 $< --out target/Inkstone.iconset/icon_16x16@2x.png
@@ -28,12 +28,12 @@ VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
 .PHONY: dmg
 dmg:
-	bash packaging/macos.sh "$(VERSION)"
+	bash packaging/macos/build.sh "$(VERSION)"
 
 app: target/Inkstone.icns
 	cargo build --release --locked -j 4
 	mkdir -p "$(APP)/Contents/MacOS"
-	install -m 644 Info.plist "$(APP)/Contents/Info.plist"
+	install -m 644 packaging/macos/Info.plist "$(APP)/Contents/Info.plist"
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" "$(APP)/Contents/Info.plist"
 	plutil -replace CFBundleVersion -string "$(VERSION)" "$(APP)/Contents/Info.plist"
 	install -m 755 target/release/inkstone "$(APP)/Contents/MacOS/inkstone"
