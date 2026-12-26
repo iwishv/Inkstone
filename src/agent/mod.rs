@@ -2,7 +2,8 @@ use super::*;
 mod config;
 mod request;
 mod review;
-use config::{CHATGPT, Config, Profile, SERVICES};
+mod vision;
+use config::{CHATGPT, Config, OPENAI_API, Profile, SERVICES};
 use std::time::Duration;
 mod accounts;
 pub(crate) mod batch;
@@ -306,7 +307,7 @@ impl Agent {
             models,
             key: keyed,
         };
-        config.provider = self.editing;
+        config.use_provider(self.editing);
         config.model = 0;
         config.save()?;
         self.key.update(cx, |v, cx| v.set_value("", w, cx));
@@ -332,7 +333,7 @@ impl Agent {
             .position(|m| m == name)
             .ok_or("模型列表已更新，请重新选择")?;
         let changed = config.provider != provider;
-        config.provider = provider;
+        config.use_provider(provider);
         config.save()?;
         self.config = config;
         self.menu = None;

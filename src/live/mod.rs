@@ -1,5 +1,6 @@
 use super::*;
 mod math_input;
+mod math_paste;
 use document::inline::*;
 use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;

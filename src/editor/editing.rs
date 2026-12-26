@@ -511,7 +511,7 @@ impl Editor {
             return None;
         }
         let x = (anchor.x - px(90.))
-            .min(bounds.right() - px(245.))
+            .min(bounds.right() - px(295.))
             .max(bounds.left() + px(6.));
         let y = if anchor.y < bounds.top() + px(46.) {
             anchor.y + px(44.)
@@ -534,6 +534,7 @@ impl Editor {
             ("I", "*"),
             ("S", "~~"),
             ("</>", "`"),
+            ("公式", "$"),
             ("链接", "["),
         ] {
             bar = bar.child(

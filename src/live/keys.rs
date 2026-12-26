@@ -42,7 +42,12 @@ impl Editor {
                 }
                 (true, "v") => {
                     if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
-                        self.splice_doc(r, &t, w, cx);
+                        let converted = if !m.shift && t.contains('\\') {
+                            math_paste::wrap(&t, &self.snapshot(cx), r.clone(), nl)
+                        } else {
+                            None
+                        };
+                        self.splice_doc(r, converted.as_deref().unwrap_or(&t), w, cx);
                     }
                 }
                 (false, "backspace" | "delete") => self.splice_doc(r, "", w, cx),
@@ -312,7 +317,16 @@ impl Editor {
             }
             (true, "v") => {
                 if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
-                    l.insert(None, &t, false, None);
+                    let converted = if !m.shift
+                        && !self.raw
+                        && l.part.is_none()
+                        && !self.active.is_some_and(|i| self.blocks[i].code)
+                    {
+                        math_paste::wrap(&t, l.text(), sel, self.newline)
+                    } else {
+                        None
+                    };
+                    l.insert(None, converted.as_deref().unwrap_or(&t), false, None);
                 }
             }
             (true, "left") | (_, "home") => l.place(0, m.shift),

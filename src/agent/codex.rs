@@ -34,7 +34,40 @@ impl Drop for Server {
         let _ = self.child.wait();
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn binary() -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |p: &PathBuf| {
+        p.is_absolute()
+            && p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if let Some(path) = std::env::var_os("INKSTONE_CODEX") {
+        return Some(PathBuf::from(path))
+            .filter(executable)
+            .ok_or_else(|| "INKSTONE_CODEX 需指向可执行的 Codex CLI 绝对路径".into());
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    [
+        "/usr/bin/codex",
+        "/usr/local/bin/codex",
+        "/usr/lib/chatgpt/resources/codex",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .chain(std::env::split_paths(&path).map(|dir| dir.join("codex")))
+    .chain(std::env::home_dir().into_iter().flat_map(|home| {
+        [
+            ".local/bin/codex",
+            ".local/npm-global/bin/codex",
+            ".npm-global/bin/codex",
+        ]
+        .map(|name| home.join(name))
+    }))
+    .find(executable)
+    .ok_or_else(|| "未找到 Codex CLI，请安装后重试，或设置 INKSTONE_CODEX 绝对路径".into())
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn binary() -> Result<PathBuf, String> {
     Err("此平台暂不支持 ChatGPT 授权，请使用 API 模式".into())
 }
@@ -52,6 +85,27 @@ fn binary() -> Result<PathBuf, String> {
     .ok_or_else(|| "未找到 Codex，请安装 ChatGPT 桌面版或 Codex CLI".into())
 }
 
+pub(super) fn turn_input(body: &Value) -> Result<Value, String> {
+    let messages = body["messages"]
+        .as_array()
+        .and_then(|m| m.get(1..))
+        .filter(|m| !m.is_empty())
+        .ok_or(LOST)?;
+    let text = if messages.len() == 1 {
+        messages[0]["content"].as_str().ok_or(LOST)?.to_owned()
+    } else {
+        format!(
+            "以下是对话记录，请回答最后一条用户消息：\n{}",
+            json!(messages)
+        )
+    };
+    let mut input = vec![json!({"type":"text","text":text})];
+    if let Some(url) = body.get("formulaImage") {
+        input.push(json!({"type":"image","url":url}));
+    }
+    Ok(Value::Array(input))
+}
+
 impl Server {
     fn new(stop: Receiver<()>, home: PathBuf) -> Result<Self, String> {
         crate::platform::private_dir(&home).map_err(|_| "无法创建墨页授权目录")?;
@@ -59,8 +113,8 @@ impl Server {
         let mut child = Command::new(binary()?)
             .args([
                 "app-server",
-                "--forced-login-method",
-                "chatgpt",
+                "-c",
+                r#"forced_login_method="chatgpt""#,
                 "-c",
                 "features.shell_tool=false",
                 "-c",
@@ -186,19 +240,10 @@ impl Server {
         "baseInstructions":"You are a writing assistant in Inkstone. Answer only in text. Never use tools, access files or run commands.",
         "developerInstructions":body["messages"][0]["content"]}))?;
         let id = t["thread"]["id"].as_str().ok_or(LOST)?;
-        let messages = &body["messages"].as_array().ok_or(LOST)?[1..];
-        let input = if messages.len() == 1 {
-            messages[0]["content"].clone()
-        } else {
-            Value::String(format!(
-                "以下是对话记录，请回答最后一条用户消息：\n{}",
-                json!(messages)
-            ))
-        };
         self.call(
             4,
             "turn/start",
-            json!({"threadId":id,"input":[{"type":"text","text":input}]}),
+            json!({"threadId":id,"input":turn_input(&body)?}),
         )?;
         let mut last = String::new();
         loop {
@@ -300,6 +345,21 @@ pub(super) fn start(payload: Value) -> (Sender<()>, Receiver<Event>) {
 mod tests {
     use super::{Server, trusted};
     #[test]
+    fn text_turns_keep_history_without_image() {
+        let body = super::super::transport::messages(
+            "自动",
+            false,
+            &[("问题".into(), "回复".into())],
+            "继续",
+            "",
+            false,
+        );
+        let input = super::turn_input(&body).unwrap();
+        assert_eq!(input.as_array().unwrap().len(), 1);
+        let text = input[0]["text"].as_str().unwrap();
+        assert!(text.contains("问题") && text.contains("继续") && text.contains('\n'));
+    }
+    #[test]
     fn only_official_login() {
         assert!(trusted("https://auth.openai.com/oauth/authorize"));
         assert!(!trusted("https://auth.openai.com.fake.test/"));
@@ -313,6 +373,27 @@ mod tests {
         assert_eq!(list[0], "自动");
         assert!(list.len() > 1);
         eprintln!("OpenAI: {} selectable models", list.len() - 1);
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "requires Codex CLI and a free local callback port"]
+    fn linux_browser_flow() {
+        let home = tempfile::tempdir().unwrap();
+        let (_stop, rx) = async_channel::bounded(1);
+        let mut server = Server::new(rx, home.path().to_owned()).unwrap();
+        let login = server
+            .call(
+                2,
+                "account/login/start",
+                serde_json::json!({"type":"chatgpt"}),
+            )
+            .unwrap();
+        assert!(login["authUrl"].as_str().is_some_and(trusted));
+        let id = login["loginId"].as_str().unwrap();
+        server
+            .call(3, "account/login/cancel", serde_json::json!({"loginId":id}))
+            .unwrap();
+        assert!(!server.signed_in().unwrap());
     }
     #[test]
     #[ignore = "requires Codex CLI"]

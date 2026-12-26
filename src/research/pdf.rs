@@ -71,7 +71,7 @@ pub fn raster(bytes: &[u8]) -> Option<image::RgbaImage> {
             return None;
         }
         let r = CGPDFPageGetBoxRect(page, 0);
-        let scale = 3.6;
+        let scale = f64::from(crate::latex::RASTER_SCALE);
         let w = (scale * r.width).ceil() as usize;
         let h = (scale * r.height).ceil() as usize;
         if !(1..=12000).contains(&w)

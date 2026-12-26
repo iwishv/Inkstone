@@ -155,6 +155,43 @@ impl Editor {
         let Some(pdf) = self.reader.clone() else {
             return;
         };
+        #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
+        if n == 12 {
+            pdf.view.toggle_clip();
+            cx.notify();
+            return;
+        } else if matches!(n, 13 | 14) {
+            let result = (|| -> Result<(), String> {
+                if self.pending || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+                    return Err("请先结束当前编辑".into());
+                }
+                let (page, bytes) = pdf.view.excerpt()?;
+                let path =
+                    reqwest::Url::from_file_path(&pdf.path).map_err(|_| "无法创建 PDF 链接")?;
+                let link = format!(
+                    "[{} · 第 {} 页]({}#page={})",
+                    workspace::label(&pdf.path).replace(['[', ']', '\n', '\r'], ""),
+                    page,
+                    path.as_str().replace(')', "%29").replace('(', "%28"),
+                    page
+                );
+                if n == 14 {
+                    self.recognize_math(bytes, Some(link), w, cx);
+                    return Ok(());
+                }
+                let note = self.path.as_ref().ok_or("请先保存笔记，再插入框选图片")?;
+                let images = media::attachments(note, &[bytes]).map_err(|e| e.to_string())?;
+                let text = format!("\n\n{}\n\n{link}\n\n", images[0]).replace('\n', self.newline);
+                self.insert_note(&text, w, cx);
+                self.message = platform::hint("已插入摘录 · ⌘点击链接返回原页");
+                Ok(())
+            })();
+            if let Err(e) = result {
+                self.message = e;
+            }
+            cx.notify();
+            return;
+        }
         match n {
             0..=6 => {
                 let note = pdf.note.read(cx).value().to_string();
@@ -291,6 +328,20 @@ impl Editor {
         .enumerate()
         {
             bar = bar.child(btn(n as i32, *name));
+        }
+        #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
+        {
+            bar = bar.child(btn(
+                12,
+                if pdf.view.clipping.get() {
+                    "退出框选"
+                } else {
+                    "框选"
+                },
+            ));
+            if pdf.view.clipping.get() {
+                bar = bar.child(btn(13, "插入图片")).child(btn(14, "转 LaTeX"));
+            }
         }
         if pdf.dirty.get() {
             bar = bar.child(btn(11, "放弃批注并关闭").text_color(ink::danger()));

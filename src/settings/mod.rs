@@ -321,6 +321,8 @@ impl Settings {
         let mode = self.values.mode.resolve(w.appearance());
         ink::set_dark(mode.is_dark());
         Theme::change(mode, Some(w), cx);
+        // Source mode and split editors use the multiline input's own scroll handle.
+        Theme::global_mut(cx).scrollbar_show = gpui_component::scroll::ScrollbarShow::Always;
         #[cfg(not(target_os = "macos"))]
         {
             let theme = Theme::global_mut(cx);

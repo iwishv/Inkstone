@@ -3,12 +3,15 @@ use gpui::{Div, RenderImage, div, img, prelude::*, px};
 use std::os::unix::process::CommandExt;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 use std::{io, sync::Arc};
 
+// 10 pt TeX at 18 logical pixels per em, with two samples per logical pixel.
+pub(crate) const RASTER_SCALE: f32 = 3.6;
+const PREVIEW_DENSITY: f32 = 2.;
 #[derive(Clone)]
 pub struct Picture {
     night: Arc<std::sync::OnceLock<Arc<RenderImage>>>,
@@ -43,9 +46,11 @@ impl Picture {
             })
             .clone()
     }
-    pub fn draw(&self, id: usize, display: bool) -> Div {
-        let width = px(self.w);
-        let h = px(self.h);
+    pub fn draw(&self, id: usize, display: bool, body_size: f32) -> Div {
+        // Resizing text should not invalidate or recompile cached formulas.
+        let scale = body_size / 17.;
+        let width = px(self.w * scale);
+        let h = px(self.h * scale);
         let inner = img(self.themed()).flex_shrink_0().w(width).h(h);
         if !display {
             return div().flex_shrink_0().child(inner);
@@ -76,7 +81,7 @@ fn resources() -> io::Result<(PathBuf, PathBuf)> {
             bin.parent().unwrap().join("Resources/tex-cache"),
         ))
     } else {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
         Ok((root.join("tectonic"), root.join("tex-cache")))
     }
 }
@@ -222,8 +227,8 @@ pub fn render(tex: &str, display: bool) -> io::Result<Picture> {
     let pixels = crate::research::engine::raster(bytes).map_err(io::Error::other)?;
     Ok(Picture {
         night: Default::default(),
-        w: pixels.width() as f32 / 2.,
-        h: pixels.height() as f32 / 2.,
+        w: pixels.width() as f32 / PREVIEW_DENSITY,
+        h: pixels.height() as f32 / PREVIEW_DENSITY,
         image: Arc::new(RenderImage::new([image::Frame::new(pixels)])),
     })
 }
@@ -235,6 +240,10 @@ mod tests {
     #[ignore = "requires the local offline bundle and PDF rasterizer"]
     fn offline_math() {
         for (tex, display) in [
+            (
+                r"\mathcal{L}_{TV}(\mathbf{P})=\frac{1}{|C|n^2}\sum_{c,i,j}\left(\|\mathbf{P}_{c}^{i,j}-\mathbf{P}_{c}^{i-1,j}\|_2^2+\|\mathbf{P}_{c}^{i,j}-\mathbf{P}_{c}^{i,j-1}\|_2^2\right)",
+                true,
+            ),
             (
                 r"\mathbf{V}_t=\sum_{i=1}^{R_t} f(t)_i\cdot\hat{\mathbf{V}}_i\quad\text{(2)}",
                 true,
@@ -258,6 +267,27 @@ mod tests {
                     .chunks_exact(4)
                     .any(|px| px[3] > 80)
             );
+            if tex.starts_with(r"\mathcal{L}") {
+                // Verify actual ink bounds, not just the size of the transparent canvas.
+                let width: u32 = picture.image.size(0).width.into();
+                let (mut left, mut right) = (width, 0);
+                for (i, px) in picture
+                    .image
+                    .as_bytes(0)
+                    .unwrap()
+                    .chunks_exact(4)
+                    .enumerate()
+                {
+                    if px[3] > 80 {
+                        let x = i as u32 % width;
+                        left = left.min(x);
+                        right = right.max(x);
+                    }
+                }
+                let ink = (right + 1 - left) as f32;
+                println!("formula ink {} px, canvas {} px at 2x", ink, width);
+                assert!(ink > 0.9 * width as f32 && ink > 800.);
+            }
             println!("{} x {}: {tex}", picture.w, picture.h);
         }
         assert!(render(r"\unknowncommand{}", true).is_err());

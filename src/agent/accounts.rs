@@ -86,7 +86,7 @@ impl Agent {
         cx: &mut Context<Editor>,
     ) -> Result<(), String> {
         let mut c = self.config.clone();
-        c.provider = CHATGPT;
+        c.use_provider(CHATGPT);
         if self.config.provider != CHATGPT {
             c.model = 0;
         }

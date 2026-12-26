@@ -56,7 +56,7 @@ fn format(bytes: &[u8]) -> io::Result<&'static str> {
     Ok(ext)
 }
 
-fn attachments(note: &Path, images: &[Vec<u8>]) -> io::Result<Vec<String>> {
+pub(crate) fn attachments(note: &Path, images: &[Vec<u8>]) -> io::Result<Vec<String>> {
     let formats = images
         .iter()
         .map(|b| format(b))
