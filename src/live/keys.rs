@@ -146,6 +146,11 @@ impl Editor {
         if self.live.as_ref().is_some_and(|l| l.marked.is_some()) || self.tools.open {
             return;
         }
+        if self.multi_key(&event.keystroke, w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if self.format_key(&event.keystroke, w, cx) {
             cx.stop_propagation();
             w.prevent_default();
@@ -164,7 +169,8 @@ impl Editor {
         }
         if event.keystroke.modifiers.secondary()
             && event.keystroke.key == "v"
-            && self.paste_image(w, cx)
+            && !event.keystroke.modifiers.shift
+            && (self.paste_rich(w, cx) || (!self.embedded && self.paste_image(w, cx)))
         {
             cx.stop_propagation();
             w.prevent_default();

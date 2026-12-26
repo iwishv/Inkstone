@@ -27,7 +27,10 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     editor.update(cx, |s, cx| match i {
                         0 => {
                             let v = s.split.as_ref().unwrap().pane.read(cx).input.clone();
-                            v.update(cx, |v, cx| v.replace("同步", w, cx));
+                            v.update(cx, |v, cx| {
+                                v.restore_doc(v.doc.clone(), 0, w, cx);
+                                v.replace_text_in_range(None, "同步", w, cx)
+                            });
                         }
                         1 => {
                             assert!(s.snapshot(cx).contains("同步"));
@@ -127,7 +130,7 @@ pub(crate) struct Source {
     id: Buffer,
     base: String,
     name: String,
-    input: Entity<InputState>,
+    input: Entity<Editor>,
     detached: bool,
     stale: bool,
 }
@@ -162,7 +165,7 @@ impl Editor {
             self.update_document(next);
             self.follow = false;
             self.track_changes(self.doc != self.saved, cx);
-            self.message = "源码已同步".into();
+            self.message = "分屏已同步".into();
         } else if let Some(t) = self.tabs.parked.iter_mut().find(|t| t.id.same(id)) {
             t.history.observe(&t.text, &next);
             t.text = next;
@@ -191,7 +194,7 @@ impl Editor {
         if self.pending {
             return;
         }
-        self.tools.writing.focus=false;
+        self.tools.writing.focus = false;
         let i = visual.unwrap_or(self.tabs.index);
         let (id, path, text) = if i == self.tabs.index {
             (self.buffer_id.clone(), self.path.clone(), self.snapshot(cx))
@@ -204,6 +207,7 @@ impl Editor {
             .as_ref()
             .map(|p| workspace::label(p))
             .unwrap_or_else(|| "未命名".into());
+        let prefs = self.settings.values.clone();
         let owner = cx.entity();
         let main = w.window_handle();
         if kind == 2 {
@@ -222,8 +226,9 @@ impl Editor {
                         ..Default::default()
                     },
                     move |win, cx| {
-                        let pane =
-                            cx.new(|cx| Source::new(owner, id, text, name, Some(main), win, cx));
+                        let pane = cx.new(|cx| {
+                            Source::new(owner, id, text, path, prefs, name, Some(main), win, cx)
+                        });
                         cx.new(|cx| Root::new(pane, win, cx))
                     },
                 );
@@ -237,7 +242,7 @@ impl Editor {
                 cx.notify();
                 return;
             }
-            let pane = cx.new(|cx| Source::new(owner, id, text, name, None, w, cx));
+            let pane = cx.new(|cx| Source::new(owner, id, text, path, prefs, name, None, w, cx));
             self.split = Some(Split {
                 pane,
                 below: kind == 1,
@@ -252,27 +257,34 @@ impl Source {
         owner: Entity<Editor>,
         id: Buffer,
         base: String,
+        path: Option<std::path::PathBuf>,
+        prefs: settings::Values,
         name: String,
         main: Option<AnyWindowHandle>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(w, cx)
-                .multi_line(true)
-                .soft_wrap(true)
-                .default_value(base.replace("\r\n", "\n"))
+            let mut child = Editor::new(w, cx);
+            child.embedded = true;
+            child.settings.values = prefs;
+            child.visible = false;
+            child.tree = None;
+            child.path = path;
+            child.newline = if base.contains("\r\n") { "\r\n" } else { "\n" };
+            child.update_document(base.clone());
+            child.saved = base.clone();
+            child
         });
-        cx.subscribe(&input, |s, input, event: &InputEvent, cx| {
-            if !matches!(event, InputEvent::Change) || s.stale {
+        cx.observe(&input, |s, input, cx| {
+            if s.stale {
                 return;
             }
-            let next = input.read(cx).value().to_string();
-            let next = if s.base.contains("\r\n") {
-                next.replace("\r\n", "\n").replace('\n', "\r\n")
-            } else {
-                next
-            };
+            let child = input.read(cx);
+            if child.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+                return;
+            }
+            let next = child.snapshot(cx);
             if next == s.base {
                 return;
             }
@@ -290,8 +302,16 @@ impl Source {
             cx.notify();
         })
         .detach();
-        cx.observe_in(&owner, w, |s, editor, w, cx| {
+        cx.observe_in(&owner, w, |s, editor, _, cx| {
             if s.stale {
+                return;
+            }
+            if editor
+                .read(cx)
+                .live
+                .as_ref()
+                .is_some_and(|l| l.marked.is_some())
+            {
                 return;
             }
             let Some(text) = editor.read(cx).buffer(&s.id, cx) else {
@@ -299,19 +319,30 @@ impl Source {
                 cx.notify();
                 return;
             };
-            if text != s.base {
-                if s.input
-                    .update(cx, |v, cx| v.marked_text_range(w, cx).is_some())
-                {
-                    s.stale = true;
-                } else {
-                    s.base = text;
-                    s.input.update(cx, |v, cx| {
-                        let cursor = v.cursor_position();
-                        v.set_value(s.base.replace("\r\n", "\n"), w, cx);
-                        v.set_cursor_position(cursor, w, cx);
-                    });
-                }
+            let prefs = editor.read(cx).settings.values.clone();
+            let child = s.input.read(cx);
+            if text != s.base
+                && (child.live.as_ref().is_some_and(|l| l.marked.is_some())
+                    || child.snapshot(cx) != s.base)
+            {
+                s.stale = true;
+                cx.notify();
+                return;
+            }
+            if text != s.base || prefs != child.settings.values {
+                s.input.update(cx, |v, cx| {
+                    v.settings.values = prefs;
+                    if text != s.base {
+                        v.finish(cx);
+                        v.history = Default::default();
+                        v.saved = text.clone();
+                        v.update_document(text.clone());
+                        v.dirty = false;
+                        v.follow = false;
+                        s.base = text;
+                    }
+                    cx.notify();
+                });
                 cx.notify();
             }
         })
@@ -320,7 +351,7 @@ impl Source {
         if detached {
             cx.observe_release_in(&owner, w, |_, _, w, _| w.remove_window())
                 .detach();
-            input.update(cx, |v, cx| v.focus(w, cx));
+            w.focus(&input.read(cx).focus);
         }
         Self {
             editor: owner.downgrade(),
@@ -398,7 +429,7 @@ impl Render for Source {
                         div()
                             .flex_1()
                             .truncate()
-                            .child(format!("源码 · {}", self.name)),
+                            .child(format!("编辑 · {}", self.name)),
                     )
                     .when(!self.detached, |d| {
                         d.child(button("切换方向").on_click(cx.listener(|s, _, _, cx| {
@@ -425,11 +456,6 @@ impl Render for Source {
                         .child("原标签已关闭或有冲突，停止同步。请复制内容后重开。"),
                 )
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(Input::new(&self.input).size_full().disabled(self.stale)),
-            )
+            .child(div().flex_1().min_h_0().child(self.input.clone()))
     }
 }

@@ -1,3 +1,5 @@
+pub(crate) mod multi;
+mod rich;
 use super::*;
 mod math_input;
 mod math_paste;
@@ -298,6 +300,7 @@ impl Editor {
         self.active = None;
         self.live = None;
         self.raw = false;
+        self.multi = Default::default();
         self.tools.jump = None;
         self.update_document(text);
         let pos = self.doc.floor_char_boundary(pos.min(self.doc.len()));

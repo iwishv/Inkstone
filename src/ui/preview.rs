@@ -117,6 +117,12 @@ pub(super) fn table(
     use pulldown_cmark::Alignment;
     let widths: Vec<_> = (0..block.align.len())
         .map(|i| {
+            if let Some(w) = editor
+                .as_ref()
+                .and_then(|(s, _)| s.grid_state.widths.get(&(index, i)))
+            {
+                return *w;
+            }
             let max = block
                 .rows
                 .iter()
@@ -152,7 +158,12 @@ pub(super) fn table(
             let p = n * widths.len() + i;
             let mut cell = div()
                 .w(px(widths[i]))
-                .flex_grow()
+                .when(
+                    !editor
+                        .as_ref()
+                        .is_some_and(|(s, _)| s.grid_state.widths.contains_key(&(index, i))),
+                    |d| d.flex_grow(),
+                )
                 .flex_shrink_0()
                 .when(i > 0, |d| d.border_l_1().border_color(ink::line()))
                 .when(block.align[i] == Alignment::Center, |d| d.text_center())
@@ -167,20 +178,72 @@ pub(super) fn table(
                     .py_2()
                     .child(styled(block, range.clone(), prefs));
             }
-            if let Some((_, cx)) = editor.as_mut() {
+            if let Some((owner, cx)) = editor.as_mut() {
                 use gpui_component::menu::ContextMenuExt;
                 let entity = cx.weak_entity();
                 let shape = (block.rows.len(), block.align.len());
                 let alignment = block.align[i];
-                line = line.child(
+                let width = widths[i];
+                let measured = std::rc::Rc::new(std::cell::Cell::new(width));
+                let actual = measured.clone();
+                let handle = |column: bool| {
+                    let drag =
+                        grid::Handle(cx.entity_id(), index, column, if column { i } else { n });
                     div()
-                        .id(("table-cell", p))
-                        .w(px(widths[i]))
-                        .flex_grow()
-                        .flex_shrink_0()
-                        .child(cell.w_full().context_menu(move |m, _, _| {
-                            grid::menu(m, entity.clone(), index, n, i, shape, alignment)
-                        })),
+                        .id((if column { "move-col" } else { "move-row" }, p))
+                        .absolute()
+                        .cursor_grab()
+                        .bg(ink::line())
+                        .hover(|d| d.bg(ink::accent()))
+                        .when(column, |d| d.top_0().left_2().w(px(24.)).h(px(5.)))
+                        .when(!column, |d| d.top_2().left_0().h(px(18.)).w(px(5.)))
+                        .on_drag(drag, |v, _, _, cx| cx.new(|_| v.clone()))
+                };
+                let mut host = div()
+                    .on_children_prepainted(move |items, _, _| {
+                        if let Some(cell) = items.first() {
+                            actual.set(f32::from(cell.size.width));
+                        }
+                    })
+                    .id(("table-cell", p))
+                    .relative()
+                    .drag_over::<grid::Handle>(|d, _, _, _| d.bg(ink::active()))
+                    .on_drop(cx.listener(move |s, t: &grid::Handle, w, cx| {
+                        s.grid_drag(t, index, n, i, w, cx)
+                    }))
+                    .w(px(width))
+                    .when(!owner.grid_state.widths.contains_key(&(index, i)), |d| {
+                        d.flex_grow()
+                    })
+                    .flex_shrink_0()
+                    .child(cell.w_full().context_menu(move |m, _, _| {
+                        grid::menu(m, entity.clone(), index, n, i, shape, alignment)
+                    }));
+                if n == 0 {
+                    host = host.child(handle(true));
+                }
+                if i == 0 {
+                    host = host.child(handle(false));
+                }
+                line = line.child(
+                    host.child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(5.))
+                            .cursor_col_resize()
+                            .hover(|d| d.bg(ink::accent()))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                    s.grid_state.resizing =
+                                        Some((index, i, e.position.x, measured.get()));
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                    ),
                 );
             } else {
                 line = line.child(cell);

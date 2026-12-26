@@ -18,6 +18,10 @@ impl Editor {
         Self {
             #[cfg(not(target_os = "macos"))]
             menu_bar: gpui_component::menu::AppMenuBar::new(window, cx),
+            embedded: false,
+            smooth: None,
+            multi: Default::default(),
+            grid_state: Default::default(),
             settings,
             updates: Default::default(),
             library: library::Panel::new(window, cx),
@@ -98,6 +102,7 @@ impl Editor {
         text
     }
     pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
+        self.multi = Default::default();
         self.cancel_ai_hint();
         let next = self.snapshot(cx);
         self.history.observe(&self.doc, &next);

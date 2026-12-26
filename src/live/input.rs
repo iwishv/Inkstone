@@ -42,6 +42,9 @@ impl EntityInputHandler for Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.multi_input(text, None, w, cx) {
+            return;
+        }
         if let Some(sel) = self.selected_doc() {
             self.splice_doc(sel, text, w, cx);
             return;
