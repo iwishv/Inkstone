@@ -15,7 +15,14 @@ dir=target/runtime
 suffix=
 ext=tar.gz
 case "$RUNNER_OS" in
-  macOS) dir=target; triple="$(uname -m)-apple-darwin" ;;
+  macOS)
+    dir=target
+    case "$(uname -m)" in
+      arm64) triple=aarch64-apple-darwin ;;
+      x86_64) triple=x86_64-apple-darwin ;;
+      *) echo "Unsupported macOS architecture" >&2; exit 1 ;;
+    esac
+    ;;
   Windows) pdfium=pdfium.dll; suffix=.exe; ext=zip; triple=x86_64-pc-windows-msvc ;;
   Linux) pdfium=libpdfium.so; triple=x86_64-unknown-linux-musl ;;
   *) exit 1 ;;
@@ -24,7 +31,12 @@ mkdir -p "$dir/tex-cache"
 version=0.17.0
 download tectonic-typesetting/tectonic "tectonic@$version" "tectonic-$version-$triple.$ext" "target/tool.$ext"
 if [[ "$ext" == zip ]]; then
-  unzip -j target/tool.zip '*tectonic.exe' -d "$dir"
+  python -c 'from pathlib import Path
+from zipfile import ZipFile
+import sys
+with ZipFile("target/tool.zip") as archive:
+    entry, = (name for name in archive.namelist() if Path(name).name == "tectonic.exe")
+    (Path(sys.argv[1]) / "tectonic.exe").write_bytes(archive.read(entry))' "$dir"
 else
   tar -xzf target/tool.tar.gz -C "$dir" tectonic
 fi
