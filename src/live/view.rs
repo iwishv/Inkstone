@@ -31,28 +31,7 @@ pub(super) fn style(flags: u8) -> HighlightStyle {
 }
 impl Editor {
     pub(crate) fn inline_view(&self, i: usize, cx: &mut Context<Self>) -> Div {
-        div()
-            .w_full()
-            .relative()
-            .group("paragraph")
-            .child(self.field_view(i, None, cx))
-            .child(
-                div()
-                    .id(("drag-block", i))
-                    .absolute()
-                    .left(-px(20.))
-                    .top(px(6.))
-                    .cursor_pointer()
-                    .text_color(ink::muted())
-                    .opacity(0.)
-                    .group_hover("paragraph", |d| d.opacity(1.))
-                    .child("⠿")
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_drag(smart::DragBlock(i), |info, _, _, cx| {
-                        cx.new(|_| info.clone())
-                    }),
-            )
-            .on_drop(cx.listener(move |s, b: &smart::DragBlock, w, cx| s.move_block(b.0, i, w, cx)))
+        self.field_view(i, None, cx)
     }
     pub(crate) fn field_view(&self, i: usize, part: Option<usize>, cx: &mut Context<Self>) -> Div {
         let active = self.active == Some(i) && self.live.as_ref().is_some_and(|l| l.part == part);
@@ -306,7 +285,9 @@ impl Editor {
                                 if std::mem::take(&mut s.follow) && caret {
                                     let bounds = s.sheet.bounds();
                                     let y = frame.point(cursor).y;
-                                    let dy = if y < bounds.top() {
+                                    let dy = if s.tools.writing.typewriter {
+                                        bounds.top() + (bounds.size.height - height) / 2. - y
+                                    } else if y < bounds.top() {
                                         bounds.top() - y + px(12.)
                                     } else if y + height > bounds.bottom() {
                                         bounds.bottom() - y - height - px(12.)

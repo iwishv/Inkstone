@@ -240,11 +240,18 @@ impl Editor {
             }
         };
         let before = self.snapshot(cx);
-        let i = self.layout_cache.range.start
-            + self
-                .media
-                .centers
-                .partition_point(|y| *y < w.mouse_position().y);
+        let slot = self
+            .media
+            .centers
+            .partition_point(|y| *y < w.mouse_position().y);
+        let rows = self.layout_cache.rows();
+        let i = rows.get(slot).copied().unwrap_or_else(|| {
+            let mut i = self.layout_cache.range.end;
+            while self.layout_cache.hidden(i) {
+                i += 1;
+            }
+            i
+        });
         let at = if i < self.blocks.len() {
             self.block_start(i)
         } else {

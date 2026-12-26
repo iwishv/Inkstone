@@ -9,6 +9,7 @@ use workspace::label;
 // Only inactive documents live here. The active document stays in Editor.
 #[derive(Default)]
 struct Tab {
+    folds: editor::writing::Folds,
     id: split::Buffer,
     path: Option<PathBuf>,
     text: String,
@@ -161,6 +162,7 @@ impl Editor {
             }
         }
         let tab = Tab {
+            folds: take(&mut self.tools.writing.folds),
             id: self.buffer_id.clone(),
             path: self.path.take(),
             text: take(&mut self.doc),
@@ -180,6 +182,7 @@ impl Editor {
         }
         let t = self.tabs.parked.remove(i);
         self.buffer_id = t.id;
+        self.tools.writing.folds = t.folds;
         self.media = Default::default();
         self.cancel_ai_hint();
         self.layout_cache = Default::default();

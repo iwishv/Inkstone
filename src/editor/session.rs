@@ -19,6 +19,7 @@ impl Editor {
             #[cfg(not(target_os = "macos"))]
             menu_bar: gpui_component::menu::AppMenuBar::new(window, cx),
             settings,
+            updates: Default::default(),
             library: library::Panel::new(window, cx),
             nav: navigator::Navigator::new(window, cx),
             buffer_id: Default::default(),

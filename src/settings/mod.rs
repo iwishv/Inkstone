@@ -52,6 +52,8 @@ pub(super) struct Values {
     paper: Paper,
     pub fonts: [String; 3],
     metrics: [i32; 4],
+    pub toolbar: bool,
+    pub updates: bool,
     pub shortcuts: std::collections::BTreeMap<String, String>,
 }
 impl Default for Values {
@@ -68,6 +70,8 @@ impl Default for Values {
             }
             .map(String::from),
             metrics: [17, 175, 12, 820],
+            toolbar: true,
+            updates: true,
             shortcuts: Default::default(),
         }
     }

@@ -7,3 +7,4 @@ pub(crate) mod incremental;
 mod session;
 pub(crate) mod smart;
 pub(crate) mod viewport;
+pub(crate) mod writing;

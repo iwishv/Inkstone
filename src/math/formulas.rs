@@ -208,6 +208,7 @@ impl Editor {
         let visible = book
             .by_block
             .range(range.clone())
+            .filter(|(i,_)| !self.layout_cache.hidden(**i))
             .flat_map(|(_, group)| group);
         let pinned = self
             .active

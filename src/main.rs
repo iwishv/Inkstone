@@ -14,7 +14,7 @@ mod storage;
 mod tabs;
 mod ui;
 use app::termination;
-use editor::{editing, grid, history, smart, viewport};
+use editor::{editing, grid, history, viewport};
 use math::{equation, formulas, latex};
 #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
 use research::pdf;
@@ -97,6 +97,7 @@ struct Editor {
     prediction: prediction::Engine,
     agent: Option<agent::Agent>,
     settings: settings::Settings,
+    updates: app::updates::Update,
     formulas: formulas::Book,
     media: media::Media,
     tabs: tabs::Tabs,

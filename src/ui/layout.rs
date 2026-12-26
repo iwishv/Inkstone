@@ -6,6 +6,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare_layout(window);
         self.schedule_math(cx);
+        let focused = self.tools.writing.focus;
         let visible = self.layout_cache.range.clone();
         let total = if self.raw { 1 } else { self.blocks.len() };
         // Keep the focused input mounted for IME and keyboard events.
@@ -14,7 +15,8 @@ impl Render for Editor {
             Some(i) => usize::from(i > 0) + 1 + usize::from(i + 1 < visible.start),
             None => usize::from(visible.start > 0),
         };
-        let count = visible.len();
+        let rows = self.layout_cache.rows();
+        let count = rows.len();
         let prefs = &self.settings.values;
         let entity = cx.entity();
         let mut page = div()
@@ -23,13 +25,13 @@ impl Render for Editor {
             .bg(prefs.page_color())
             .max_w(px(prefs.width()))
             .flex_shrink_0()
-            .p_8()
+            .px_8()
+            .py(px(self.layout_cache.pad()))
             .font_family(prefs.fonts[1].clone())
             .text_size(px(prefs.size()))
             .line_height(px(prefs.height(0)))
             .flex()
             .flex_col()
-            .gap(px(prefs.spacing()))
             .on_children_prepainted(move |items, w, cx| {
                 let items = &items[leading..leading + count];
                 entity.update(cx, |s, cx| s.page_layout(items, w, cx));
@@ -50,13 +52,15 @@ impl Render for Editor {
         for i in pinned
             .filter(|i| *i < visible.start)
             .into_iter()
-            .chain(visible.clone())
+            .chain(rows)
             .chain(pinned.filter(|i| *i >= visible.end))
         {
-            if from < i {
+            if from < i && !(visible.contains(&i) && from >= visible.start) {
                 page = page.child(self.layout_cache.spacer(from..i));
             }
             from = i + 1;
+
+            let mut body = div().w_full().min_w_0();
             let b = &self.blocks[i];
             let covered = !self.raw
                 && b.inline.is_none()
@@ -65,9 +69,9 @@ impl Render for Editor {
                     r.start < at + b.source.len() && r.end > at
                 });
             if let Some(hit) = self.search_block(i, cx) {
-                page = page.child(hit);
+                body = body.child(hit);
             } else if covered && self.active != Some(i) {
-                page = page.child(
+                body = body.child(
                     div()
                         .w_full()
                         .flex_shrink_0()
@@ -81,23 +85,23 @@ impl Render for Editor {
                         ),
                 );
             } else if !self.raw && !b.rows.is_empty() {
-                page = page.child(table(b, i, Some((self, cx)), prefs));
+                body = body.child(table(b, i, Some((self, cx)), prefs));
             } else if !self.raw && !b.fields.is_empty() {
-                page = page.child(self.list_view(i, cx));
+                body = body.child(self.list_view(i, cx));
             } else if !self.raw
                 && ((b.inline.is_some() && b.references.is_empty())
                     || self.active == Some(i) && self.live.is_some())
             {
-                page = page.child(self.inline_view(i, cx));
+                body = body.child(self.inline_view(i, cx));
             } else if self.active == Some(i) || self.raw {
-                page = page.child(
+                body = body.child(
                     div()
                         .font_family(prefs.fonts[2].clone())
                         .child(Input::new(&self.entry)),
                 );
             } else {
                 let content = self.preview_block(b, i, self.block_start(i), cx);
-                page = page.child(
+                body = body.child(
                     div()
                         .id(("paragraph", i))
                         .min_w_0()
@@ -113,6 +117,14 @@ impl Render for Editor {
                         ),
                 );
             }
+            if self.tools.writing.focus
+                && self.active.is_some()
+                && self.active != Some(i)
+                && self.span.is_none()
+            {
+                body = body.opacity(0.48);
+            }
+            page = page.child(self.block_row(i, body, cx));
         }
         if from < total {
             page = page.child(self.layout_cache.spacer(from..total));
@@ -254,6 +266,9 @@ impl Render for Editor {
                 if s.settings.open {
                     s.toggle_settings(w, cx);
                     return;
+                } else if s.tools.writing.focus {
+                    s.tools.writing.focus = false;
+                    cx.notify();
                 } else if s.ai_open() {
                     s.toggle_ai(false, false, w, cx);
                     return;
@@ -296,32 +311,38 @@ impl Render for Editor {
                                     }
                                 })
                             })
-                            .child(tool("panel", "目录", self.visible).on_click(
-                                cx.listener(|s, _, w, cx| s.sidebar_toggle(&Sidebar, w, cx)),
-                            ))
+                            .when(!focused, |d| {
+                                d.child(tool("panel", "目录", self.visible).on_click(
+                                    cx.listener(|s, _, w, cx| s.sidebar_toggle(&Sidebar, w, cx)),
+                                ))
+                            })
                             .child(self.tab_strip(cx))
                             // Keep a draggable area even when tabs overflow.
                             .child(div().w(px(28.)).h(px(30.)).flex_shrink_0())
-                            .child(
-                                tool("search", "查找", self.tools.open).on_click(
+                            .when(!focused, |d| {
+                                d.child(tool("search", "查找", self.tools.open).on_click(
                                     cx.listener(|s, _, w, cx| s.show_search(false, w, cx)),
-                                ),
-                            )
-                            .child(
-                                tool("code", if self.raw { "预览" } else { "源码" }, self.raw)
-                                    .on_click(cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx))),
-                            )
-                            .child(
-                                tool("folder", "打开", false)
-                                    .on_click(cx.listener(|s, _, w, cx| s.open(&Open, w, cx))),
-                            )
-                            .child(
-                                tool("save", "保存", self.dirty)
-                                    .on_click(cx.listener(|s, _, w, cx| s.save(&Save, w, cx))),
-                            )
-                            .child(tool("agent", "AI", self.ai_open()).on_click(
-                                cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx)),
-                            ))
+                                ))
+                                .child(
+                                    tool("code", if self.raw { "预览" } else { "源码" }, self.raw)
+                                        .on_click(
+                                            cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx)),
+                                        ),
+                                )
+                                .child(
+                                    tool("folder", "打开", false)
+                                        .on_click(cx.listener(|s, _, w, cx| s.open(&Open, w, cx))),
+                                )
+                                .child(
+                                    tool("save", "保存", self.dirty)
+                                        .on_click(cx.listener(|s, _, w, cx| s.save(&Save, w, cx))),
+                                )
+                                .child(
+                                    tool("agent", "AI", self.ai_open()).on_click(
+                                        cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx)),
+                                    ),
+                                )
+                            })
                             .child(
                                 tool("prefs", "设置", self.settings.open)
                                     .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
@@ -337,6 +358,7 @@ impl Render for Editor {
                     .min_h_0()
                     .when(
                         self.visible
+                            && !focused
                             && (!self.ai_open() || window.viewport_size().width >= px(990.)),
                         |d| d.child(self.sidebar(cx)),
                     )
@@ -386,7 +408,7 @@ impl Render for Editor {
                                             .scrollbar_show(ScrollbarShow::Always),
                                     ),
                             )
-                            .when_some(self.split.as_ref(), |d, p| {
+                            .when_some(self.split.as_ref().filter(|_| !focused), |d, p| {
                                 d.child(
                                     div()
                                         .flex_1()
@@ -398,10 +420,10 @@ impl Render for Editor {
                                 )
                             }),
                     )
-                    .when(self.reader.is_some(), |d| {
+                    .when(!focused && self.reader.is_some(), |d| {
                         d.child(self.pdf_panel(window, cx))
                     })
-                    .when(self.ai_open(), |d| d.child(self.ai_panel(cx))),
+                    .when(!focused && self.ai_open(), |d| d.child(self.ai_panel(cx))),
             )
             .child(
                 div()
@@ -421,7 +443,21 @@ impl Render for Editor {
                             .truncate()
                             .child(self.message.clone()),
                     )
-                    .when(self.path.is_some(), |d| {
+                    .when(
+                        matches!(
+                            self.updates,
+                            app::updates::Update::Available(_) | app::updates::Update::Ready(_)
+                        ),
+                        |d| {
+                            d.child(
+                                button("有更新")
+                                    .py_0()
+                                    .text_xs()
+                                    .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
+                            )
+                        },
+                    )
+                    .when(!focused && self.path.is_some(), |d| {
                         d.child(
                             button("历史")
                                 .py_0()
@@ -429,12 +465,44 @@ impl Render for Editor {
                                 .on_click(cx.listener(|s, _, w, cx| s.show_library(true, w, cx))),
                         )
                     })
-                    .when(self.path.is_some() && self.tree.is_some(), |d| {
-                        d.child(button("链接").py_0().text_xs().on_click(cx.listener(
-                            |s, _, w, cx| s.navigate(navigator::Mode::Relations, None, w, cx),
-                        )))
+                    .when(
+                        !focused && self.path.is_some() && self.tree.is_some(),
+                        |d| {
+                            d.child(button("链接").py_0().text_xs().on_click(cx.listener(
+                                |s, _, w, cx| s.navigate(navigator::Mode::Relations, None, w, cx),
+                            )))
+                        },
+                    )
+                    .child(
+                        button(if focused { "退出专注" } else { "专注" })
+                            .py_0()
+                            .px_1()
+                            .text_xs()
+                            .when(focused, |d| d.bg(ink::active()))
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.tools.writing.focus = !s.tools.writing.focus;
+                                s.follow = true;
+                                if s.live.is_some() || s.active.is_none() {
+                                    w.focus(&s.focus);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .when(!self.raw, |d| {
+                        d.child(
+                            button("打字机")
+                                .py_0()
+                                .px_1()
+                                .text_xs()
+                                .when(self.tools.writing.typewriter, |d| d.bg(ink::active()))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.tools.writing.typewriter = !s.tools.writing.typewriter;
+                                    s.follow = true;
+                                    cx.notify();
+                                })),
+                        )
                     })
-                    .child(self.statistics(cx)),
+                    .when(!focused, |d| d.child(self.statistics(cx))),
             )
             .children(self.toolbar(window, cx))
             .children(self.inline_review(cx))
