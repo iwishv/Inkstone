@@ -43,3 +43,7 @@ objc2-foundation = {version="0.3.2",default-features=false,features=["std","NSFi
 
 [profile.dev]
 debug = 0
+
+# Remove once zed-async-tar no longer requires xattr 0.2 (Linux ENOATTR).
+[patch.crates-io]
+xattr = { path = "compat/xattr" }
