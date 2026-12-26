@@ -118,6 +118,6 @@ impl Editor {
             .replace('\n', self.newline);
         self.splice_doc(change.target.range, &replacement, w, cx);
         self.ai().work.inline = false;
-        self.ai().status = "已应用 · ⌘Z 可撤销".into();
+        self.ai().status = platform::hint("已应用 · ⌘Z 可撤销");
     }
 }

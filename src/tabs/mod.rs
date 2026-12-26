@@ -26,10 +26,7 @@ fn settings() -> Option<PathBuf> {
     if cfg!(feature = "layout-test") {
         return None;
     }
-    Some(
-        PathBuf::from(std::env::var_os("HOME")?)
-            .join("Library/Application Support/Inkstone/session.json"),
-    )
+    crate::platform::data_path("session.json")
 }
 fn same(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(),b.canonicalize()),(Ok(x),Ok(y)) if x==y)

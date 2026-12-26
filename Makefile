@@ -23,19 +23,28 @@ target/Inkstone.icns: Inkstone.png
 	sips -z 1024 1024 $< --out target/Inkstone.iconset/icon_512x512@2x.png
 	iconutil -c icns target/Inkstone.iconset -o $@
 
+APP ?= target/墨页.app
+VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+
+.PHONY: dmg
+dmg:
+	bash packaging/macos.sh "$(VERSION)"
+
 app: target/Inkstone.icns
 	cargo build --release --locked -j 4
-	mkdir -p "target/墨页.app/Contents/MacOS"
-	install -m 644 Info.plist "target/墨页.app/Contents/Info.plist"
-	install -m 755 target/release/inkstone "target/墨页.app/Contents/MacOS/inkstone"
-	install -m 755 target/tectonic "target/墨页.app/Contents/MacOS/tectonic"
-	mkdir -p "target/墨页.app/Contents/Resources"
-	install -m 644 target/Inkstone.icns "target/墨页.app/Contents/Resources/Inkstone.icns"
-	ditto target/tex-cache "target/墨页.app/Contents/Resources/tex-cache"
-	codesign --force --sign - "target/墨页.app/Contents/MacOS/tectonic"
-	codesign --force --sign - "target/墨页.app"
-	codesign --verify "target/墨页.app"
-	touch "target/墨页.app"
+	mkdir -p "$(APP)/Contents/MacOS"
+	install -m 644 Info.plist "$(APP)/Contents/Info.plist"
+	plutil -replace CFBundleShortVersionString -string "$(VERSION)" "$(APP)/Contents/Info.plist"
+	plutil -replace CFBundleVersion -string "$(VERSION)" "$(APP)/Contents/Info.plist"
+	install -m 755 target/release/inkstone "$(APP)/Contents/MacOS/inkstone"
+	install -m 755 target/tectonic "$(APP)/Contents/MacOS/tectonic"
+	mkdir -p "$(APP)/Contents/Resources"
+	install -m 644 target/Inkstone.icns "$(APP)/Contents/Resources/Inkstone.icns"
+	ditto target/tex-cache "$(APP)/Contents/Resources/tex-cache"
+	codesign --force --sign - "$(APP)/Contents/MacOS/tectonic"
+	codesign --force --sign - "$(APP)"
+	codesign --verify "$(APP)"
+	touch "$(APP)"
 
 test:
 	cargo test --locked --manifest-path core/Cargo.toml

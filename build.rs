@@ -1,5 +1,8 @@
 fn main() {
     use std::{env, path::PathBuf, process::Command};
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
     println!("cargo:rerun-if-changed=src/research/reader.m");
     let obj = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("reader.o");
     let mut clang = Command::new("xcrun");

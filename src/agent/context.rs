@@ -115,11 +115,12 @@ impl Editor {
             .as_ref()
             .and_then(|p| p.strip_prefix(&tree.root).ok())
             .and_then(Path::to_str)
+            .map(crate::platform::relative_name)
             .filter(|s| permitted(s))
         else {
             return Ok(None);
         };
-        work::resolve(&tree.root, name)?;
+        work::resolve(&tree.root, &name)?;
         let text = self.snapshot(cx);
         let Some(new) = title_change(&text, question) else {
             return Ok(None);
@@ -131,7 +132,7 @@ impl Editor {
             root: tree.root.clone(),
             files: vec![work::Pending {
                 root: tree.root.clone(),
-                name: name.to_string(),
+                name,
                 old: Some(text),
                 new,
             }],
@@ -187,11 +188,14 @@ impl Sources {
         let mut out = String::new();
         if let Some((path, text)) = current
             && let Ok(rel) = path.strip_prefix(&self.root)
-            && let Some(name) = rel.to_str().filter(|s| permitted(s))
+            && let Some(name) = rel
+                .to_str()
+                .map(crate::platform::relative_name)
+                .filter(|s| permitted(s))
         {
-            match work::resolve(&self.root, name).and_then(|_| self.append(name.to_owned(), text)) {
+            match work::resolve(&self.root, &name).and_then(|_| self.append(name.clone(), text)) {
                 Ok(full) => {
-                    self.active = Some(name.to_owned());
+                    self.active = Some(name);
                     out.push_str(&full);
                 }
                 Err(e) => {

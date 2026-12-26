@@ -51,10 +51,7 @@ impl Config {
         if cfg!(feature = "layout-test") {
             return None;
         }
-        Some(
-            PathBuf::from(std::env::var_os("HOME")?)
-                .join("Library/Application Support/Inkstone/ai.json"),
-        )
+        crate::platform::data_path("ai.json")
     }
     pub(super) fn read() -> Self {
         Self::file()

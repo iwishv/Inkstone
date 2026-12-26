@@ -83,7 +83,7 @@ impl Editor {
             .tree
             .as_ref()
             .map(Tree::parent)
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .or_else(|| std::env::home_dir())
             .unwrap_or_default();
         self.pending = true;
         let picker = cx.prompt_for_new_path(

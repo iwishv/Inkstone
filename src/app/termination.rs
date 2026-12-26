@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use objc::runtime::{Class, Imp, Object, Sel, YES, class_addMethod};
 use std::cell::RefCell;
 
@@ -28,10 +29,12 @@ fn should_terminate() -> usize {
     })
 }
 
+#[cfg(target_os = "macos")]
 extern "C" fn check(_: *mut Object, _: Sel, _: *mut Object) -> usize {
     std::panic::catch_unwind(should_terminate).unwrap_or(0)
 }
 
+#[cfg(target_os = "macos")]
 pub fn install() {
     let class = Class::get("GPUIApplicationDelegate").expect("GPUI delegate");
     // NSApplicationTerminateReply is NSUInteger on 64-bit macOS.
@@ -49,6 +52,7 @@ pub fn install() {
     assert_eq!(added, YES, "cannot install quit handler");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn native_quit_waits_for_approval() {
     install();

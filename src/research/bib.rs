@@ -6,10 +6,7 @@ fn path() -> Option<PathBuf> {
     if cfg!(feature = "layout-test") {
         return None;
     }
-    Some(
-        PathBuf::from(std::env::var_os("HOME")?)
-            .join("Library/Application Support/Inkstone/references.json"),
-    )
+    crate::platform::data_path("references.json")
 }
 pub(crate) fn load() -> Library {
     path()
@@ -100,7 +97,10 @@ fn parse(s: &str) -> Library {
     entries
 }
 pub(crate) fn system_proxy(curl: &mut std::process::Command) {
+    #[cfg(not(target_os = "macos"))]
+    let _ = curl;
     // GUI apps do not normally inherit the shell's HTTPS_PROXY.
+    #[cfg(target_os = "macos")]
     if let Ok(info) = std::process::Command::new("/usr/sbin/scutil")
         .arg("--proxy")
         .output()
@@ -122,7 +122,7 @@ pub(crate) fn system_proxy(curl: &mut std::process::Command) {
     }
 }
 fn fetch(doi: Option<String>) -> Result<Library, String> {
-    let mut curl = std::process::Command::new("/usr/bin/curl");
+    let mut curl = std::process::Command::new(platform::CURL);
     curl.args([
         "-q",
         "-fsS",

@@ -224,7 +224,7 @@ impl Editor {
                 div()
                     .p_2()
                     .text_color(ink::muted())
-                    .child("选择笔记文件夹开始浏览\n⌘ ⇧ O"),
+                    .child(platform::hint("选择笔记文件夹开始浏览\n⌘ ⇧ O")),
             );
         };
         let short = |p: &PathBuf| {

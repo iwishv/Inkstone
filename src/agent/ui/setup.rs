@@ -5,6 +5,9 @@ impl Editor {
         let a = self.agent.as_ref().unwrap();
         let mut choices = line();
         for i in [0, CHATGPT, 2, 3, 4, 5, 6, 1] {
+            if !cfg!(target_os = "macos") && i == CHATGPT {
+                continue;
+            }
             let name = SERVICES[i].0;
             choices = choices.child(pill(name, i == a.editing).on_click(cx.listener(
                 move |s, _, w, cx| {
@@ -69,7 +72,13 @@ impl Editor {
                 .child(Input::new(&a.base))
                 .child("模型 ID")
                 .child(Input::new(&a.models))
-                .child("API Key · macOS 钥匙串")
+                .child(if cfg!(target_os = "macos") {
+                    "API Key · macOS 钥匙串"
+                } else if cfg!(windows) {
+                    "API Key · Windows 凭据管理器"
+                } else {
+                    "API Key · Secret Service"
+                })
                 .child(Input::new(&a.key))
                 .child(
                     div()

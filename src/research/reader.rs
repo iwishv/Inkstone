@@ -1,11 +1,10 @@
 use super::*;
+#[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::{
-    cell::Cell,
-    ffi::{CStr, CString, c_void},
-    path::Path,
-    rc::Rc,
-};
+#[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
+use std::ffi::{CStr, CString, c_void};
+use std::{cell::Cell, path::Path, rc::Rc};
+#[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
 unsafe extern "C" {
     fn ink_pdf_open(path: *const i8, page: usize) -> *mut c_void;
     fn ink_pdf_close(p: *mut c_void);
@@ -14,11 +13,15 @@ unsafe extern "C" {
     fn ink_pdf_action(p: *mut c_void, action: i32, text: *const i8) -> i32;
 }
 pub(crate) struct Reader {
+    #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
     view: *mut c_void,
+    #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
+    pub(super) view: super::portable::View,
     path: PathBuf,
     note: Entity<InputState>,
     dirty: Cell<bool>,
 }
+#[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
 impl Drop for Reader {
     fn drop(&mut self) {
         unsafe { ink_pdf_close(self.view) }
@@ -27,6 +30,17 @@ impl Drop for Reader {
 pub(crate) fn is_pdf(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
+#[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
+impl Reader {
+    fn action(&self, n: i32, text: &str) -> bool {
+        self.view.action(n, text)
+    }
+    fn selection(&self) -> (usize, String) {
+        self.view.selection()
+    }
+    fn hide(&self) {}
+}
+#[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
 impl Reader {
     #[cfg(feature = "layout-test")]
     pub(crate) fn check_annotations(&self, path: &Path) {
@@ -73,15 +87,28 @@ impl Editor {
             cx.notify();
             return;
         }
-        let Ok(file) = CString::new(path.as_os_str().as_encoded_bytes()) else {
-            return;
+        #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
+        let view = match super::portable::View::open(&path, page) {
+            Ok(view) => view,
+            Err(e) => {
+                self.message = e;
+                cx.notify();
+                return;
+            }
         };
-        let view = unsafe { ink_pdf_open(file.as_ptr(), page) };
-        if view.is_null() {
-            self.message = "PDF 已加密或无法打开".into();
-            cx.notify();
-            return;
-        }
+        #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
+        let view = {
+            let Ok(file) = CString::new(path.as_os_str().as_encoded_bytes()) else {
+                return;
+            };
+            let view = unsafe { ink_pdf_open(file.as_ptr(), page) };
+            if view.is_null() {
+                self.message = "PDF 已加密或无法打开".into();
+                cx.notify();
+                return;
+            }
+            view
+        };
         self.reader = Some(Rc::new(Reader {
             view,
             path,
@@ -109,10 +136,13 @@ impl Editor {
         else {
             return false;
         };
-        let Ok(path) = percent_encoding::percent_decode_str(&m[1]).decode_utf8() else {
+        let Some(path) = reqwest::Url::parse(&format!("file://{}", &m[1]))
+            .ok()
+            .filter(|u| u.host_str().is_none())
+            .and_then(|u| u.to_file_path().ok())
+        else {
             return false;
         };
-        let path = PathBuf::from(path.as_ref());
         if !is_pdf(&path) || !path.is_file() {
             self.message = "找不到引用的 PDF".into();
             cx.notify();
@@ -170,15 +200,14 @@ impl Editor {
                 } else if n == 9 {
                     self.explain_excerpt(text, w, cx);
                 } else {
-                    let path = percent_encoding::percent_encode(
-                        pdf.path.as_os_str().as_encoded_bytes(),
-                        percent_encoding::NON_ALPHANUMERIC,
-                    )
-                    .to_string()
-                    .replace("%2F", "/");
+                    let Ok(path) = reqwest::Url::from_file_path(&pdf.path) else {
+                        self.message = "无法创建本地 PDF 链接".into();
+                        cx.notify();
+                        return;
+                    };
                     let title = workspace::label(&pdf.path).replace(['[', ']'], "");
                     let quote = format!(
-                        "\n\n> {}\n\n[{} · 第 {} 页](file://{}#page={})\n\n",
+                        "\n\n> {}\n\n[{} · 第 {} 页]({}#page={})\n\n",
                         text.lines().collect::<Vec<_>>().join("\n> "),
                         title,
                         page,
@@ -187,7 +216,7 @@ impl Editor {
                     )
                     .replace('\n', self.newline);
                     self.insert_note(&quote, w, cx);
-                    self.message = "已引用 · ⌘ 点击链接返回原页".into();
+                    self.message = platform::hint("已引用 · ⌘点击链接返回原页");
                 }
             }
             _ => {
@@ -281,6 +310,11 @@ impl Editor {
             .child(bar)
             .child(Input::new(&pdf.note))
             .when(!hidden, |d| {
+                #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
+                {
+                    d.child(pdf.view.panel(w, pdf.clone(), cx))
+                }
+                #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
                 d.child(
                     canvas(
                         |_, _, _| (),

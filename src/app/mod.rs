@@ -2,6 +2,7 @@ use crate::*;
 pub(crate) mod termination;
 mod window;
 use window::open_editor;
+#[cfg(target_os = "macos")]
 fn set_dock_icon() {
     use objc2::{AnyThread, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSImage};
@@ -28,8 +29,10 @@ fn set_dock_icon() {
 }
 
 pub(crate) fn run() {
+    #[cfg(target_os = "macos")]
     termination::install();
     let app = Application::new().with_assets(icons::Icons);
+    #[cfg(target_os = "macos")]
     app.on_reopen(|cx| {
         if cx.windows().is_empty() {
             open_editor(cx);
@@ -37,6 +40,13 @@ pub(crate) fn run() {
     });
     app.run(|cx: &mut App| {
         gpui_component::init(cx);
+        #[cfg(not(target_os = "macos"))]
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit()
+            }
+        })
+        .detach();
         cx.on_action(|_: &Quit, cx| {
             if cx.windows().is_empty() {
                 cx.quit()
@@ -45,35 +55,35 @@ pub(crate) fn run() {
             }
         });
         cx.bind_keys([
-            KeyBinding::new("cmd-q", Quit, None),
-            KeyBinding::new("cmd-j", Assistant, None),
-            KeyBinding::new("cmd-l", AskSelection, None),
-            KeyBinding::new("cmd-shift-i", RewriteSelection, None),
-            KeyBinding::new("cmd-,", Preferences, None),
+            KeyBinding::new("secondary-q", Quit, None),
+            KeyBinding::new("secondary-j", Assistant, None),
+            KeyBinding::new("secondary-l", AskSelection, None),
+            KeyBinding::new("secondary-shift-i", RewriteSelection, None),
+            KeyBinding::new("secondary-,", Preferences, None),
             KeyBinding::new("tab", CompleteMath, Some("MathChoices")),
             KeyBinding::new("tab", AcceptGhost, Some("GhostSuggestion")),
             KeyBinding::new("shift-tab", AcceptPiece, Some("GhostSuggestion")),
             KeyBinding::new("tab", NextField, Some("InkstoneField")),
             KeyBinding::new("shift-tab", PrevField, Some("InkstoneField")),
-            KeyBinding::new("cmd-w", CloseNote, None),
-            KeyBinding::new("cmd-t", NewTab, None),
+            KeyBinding::new("secondary-w", CloseNote, None),
+            KeyBinding::new("secondary-t", NewTab, None),
             KeyBinding::new("ctrl-tab", NextTab, None),
             KeyBinding::new("ctrl-shift-tab", PrevTab, None),
-            KeyBinding::new("cmd-shift-r", Recent, None),
-            KeyBinding::new("cmd-s", Save, None),
-            KeyBinding::new("cmd-o", Open, None),
-            KeyBinding::new("cmd-shift-o", Folder, None),
-            KeyBinding::new("cmd-shift-b", Sidebar, None),
-            KeyBinding::new("cmd-f", Find, None),
-            KeyBinding::new("cmd-shift-f", FindFolder, None),
-            KeyBinding::new("cmd-p", QuickOpen, None),
-            KeyBinding::new("cmd-shift-k", NoteLinks, None),
-            KeyBinding::new("cmd-shift-h", Versions, None),
-            KeyBinding::new("cmd-alt-f", Replace, None),
-            KeyBinding::new("cmd-g", FindNext, None),
-            KeyBinding::new("cmd-shift-g", FindPrev, None),
-            KeyBinding::new("cmd-shift-l", Outline, None),
-            KeyBinding::new("cmd-e", Toggle, None),
+            KeyBinding::new("secondary-shift-r", Recent, None),
+            KeyBinding::new("secondary-s", Save, None),
+            KeyBinding::new("secondary-o", Open, None),
+            KeyBinding::new("secondary-shift-o", Folder, None),
+            KeyBinding::new("secondary-shift-b", Sidebar, None),
+            KeyBinding::new("secondary-f", Find, None),
+            KeyBinding::new("secondary-shift-f", FindFolder, None),
+            KeyBinding::new("secondary-p", QuickOpen, None),
+            KeyBinding::new("secondary-shift-k", NoteLinks, None),
+            KeyBinding::new("secondary-shift-h", Versions, None),
+            KeyBinding::new("secondary-alt-f", Replace, None),
+            KeyBinding::new("secondary-g", FindNext, None),
+            KeyBinding::new("secondary-shift-g", FindPrev, None),
+            KeyBinding::new("secondary-shift-l", Outline, None),
+            KeyBinding::new("secondary-e", Toggle, None),
             KeyBinding::new("escape", Finish, None),
         ]);
         cx.set_menus(vec![
@@ -143,6 +153,7 @@ pub(crate) fn run() {
             },
         ]);
         open_editor(cx);
+        #[cfg(target_os = "macos")]
         set_dock_icon();
     });
 }

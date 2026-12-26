@@ -116,12 +116,33 @@ impl Render for Editor {
         if from < total {
             page = page.child(self.layout_cache.spacer(from..total));
         }
-        let title_left = px(if window.is_fullscreen() { 4. } else { 88. });
+        let title_left = px(if !cfg!(target_os = "macos") || window.is_fullscreen() {
+            4.
+        } else {
+            88.
+        });
         let title_width = window.viewport_size().width
             - title_left
-            - px(if window.is_fullscreen() { 20. } else { 8. });
+            - px(if !cfg!(target_os = "macos") {
+                126.
+            } else if window.is_fullscreen() {
+                20.
+            } else {
+                8.
+            });
         let tool =
             |name, label, selected| icons::tool(name, label, selected, title_width >= px(800.));
+        #[cfg(not(target_os = "macos"))]
+        let menu = Some(
+            div()
+                .w_full()
+                .h(px(28.))
+                .flex_shrink_0()
+                .bg(ink::paper())
+                .child(self.menu_bar.clone()),
+        );
+        #[cfg(target_os = "macos")]
+        let menu: Option<Div> = None;
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -214,6 +235,9 @@ impl Render for Editor {
             .on_action(cx.listener(|s, _: &Italic, w, cx| s.format_selection("*", w, cx)))
             .on_action(cx.listener(|s, _: &Link, w, cx| s.format_selection("[", w, cx)))
             .on_action(cx.listener(|s, _: &Finish, w, cx| {
+                if s.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+                    return;
+                }
                 if s.nav.mode.is_some() {
                     s.close_nav(w, cx);
                     return;
@@ -246,6 +270,7 @@ impl Render for Editor {
             }))
             .child(
                 TitleBar::new()
+                    .on_close_window(cx.listener(|s, _, w, cx| s.request_exit(Exit::Window, w, cx)))
                     .h(px(TITLE_HEIGHT))
                     .pl(title_left)
                     .pr_2()
@@ -302,6 +327,7 @@ impl Render for Editor {
                             ),
                     ),
             )
+            .children(menu)
             .when(self.tools.open, |d| d.child(self.search_bar(cx)))
             .child(
                 div()

@@ -10,8 +10,33 @@ mod tests {
             assert_eq!(chord(&Keystroke::parse(b.default).unwrap()), b.default);
             assert!(validate(b.default, i, &v).is_ok(), "{}", b.default);
         }
-        for k in ["cmd-b", "cmd-s", "cmd-shift-i", "x"] {
+        for k in [
+            KEYS[7].default,
+            if cfg!(target_os = "macos") {
+                "cmd-s"
+            } else {
+                "ctrl-s"
+            },
+            "x",
+        ] {
             assert!(validate(k, 0, &v).is_err());
+        }
+    }
+    #[test]
+    fn platform_shortcuts() {
+        let v = Values::default();
+        let key = chord(&Keystroke::parse("secondary-1").unwrap());
+        assert_eq!(KEYS[0].key(&v), key);
+        assert_eq!(
+            super::display(&key),
+            if cfg!(target_os = "macos") {
+                "⌘1"
+            } else {
+                "Ctrl+1"
+            }
+        );
+        for k in ["secondary-s", "secondary-shift-i", "secondary-alt-f"] {
+            assert!(validate(&chord(&Keystroke::parse(k).unwrap()), 0, &v).is_err());
         }
     }
     #[test]
@@ -40,107 +65,116 @@ pub(crate) struct Binding {
     op: Format,
 }
 use Format::{Inline, Line};
+macro_rules! primary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
 pub(crate) const KEYS: &[Binding] = &[
     Binding {
         id: "h1",
         label: "一级标题",
-        default: "cmd-1",
+        default: primary!("1"),
         op: Line("# "),
     },
     Binding {
         id: "h2",
         label: "二级标题",
-        default: "cmd-2",
+        default: primary!("2"),
         op: Line("## "),
     },
     Binding {
         id: "h3",
         label: "三级标题",
-        default: "cmd-3",
+        default: primary!("3"),
         op: Line("### "),
     },
     Binding {
         id: "h4",
         label: "四级标题",
-        default: "cmd-4",
+        default: primary!("4"),
         op: Line("#### "),
     },
     Binding {
         id: "h5",
         label: "五级标题",
-        default: "cmd-5",
+        default: primary!("5"),
         op: Line("##### "),
     },
     Binding {
         id: "h6",
         label: "六级标题",
-        default: "cmd-6",
+        default: primary!("6"),
         op: Line("###### "),
     },
     Binding {
         id: "paragraph",
         label: "正文",
-        default: "cmd-0",
+        default: primary!("0"),
         op: Line(""),
     },
     Binding {
         id: "bold",
         label: "加粗",
-        default: "cmd-b",
+        default: primary!("b"),
         op: Inline("**"),
     },
     Binding {
         id: "italic",
         label: "斜体",
-        default: "cmd-i",
+        default: primary!("i"),
         op: Inline("*"),
     },
     Binding {
         id: "strike",
         label: "删除线",
-        default: "cmd-shift-x",
+        default: primary!("shift-x"),
         op: Inline("~~"),
     },
     Binding {
         id: "code",
         label: "行内代码",
-        default: "cmd-shift-c",
+        default: primary!("shift-c"),
         op: Inline("`"),
     },
     Binding {
         id: "link",
         label: "链接",
-        default: "cmd-k",
+        default: primary!("k"),
         op: Inline("["),
     },
     Binding {
         id: "math",
         label: "行内公式",
-        default: "cmd-shift-m",
+        default: primary!("shift-m"),
         op: Inline("$"),
     },
     Binding {
         id: "quote",
         label: "引用",
-        default: "cmd-shift-u",
+        default: primary!("shift-u"),
         op: Line("> "),
     },
     Binding {
         id: "bullets",
         label: "无序列表",
-        default: "cmd-shift-8",
+        default: primary!("shift-8"),
         op: Line("- "),
     },
     Binding {
         id: "numbers",
         label: "有序列表",
-        default: "cmd-shift-7",
+        default: primary!("shift-7"),
         op: Line("1. "),
     },
     Binding {
         id: "task",
         label: "任务列表",
-        default: "cmd-shift-9",
+        default: primary!("shift-9"),
         op: Line("- [ ] "),
     },
 ];
@@ -167,6 +201,18 @@ pub fn chord(k: &Keystroke) -> String {
 }
 
 pub fn display(key: &str) -> String {
+    if !cfg!(target_os = "macos") {
+        return key
+            .split('-')
+            .map(|part| match part {
+                "ctrl" => "Ctrl".into(),
+                "alt" => "Alt".into(),
+                "shift" => "Shift".into(),
+                other => other.to_uppercase(),
+            })
+            .collect::<Vec<String>>()
+            .join("+");
+    }
     key.replace("ctrl-", "⌃")
         .replace("alt-", "⌥")
         .replace("cmd-", "⌘")
@@ -176,15 +222,27 @@ pub fn display(key: &str) -> String {
 
 pub fn validate(key: &str, index: usize, v: &settings::Values) -> Result<(), String> {
     let k = Keystroke::parse(key).map_err(|_| "无法识别该组合")?;
-    if !(k.modifiers.platform || k.modifiers.control)
+    if !(k.modifiers.secondary() || k.modifiers.control)
+        || (!cfg!(target_os = "macos") && k.modifiers.platform)
         || k.modifiers.function
         || k.key.len() != 1
         || !k.key.as_bytes()[0].is_ascii_alphanumeric()
     {
-        return Err("请按 ⌘ 或 ⌃ 搭配字母或数字".into());
+        return Err(if cfg!(target_os = "macos") {
+            "请按 ⌘ 或 ⌃ 搭配字母或数字"
+        } else {
+            "请按 Ctrl 搭配字母或数字"
+        }
+        .into());
     }
+    let reserved = if cfg!(target_os = "macos") {
+        key.to_owned()
+    } else {
+        key.replacen("ctrl-alt-", "alt-cmd-", 1)
+            .replacen("ctrl-", "cmd-", 1)
+    };
     if matches!(
-        key,
+        reserved.as_str(),
         "cmd-q"
             | "cmd-j"
             | "cmd-l"

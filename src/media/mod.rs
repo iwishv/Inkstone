@@ -107,7 +107,13 @@ fn read_files(paths: &[PathBuf]) -> io::Result<Vec<Vec<u8>>> {
 }
 
 fn image_path(note: Option<&std::path::Path>, url: &str) -> Option<PathBuf> {
-    let url = url.strip_prefix("file://").unwrap_or(url);
+    if url.starts_with("file://") {
+        let parsed = reqwest::Url::parse(url).ok()?;
+        if parsed.host_str().is_some() {
+            return None;
+        }
+        return parsed.to_file_path().ok();
+    }
     if url.starts_with("//") || url.contains("://") || url.starts_with("data:") {
         return None;
     }
@@ -117,6 +123,12 @@ fn image_path(note: Option<&std::path::Path>, url: &str) -> Option<PathBuf> {
             .ok()?
             .as_ref(),
     );
+    #[cfg(windows)]
+    if path.as_os_str().to_string_lossy().starts_with("\\\\")
+        || path.to_string_lossy().starts_with("//")
+    {
+        return None;
+    }
     if path.is_absolute() {
         Some(path)
     } else {
@@ -132,6 +144,12 @@ fn image_sources() {
         Some(PathBuf::from("/论文/fig/图 1.png"))
     );
     assert!(image_path(Some(note), "https://example.org/file.png").is_none());
+    #[cfg(windows)]
+    assert_eq!(
+        image_path(None, "file:///C:/Notes/fig.png"),
+        Some(PathBuf::from("C:/Notes/fig.png"))
+    );
+    #[cfg(unix)]
     assert_eq!(
         image_path(None, "file:///tmp/fig.png"),
         Some(PathBuf::from("/tmp/fig.png"))

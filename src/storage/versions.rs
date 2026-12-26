@@ -1,7 +1,6 @@
 use std::{
     fs,
     io::{self, Write},
-    os::unix::{ffi::OsStrExt, fs::DirBuilderExt},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -14,10 +13,7 @@ fn base() -> Option<PathBuf> {
     if cfg!(any(test, feature = "layout-test")) {
         return None;
     }
-    Some(
-        PathBuf::from(std::env::var_os("HOME")?)
-            .join("Library/Application Support/Inkstone/versions"),
-    )
+    crate::platform::data_path("versions")
 }
 #[cfg(feature = "layout-test")]
 pub(crate) static TEST_BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -25,7 +21,7 @@ pub(crate) static TEST_BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock:
 fn bucket(base: &Path, path: &Path) -> PathBuf {
     let id = path
         .as_os_str()
-        .as_bytes()
+        .as_encoded_bytes()
         .iter()
         .fold(0xcbf29ce484222325u64, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
@@ -47,17 +43,14 @@ fn entries(dir: &Path) -> io::Result<Vec<PathBuf>> {
 
 fn record(base: &Path, path: &Path, old: &str) -> io::Result<()> {
     let dir = bucket(base, path);
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
+    crate::platform::private_dir(&dir)?;
     let owner = dir.join("origin");
     if !owner.try_exists()? {
         let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
-        tmp.write_all(path.as_os_str().as_bytes())?;
+        tmp.write_all(path.as_os_str().as_encoded_bytes())?;
         tmp.persist_noclobber(&owner)?;
     }
-    if fs::read(owner)? != path.as_os_str().as_bytes() {
+    if fs::read(owner)? != path.as_os_str().as_encoded_bytes() {
         return Err(io::Error::other("版本目录冲突"));
     }
     let files = entries(&dir)?;
@@ -109,7 +102,7 @@ pub(crate) fn list(path: &Path) -> io::Result<Vec<PathBuf>> {
     if !dir.try_exists()? {
         return Ok(vec![]);
     }
-    if fs::read(dir.join("origin"))? != path.as_os_str().as_bytes() {
+    if fs::read(dir.join("origin"))? != path.as_os_str().as_encoded_bytes() {
         return Err(io::Error::other("历史版本不属于当前文件"));
     }
     entries(&dir)
@@ -126,7 +119,11 @@ pub(crate) fn label(path: &Path) -> String {
     let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
     // localtime_r initializes the caller-owned buffer on success.
     let t = unsafe {
-        if libc::localtime_r(&secs, tm.as_mut_ptr()).is_null() {
+        #[cfg(unix)]
+        let failed = libc::localtime_r(&secs, tm.as_mut_ptr()).is_null();
+        #[cfg(windows)]
+        let failed = libc::localtime_s(tm.as_mut_ptr(), &secs) != 0;
+        if failed {
             return n.to_string();
         }
         tm.assume_init()

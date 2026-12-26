@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Inkstone
+Name[zh_CN]=墨页
+Exec=inkstone
+Icon=inkstone
+Terminal=false
+Categories=Office;TextEditor;

@@ -1,9 +1,7 @@
-use objc2_foundation::{NSFileManager, NSURL};
+use crate::platform;
 use std::{
     collections::HashSet,
-    ffi::CString,
     fs, io,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -30,10 +28,7 @@ pub fn note(path: &Path) -> bool {
     )
 }
 fn settings() -> Option<PathBuf> {
-    Some(
-        PathBuf::from(std::env::var_os("HOME")?)
-            .join("Library/Application Support/Inkstone/last-folder"),
-    )
+    crate::platform::data_path("last-folder")
 }
 impl Tree {
     pub fn open(path: PathBuf) -> io::Result<Self> {
@@ -48,12 +43,12 @@ impl Tree {
     }
     pub fn restore() -> Option<Self> {
         let bytes = fs::read(settings()?).ok()?;
-        Self::open(PathBuf::from(std::ffi::OsStr::from_bytes(&bytes))).ok()
+        Self::open(platform::decode_path(bytes)?).ok()
     }
     pub fn remember(&self) -> io::Result<()> {
         let path = settings().ok_or(io::ErrorKind::NotFound)?;
         fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, self.root.as_os_str().as_bytes())
+        fs::write(path, self.root.as_os_str().as_encoded_bytes())
     }
     pub fn refresh(&mut self) -> io::Result<()> {
         let mut rows = Vec::new();
@@ -69,7 +64,7 @@ impl Tree {
             for entry in fs::read_dir(&p)? {
                 let item = entry?;
                 let ty = item.file_type()?;
-                if item.file_name().as_bytes().starts_with(b".") {
+                if item.file_name().as_encoded_bytes().starts_with(b".") {
                     continue;
                 }
                 if ty.is_dir() || (ty.is_file() && note(&item.path())) {
@@ -115,12 +110,7 @@ impl Tree {
         }
         let dest = destination(old.parent().unwrap(), name, old.is_dir())?;
         if dest != old {
-            let from = CString::new(old.as_os_str().as_bytes())?;
-            let to = CString::new(dest.as_os_str().as_bytes())?;
-            // Both C strings remain live; RENAME_EXCL atomically rejects collisions.
-            if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
-                return Err(io::Error::last_os_error());
-            }
+            platform::rename_exclusive(old, &dest)?;
         }
         Ok(dest)
     }
@@ -129,15 +119,13 @@ impl Tree {
         if path == self.root {
             return Err(io::Error::other("不能删除工作区根目录"));
         }
-        let url = NSURL::from_file_path(path).ok_or(io::ErrorKind::InvalidInput)?;
-        NSFileManager::defaultManager()
-            .trashItemAtURL_resultingItemURL_error(&url, None)
-            .map_err(|e| io::Error::other(e.to_string()))
+        platform::trash(path)
     }
 }
 fn destination(parent: &Path, name: &str, folder: bool) -> io::Result<PathBuf> {
     let name = name.trim();
-    if name.is_empty() || name.starts_with('.') || name.contains(['/', ':', '\0', '\n', '\r']) {
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':', '\0', '\n', '\r'])
+    {
         return Err(io::Error::other("请输入有效的单个名称，不要包含路径"));
     }
     let mut p = parent.join(name);
@@ -169,6 +157,7 @@ mod tests {
         assert_eq!(a.extension().unwrap(), "md");
         assert!(t.create(&folder, "测试", false).is_err());
         assert!(t.create(&folder, "../outside", true).is_err());
+        assert!(t.create(&folder, r"..\outside", true).is_err());
         assert!(t.rename(&b, "测试.md").is_err());
         assert_eq!(fs::read_to_string(&a)?, "原始内容");
         t.refresh()?;
