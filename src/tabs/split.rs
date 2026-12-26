@@ -113,7 +113,7 @@ use std::rc::Rc;
 #[derive(Clone, Default)]
 pub(crate) struct Buffer(Rc<()>);
 impl Buffer {
-    fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
 }

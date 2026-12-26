@@ -375,7 +375,7 @@ impl Editor {
                 .and_then(Option::as_ref)
                 .or_else(|| self.formulas.previous.get(&at));
             let mut view = if let Some(pic) = pic {
-                pic.draw(at, *display)
+                pic.draw(at, *display, self.settings.values.size())
             } else if *display && let Some((body, _)) = explicit_number(tex) {
                 // The full-block fallback still contains the source's handwritten number.
                 let clean = self.formulas.resolve(body);

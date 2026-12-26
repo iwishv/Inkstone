@@ -8,6 +8,7 @@ layout-test = []
 portable-pdf = []
 
 [dependencies]
+base64 = "0.22"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots", "stream"] }
 tokio = { version = "1", features = ["rt", "net", "time"] }
 async-channel = "2"
@@ -17,7 +18,7 @@ regex = "1"
 serde_json = "1"
 unicode-segmentation = "1"
 percent-encoding = "2"
-image = { version="0.25", default-features=false }
+image = { version="0.25", default-features=false, features=["png"] }
 tempfile = "3"
 libc = "0.2"
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
@@ -47,3 +48,5 @@ debug = 0
 # Remove once zed-async-tar no longer requires xattr 0.2 (Linux ENOATTR).
 [patch.crates-io]
 xattr = { path = "compat/xattr" }
+# Bound the cost of repeated OpenType planning while scrolling CJK text.
+cosmic-text = { path = "compat/cosmic-text" }

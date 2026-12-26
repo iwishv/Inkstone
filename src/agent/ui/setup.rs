@@ -4,19 +4,37 @@ impl Editor {
     pub(super) fn ai_setup(&self, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();
         let mut choices = line();
-        for i in [0, CHATGPT, 2, 3, 4, 5, 6, 1] {
-            if !cfg!(target_os = "macos") && i == CHATGPT {
-                continue;
-            }
-            let name = SERVICES[i].0;
-            choices = choices.child(pill(name, i == a.editing).on_click(cx.listener(
-                move |s, _, w, cx| {
-                    s.ai().configure(i, w, cx);
-                    cx.notify();
-                },
-            )));
+        let openai = matches!(a.editing, OPENAI_API | CHATGPT);
+        for i in [NEXUS, OPENAI_API, 2, 3, 4, 5, 6] {
+            let (name, active, target) = if i == OPENAI_API {
+                ("OpenAI", openai, a.config.openai_method())
+            } else {
+                (SERVICES[i].0, i == a.editing, i)
+            };
+            choices =
+                choices.child(pill(name, active).on_click(cx.listener(move |s, _, w, cx| {
+                    if !active {
+                        s.ai().configure(target, w, cx);
+                        cx.notify();
+                    }
+                })));
         }
         let mut fields = stack().w_full().child(choices);
+        if openai && cfg!(any(target_os = "linux", target_os = "macos")) {
+            let mut methods =
+                line().child(div().text_xs().text_color(ink::muted()).child("连接方式"));
+            for (i, label) in [(CHATGPT, "浏览器授权"), (OPENAI_API, "API Key")] {
+                methods = methods.child(pill(label, a.editing == i).on_click(cx.listener(
+                    move |s, _, w, cx| {
+                        if s.ai().editing != i {
+                            s.ai().configure(i, w, cx);
+                            cx.notify();
+                        }
+                    },
+                )));
+            }
+            fields = fields.child(methods.flex_shrink_0());
+        }
         if a.editing == NEXUS {
             let original =
                 a.base.read(cx).value().trim().trim_end_matches('/') == SERVICES[NEXUS].1;
@@ -66,6 +84,8 @@ impl Editor {
             fields = fields
                 .child(if a.editing == 2 {
                     "Claude Messages · Base URL"
+                } else if a.editing == OPENAI_API {
+                    "OpenAI API · Base URL"
                 } else {
                     "OpenAI 兼容 · Base URL"
                 })

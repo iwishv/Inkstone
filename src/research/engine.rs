@@ -42,6 +42,7 @@ struct Glyph {
     ch: char,
 }
 pub(super) struct Page {
+    pub extractable: bool,
     pub number: usize,
     pub width: f32,
     pub height: f32,
@@ -119,15 +120,17 @@ pub(crate) fn raster(bytes: Vec<u8>) -> Result<image::RgbaImage> {
         .load_pdf_from_byte_vec(bytes, None)
         .map_err(error)?;
     let p = doc.pages().get(0).map_err(error)?;
-    let w = (p.width().value * 2.).ceil() as i32;
-    let h = (p.height().value * 2.).ceil() as i32;
+    let scale = crate::latex::RASTER_SCALE;
+    let w = (p.width().value * scale).ceil() as i32;
+    let h = (p.height().value * scale).ceil() as i32;
     if w <= 0 || h <= 0 || w > 8192 || h > 4096 || w * h > 12_000_000 {
         return Err("公式图像过大".into());
     }
     pixels(
         &p,
         &PdfRenderConfig::new()
-            .set_fixed_size(w, h)
+            // Fixed dimensions alone leave the page transform at 1x.
+            .scale_page_by_factor(scale)
             .set_clear_color(PdfColor::new(0, 0, 0, 0))
             .render_form_data(false),
     )
@@ -158,13 +161,12 @@ impl Document {
             .render_form_data(false);
         let bitmap = pixels(&page, &config)?;
         let mut glyphs = vec![];
-        if self
+        let extractable = self
             .0
             .permissions()
             .can_extract_text_and_graphics()
-            .unwrap_or(false)
-            && let Ok(text) = page.text()
-        {
+            .unwrap_or(false);
+        if extractable && let Ok(text) = page.text() {
             for c in text.chars().iter().take(50000) {
                 let Some(ch) = c.unicode_char() else { continue };
                 let b = c
@@ -194,6 +196,7 @@ impl Document {
             .take(100)
             .collect();
         Ok(Page {
+            extractable,
             number,
             notes,
             width: bitmap.width() as f32,
@@ -327,6 +330,8 @@ mod tests {
         assert!(pixels.pixels().any(|p| p[3] > 0));
         let mut doc = Document::open(file).unwrap();
         let p = doc.page(1).unwrap();
+        #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
+        crate::research::portable::check_crop(&p);
         let region = (0, 5);
         assert_eq!(p.selected(Some(region)), "Inksto");
         assert!(p.width > 0. && p.height > 0. && p.image.as_bytes(0).is_some());

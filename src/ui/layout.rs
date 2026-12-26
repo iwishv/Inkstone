@@ -1,6 +1,7 @@
 use super::*;
 
 use super::preview::table;
+use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare_layout(window);
@@ -349,25 +350,41 @@ impl Render for Editor {
                                 d.flex_col()
                             })
                             .child(
+                                // The thumb stays attached to the pane, outside its scrolling content.
                                 div()
-                                    .id("sheet")
-                                    .min_h_0()
-                                    .on_drop(cx.listener(|s, t: &tabs::DragTab, w, cx| {
-                                        let pos = w.mouse_position();
-                                        let below = pos.y > w.viewport_size().height * 0.72;
-                                        s.open_split(Some(t.0), usize::from(below), w, cx);
-                                    }))
-                                    .bg(prefs.margin_color())
-                                    .on_drop(cx.listener(Self::drop_images))
-                                    .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(ink::active()))
+                                    .relative()
                                     .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .min_w_0()
                                     .flex_1()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.sheet)
-                                    .child(page),
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .child(
+                                        div()
+                                            .id("sheet")
+                                            .min_h_0()
+                                            .on_drop(cx.listener(|s, t: &tabs::DragTab, w, cx| {
+                                                let pos = w.mouse_position();
+                                                let below = pos.y > w.viewport_size().height * 0.72;
+                                                s.open_split(Some(t.0), usize::from(below), w, cx);
+                                            }))
+                                            .bg(prefs.margin_color())
+                                            .on_drop(cx.listener(Self::drop_images))
+                                            .drag_over::<ExternalPaths>(|d, _, _, _| {
+                                                d.bg(ink::active())
+                                            })
+                                            .flex()
+                                            .flex_col()
+                                            .items_center()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .overflow_y_scroll()
+                                            .track_scroll(&self.sheet)
+                                            .child(page),
+                                    )
+                                    .child(
+                                        Scrollbar::vertical(&self.sheet)
+                                            .id("sheet-scrollbar")
+                                            .scrollbar_show(ScrollbarShow::Always),
+                                    ),
                             )
                             .when_some(self.split.as_ref(), |d, p| {
                                 d.child(

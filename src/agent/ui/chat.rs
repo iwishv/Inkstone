@@ -16,6 +16,9 @@ impl Editor {
             .chain((0..SERVICES.len()).filter(|&i| i != a.config.provider))
         {
             let p = &a.config.profiles[i];
+            if matches!(i, OPENAI_API | CHATGPT) && i != a.config.openai_method() {
+                continue;
+            }
             if p.models.is_empty() {
                 continue;
             }
@@ -365,7 +368,10 @@ impl Editor {
                 .on_click(cx.listener(move |s, _, _, cx| {
                     let a = s.ai();
                     a.menu = (!open).then_some(menu);
-                    if a.menu == Some(ChatMenu::Models) && !a.catalog_loaded {
+                    if a.menu == Some(ChatMenu::Models)
+                        && !a.catalog_loaded
+                        && a.config.openai_method() == CHATGPT
+                    {
                         a.refresh_catalog(cx);
                     }
                     cx.notify();
@@ -455,6 +461,12 @@ impl Editor {
             )));
         }
         stack()
+            .child(
+                button("剪贴板图片转 LaTeX").on_click(cx.listener(|s, _, w, cx| {
+                    s.ai().menu = None;
+                    s.clipboard_math(w, cx);
+                })),
+            )
             .child(
                 line()
                     .child(pill("Agent", a.scope == Scope::Agent).on_click(cx.listener(
