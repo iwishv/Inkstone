@@ -2997,6 +2997,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "rfd",
+ "ropey",
  "security-framework",
  "serde",
  "serde_json",

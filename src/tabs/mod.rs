@@ -1,6 +1,8 @@
 use super::*;
+mod actions;
 pub(super) mod split;
 mod strip;
+use actions::Closed;
 use std::mem::take;
 use std::{fs, path::Path};
 pub(crate) use strip::DragTab;
@@ -20,7 +22,8 @@ struct Tab {
     cursor: Option<usize>,
     scroll: f32,
 }
-type Location = (PathBuf, Option<usize>, f32);
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Location(PathBuf, Option<usize>, f32, #[serde(default)] bool);
 type Session = (Vec<Location>, Option<PathBuf>, Vec<PathBuf>, bool, bool);
 
 fn settings() -> Option<PathBuf> {
@@ -50,7 +53,9 @@ impl Tab {
 #[derive(Default)]
 pub(super) struct Tabs {
     parked: Vec<Tab>,
-    index: usize,
+    pub(crate) index: usize,
+    pinned: usize,
+    closed: std::collections::VecDeque<Closed>,
     pub(super) recent: Vec<PathBuf>,
     pub recent_view: bool,
     pub stats: Option<Statistics>,
@@ -112,11 +117,15 @@ impl Tabs {
         self.recent.truncate(20);
     }
     pub fn forget(&mut self, p: &Path) {
+        self.closed.retain(|c| !c.path.starts_with(p));
         self.recent.retain(|a| !a.starts_with(p));
     }
     pub fn rename(&mut self, f: impl Fn(&PathBuf) -> PathBuf) {
         for t in &mut self.parked {
             t.path = t.path.as_ref().map(&f);
+        }
+        for c in &mut self.closed {
+            c.path = f(&c.path);
         }
         for p in &mut self.recent {
             *p = f(p);
@@ -235,11 +244,13 @@ impl Editor {
                 };
             }
         }
+        // Incremental parsing is only valid within a single document.
+        self.tools.jump = None;
+        self.doc = t.text;
+        self.blocks = blocks(&self.doc);
         if let Some(pos) = t.cursor {
-            self.restore_doc(t.text, pos, w, cx);
+            self.restore_caret(pos, w, cx);
         } else {
-            self.doc = t.text;
-            self.blocks = blocks(&self.doc);
             if self.dirty {
                 self.track_changes(true, cx);
             }
@@ -258,17 +269,17 @@ impl Editor {
             self.activate(i, w, cx);
         }
     }
-    fn close_at(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_at(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         if self.pending || i > self.tabs.parked.len() {
             return;
         }
+        if i < self.tabs.pinned {
+            self.message = "标签已固定，请先取消固定".into();
+            cx.notify();
+            return;
+        }
         if i != self.tabs.index {
-            let n = i - usize::from(i > self.tabs.index);
-            if !self.tabs.parked[n].dirty {
-                self.tabs.parked.remove(n);
-                if i < self.tabs.index {
-                    self.tabs.index -= 1;
-                }
+            if self.tabs.close_parked(i) {
                 self.persist(cx);
                 cx.notify();
                 return;
@@ -348,10 +359,20 @@ impl Editor {
     }
     pub(super) fn complete_exit(&mut self, exit: Exit, w: &mut Window, cx: &mut Context<Self>) {
         if matches!(exit, Exit::Tab) {
-            if self.tabs.parked.is_empty() {
+            if let Some(p) = self.path.clone() {
+                self.tabs.remember_closed(
+                    p,
+                    self.caret(cx),
+                    self.sheet.offset().y.into(),
+                    self.tabs.index,
+                );
+            }
+            let empty = self.tabs.parked.is_empty();
+            if empty {
                 self.tabs.parked.push(Tab::default());
             }
             self.activate(self.tabs.index.min(self.tabs.parked.len() - 1), w, cx);
+            self.tabs.welcome = empty;
             self.persist(cx);
             return;
         }
@@ -376,12 +397,22 @@ impl Editor {
         for i in 0..=self.tabs.parked.len() {
             if i == self.tabs.index {
                 if let Some(p) = &self.path {
-                    files.push((p.clone(), self.caret(cx), self.sheet.offset().y.into()));
+                    files.push(Location(
+                        p.clone(),
+                        self.caret(cx),
+                        self.sheet.offset().y.into(),
+                        i < self.tabs.pinned,
+                    ));
                 }
             } else {
                 let t = &self.tabs.parked[i - usize::from(i > self.tabs.index)];
                 if let Some(p) = &t.path {
-                    files.push((p.clone(), t.cursor, t.scroll));
+                    files.push(Location(
+                        p.clone(),
+                        t.cursor,
+                        t.scroll,
+                        i < self.tabs.pinned,
+                    ));
                 }
             }
         }
@@ -419,7 +450,7 @@ impl Editor {
         self.visible = visible;
         self.tools.outline = outline;
         let mut index = 0;
-        for (p, cursor, scroll) in files {
+        for Location(p, cursor, scroll, pinned) in files {
             if !workspace::note(&p) || self.tabs.parked.iter().any(|t| t.path.as_ref() == Some(&p))
             {
                 continue;
@@ -427,6 +458,9 @@ impl Editor {
             if let Ok(mut t) = Tab::read(p) {
                 if active == t.path {
                     index = self.tabs.parked.len();
+                }
+                if pinned && self.tabs.pinned == self.tabs.parked.len() {
+                    self.tabs.pinned += 1;
                 }
                 t.cursor = cursor;
                 t.scroll = scroll;
@@ -558,6 +592,12 @@ fn counts(src: &str) -> (usize, usize) {
 mod tests {
     use super::{Tab, Tabs, counts};
     #[test]
+    fn old_sessions_are_unpinned() {
+        let s: super::Session =
+            serde_json::from_str(r#"[[["a.md",3,-7.0]],"a.md",[],true,false]"#).unwrap();
+        assert!(!s.0[0].3);
+    }
+    #[test]
     fn mixed_counts() {
         assert_eq!(
             counts("# 中文 ABC, don't [Test](https://example.org) $x$"),
@@ -617,6 +657,10 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 "cmd-shift-r",
                 "",
                 "",
+                "cmd-w",
+                "",
+                "cmd-shift-t",
+                "",
             ]
             .iter()
             .enumerate()
@@ -673,9 +717,44 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             assert_eq!(s.path.as_ref(), Some(&b));
                             s.switch(0, w, cx);
                         }
-                        _ => {
+                        11 => {
+                            s.pin_tab(0, cx);
+                            let session = serde_json::from_str(
+                                &serde_json::to_string(&s.session(cx)).unwrap(),
+                            )
+                            .unwrap();
+                            s.tabs = Tabs::default();
+                            s.restore_session(session, w, cx);
+                            assert_eq!(s.tabs.pinned, 1);
                             assert_eq!(s.caret(cx), Some(3));
                             assert!(s.sheet.offset().y < px(-100.));
+                        }
+                        12 => {
+                            assert_eq!(s.path.as_ref(), Some(&a));
+                            assert_eq!(s.tabs.parked.len(), 1);
+                            s.new_tab(w, cx);
+                            s.replace_text_in_range(None, "草稿", w, cx);
+                            s.close_others(s.tabs.index, w, cx);
+                            assert_eq!(s.snapshot(cx), "草稿");
+                            assert_eq!(s.tabs.parked.len(), 1);
+                            assert_eq!(s.tabs.parked[0].path.as_ref(), Some(&a));
+                        }
+                        13 => {
+                            fs::write(&b, "外部更新").unwrap();
+                        }
+                        14 => {
+                            assert_eq!(s.path.as_ref(), Some(&b));
+                            assert_eq!(s.snapshot(cx), "外部更新");
+                            assert_eq!(s.tabs.index, 1);
+                            s.close_others(1, w, cx);
+                            assert_eq!(s.tabs.parked.len(), 2);
+                            assert!(s.tabs.has_dirty());
+                            s.pin_tab(0, cx);
+                            assert_eq!(s.tabs.pinned, 0);
+                        }
+                        _ => {
+                            s.switch(2, w, cx);
+                            assert_eq!(s.snapshot(cx), "草稿");
                         }
                     })
                 })

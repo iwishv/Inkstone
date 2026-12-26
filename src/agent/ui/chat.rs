@@ -495,9 +495,13 @@ impl Editor {
                     .on_click(cx.listener(|s, _, w, cx| s.submit_prompt(w, cx))),
             );
         #[cfg(feature = "layout-test")]
-        let footer = footer.on_children_prepainted(|items, _, _| {
+        let owner = cx.entity();
+        #[cfg(feature = "layout-test")]
+        let footer = footer.on_children_prepainted(move |items, w, cx| {
             assert!(items[0].size.width > px(36.));
-            assert!(items[2].right() - items[0].left() <= px(314.));
+            assert!(
+                items[2].right() - items[0].left() <= px(owner.read(cx).geometry(w).right - 24.)
+            );
         });
         panel.child(Self::prompt_box(a, px(100.), cx)).child(footer)
     }

@@ -265,7 +265,7 @@ impl Editor {
                     if result.is_none() {
                         s.message = "部分公式无法编译，已使用简化显示".into();
                     }
-                    const LIMIT: usize = 96 * 1024 * 1024;
+                    use crate::editor::cache::FORMULAS as LIMIT;
                     let incoming = result.as_ref().map_or(0, latex::Picture::bytes);
                     let fits = |s: &Editor| {
                         s.math_cache

@@ -1,8 +1,10 @@
 use crate::*;
+pub(crate) mod context;
 pub(crate) mod icons;
 pub(crate) mod ink;
 mod layout;
 pub(crate) mod library;
+pub(crate) mod panels;
 mod preview;
 pub(crate) mod sidebar;
 pub(crate) use preview::styled;

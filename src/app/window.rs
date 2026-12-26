@@ -36,6 +36,18 @@ pub(super) fn open_editor(cx: &mut App) {
                 tabs::split::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_PANELS_TEST").is_some() {
+                ui::panels::smoke(editor.clone(), window, cx);
+            }
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_WRITING_TEST").is_some() {
+                crate::editor::writing::writing_smoke(editor.clone(), window, cx);
+            }
+            #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_CONTEXT_TEST").is_some() {
+                ui::context::smoke(editor.clone(), window, cx);
+            }
+            #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_NAV_TEST").is_some() {
                 navigator::smoke(editor.clone(), window, cx);
             }

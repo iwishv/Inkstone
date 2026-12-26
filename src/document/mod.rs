@@ -66,6 +66,7 @@ pub struct Block {
     pub equation: Option<Vec<tex::Atom>>,
     pub centered: bool,
     pub rows: Vec<Vec<Range<usize>>>,
+    pub table_widths: std::cell::OnceCell<std::rc::Rc<std::cell::RefCell<Vec<f32>>>>,
     pub align: Vec<pulldown_cmark::Alignment>,
     pub spans: Vec<(Range<usize>, bool, bool)>,
 }

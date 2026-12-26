@@ -55,7 +55,7 @@ fn delta<'a>(old: &'a str, new: &'a str) -> (&'a str, &'a str) {
 }
 
 impl Editor {
-    pub(crate) fn ai_panel(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn ai_panel(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();
         let busy = a.running.is_some();
         let head = line()
@@ -107,7 +107,9 @@ impl Editor {
             self.ai_chat(cx)
         };
         stack()
-            .w(px(338.))
+            .w(px(width))
+            .min_w_0()
+            .overflow_hidden()
             .h_full()
             .flex_shrink_0()
             .bg(ink::sidebar())

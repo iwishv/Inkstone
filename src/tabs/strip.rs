@@ -1,6 +1,9 @@
 use super::*;
 
-use gpui_component::InteractiveElementExt;
+use gpui_component::{
+    InteractiveElementExt,
+    menu::{ContextMenuExt, PopupMenuItem},
+};
 impl Editor {
     pub(crate) fn tab_strip(&self, cx: &mut Context<Self>) -> Div {
         let mut list = div()
@@ -12,6 +15,8 @@ impl Editor {
             .overflow_x_scroll()
             .track_scroll(&self.tabs.strip);
         for i in 0..=self.tabs.parked.len() {
+            let pinned = i < self.tabs.pinned;
+            let weak = cx.weak_entity();
             let current = i == self.tabs.index;
             let (path, dirty) = if current {
                 (&self.path, self.dirty)
@@ -70,8 +75,9 @@ impl Editor {
                         }
                     }))
                     .on_drop(cx.listener(move |s, t: &DragTab, _, cx| {
-                        if !s.pending {
+                        if !s.pending && (t.0 < s.tabs.pinned) == (i < s.tabs.pinned) {
                             s.tabs.reorder(t.0, i);
+                            s.persist(cx);
                             cx.notify();
                         }
                     }))
@@ -86,16 +92,46 @@ impl Editor {
                                 cx.listener(move |s, _, w, cx| s.switch(i, w, cx)),
                             ),
                     )
-                    .child(
-                        div()
-                            .id(("close", i))
-                            .flex_shrink_0()
-                            .rounded_sm()
-                            .px_1()
-                            .hover(|d| d.bg(ink::hover()).text_color(ink::danger()))
-                            .child("×")
-                            .on_click(cx.listener(move |s, _, w, cx| s.close_at(i, w, cx))),
-                    ),
+                    .when(pinned, |d| {
+                        d.child(div().text_xs().text_color(ink::accent()).child("📌"))
+                    })
+                    .when(!pinned, |d| {
+                        d.child(
+                            div()
+                                .id(("close", i))
+                                .flex_shrink_0()
+                                .rounded_sm()
+                                .px_1()
+                                .hover(|d| d.bg(ink::hover()).text_color(ink::danger()))
+                                .child("×")
+                                .on_click(cx.listener(move |s, _, w, cx| s.close_at(i, w, cx))),
+                        )
+                    })
+                    .context_menu(move |mut menu, _, _| {
+                        for (action, title) in [
+                            (
+                                0,
+                                if pinned {
+                                    "取消固定标签"
+                                } else {
+                                    "固定标签"
+                                },
+                            ),
+                            (1, "关闭其他标签"),
+                            (2, "重新打开关闭的标签"),
+                        ] {
+                            let weak = weak.clone();
+                            menu =
+                                menu.item(PopupMenuItem::new(title).on_click(move |_, w, cx| {
+                                    let _ = weak.update(cx, |s, cx| match action {
+                                        0 => s.pin_tab(i, cx),
+                                        1 => s.close_others(i, w, cx),
+                                        _ => s.reopen_tab(w, cx),
+                                    });
+                                }));
+                        }
+                        menu
+                    }),
             );
         }
         div()

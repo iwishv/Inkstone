@@ -337,7 +337,10 @@ impl Editor {
                                     let bounds = s.sheet.bounds();
                                     let y = frame.point(cursor).y;
                                     let dy = if s.tools.writing.typewriter {
-                                        bounds.top() + (bounds.size.height - height) / 2. - y
+                                        bounds.top()
+                                            + (bounds.size.height - height)
+                                                * (s.settings.values.line_position as f32 / 100.)
+                                            - y
                                     } else if y < bounds.top() {
                                         bounds.top() - y + px(12.)
                                     } else if y + height > bounds.bottom() {
@@ -345,7 +348,10 @@ impl Editor {
                                     } else {
                                         px(0.)
                                     };
-                                    if dy != px(0.) && bounds.size.height > height {
+                                    if dy.abs() > px(0.75)
+                                        && bounds.size.height > height
+                                        && !s.live.as_ref().is_some_and(|l| l.drag)
+                                    {
                                         s.ease_to(s.sheet.offset().y + dy, w, cx);
                                         cx.notify();
                                     }

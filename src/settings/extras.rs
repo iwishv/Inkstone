@@ -82,11 +82,13 @@ impl Editor {
         };
         match tool {
             Theme => {
-                let values = ink::custom().unwrap_or(if ink::dark() {
-                    [0x191d20, 0xe5eae7, 0x8cdcc1]
-                } else {
-                    [0xfcfcfa, 0x23332f, 0x14644f]
-                });
+                let values = self.settings.values.palettes[usize::from(ink::dark())].unwrap_or(
+                    if ink::dark() {
+                        [0x191d20, 0xe5eae7, 0x8cdcc1]
+                    } else {
+                        [0xfcfcfa, 0x23332f, 0x14644f]
+                    },
+                );
                 for v in values {
                     input("#RRGGBB", format!("#{v:06X}"), false);
                 }
@@ -183,6 +185,7 @@ impl Editor {
                     let values = std::array::from_fn(|i| e.value(i, cx));
                     match palette(values, ink::dark()) {
                         Ok(p) => {
+                            s.settings.values.custom_enabled = true;
                             s.settings.values.palettes[usize::from(ink::dark())] = Some(p);
                             s.layout_cache.invalidate_from(0);
                             s.apply_settings(w, cx);

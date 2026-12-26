@@ -1,4 +1,5 @@
 use super::*;
+mod commands;
 mod graph;
 mod index;
 use index::{Index, catalog, links, score};
@@ -15,13 +16,16 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..18 {
+            for i in 0..23 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(400))
                     .await;
                 cx.update(|w, cx| {
                     if let Some(key) = match i {
                         0 => Some("cmd-p"),
+                        18 => Some("cmd-shift-p"),
+                        20 => Some("enter"),
+                        22 => Some("escape"),
                         2 => Some("down"),
                         3 => Some("escape"),
                         6 | 9 => Some("enter"),
@@ -73,6 +77,13 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 s.restore_doc("[[乙]]".into(), 0, w, cx);
                                 assert!(s.follow_wiki("[[乙]]", 2, w, cx));
                             }
+                            19 => {
+                                assert!(s.nav.mode == Some(Mode::Commands));
+                                s.nav
+                                    .input
+                                    .update(cx, |v, cx| v.set_value("quick open", w, cx));
+                            }
+                            21 => assert!(s.nav.mode == Some(Mode::Open)),
                             17 => assert_eq!(s.path.as_ref(), Some(&base.join("乙.md"))),
                             _ => {}
                         }
@@ -89,6 +100,7 @@ use std::{collections::HashMap, fs, path::Path};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode {
+    Commands,
     Graph,
     Cite,
     Doi,
@@ -189,7 +201,14 @@ impl Navigator {
             .items
             .iter()
             .enumerate()
-            .filter_map(|(i, c)| score(&c.caption, &q).map(|n| (n, i)))
+            .filter_map(|(i, c)| {
+                (if self.mode == Some(Mode::Commands) {
+                    commands::rank(i, &q)
+                } else {
+                    score(&c.caption, &q)
+                })
+                .map(|n| (n, i))
+            })
             .collect();
         ranked.sort_unstable();
         if self.mode == Some(Mode::Graph) {
@@ -234,6 +253,11 @@ impl Editor {
         });
         self.nav.selected = 0;
         cx.notify();
+        if mode == Mode::Commands {
+            self.nav.items = commands::items();
+            self.nav.filter(cx);
+            return;
+        }
         if mode == Mode::Doi {
             self.nav.items.push(Choice {
                 caption: "输入 DOI 后按回车查询 Crossref".into(),
@@ -351,6 +375,13 @@ impl Editor {
     }
     fn choose_nav(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         let Some(mode) = self.nav.mode else { return };
+        if mode == Mode::Commands {
+            if let Some(&id) = self.nav.shown.get(index) {
+                self.close_nav(w, cx);
+                w.dispatch_action(commands::action(id), cx);
+            }
+            return;
+        }
         let Some(item) = self
             .nav
             .shown
@@ -460,6 +491,7 @@ impl Editor {
         let n = &self.nav;
         let title = match n.mode.unwrap() {
             Mode::Graph => return self.graph_view(w, cx),
+            Mode::Commands => "命令面板",
             Mode::Open => "快速打开",
             Mode::Cite => "插入文献引用",
             Mode::Doi => "通过 DOI 导入文献",

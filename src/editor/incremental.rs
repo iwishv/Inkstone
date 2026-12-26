@@ -73,6 +73,56 @@ fn patch(old: &str, next: &str, parsed: &mut [Block], first: usize) -> bool {
     true
 }
 
+// Split or join plain paragraphs, keeping both surrounding boundaries
+// intact. Refuse ambiguous Markdown (including indents and definitions).
+fn patch_pair(old: &str, next: &str, parsed: &mut Vec<Block>, first: usize) -> Option<usize> {
+    let i = parsed.partition_point(|b| b.source.end < first);
+    let start = parsed.get(i)?.source.start;
+    if start > first || (start != 0 && !old[..start].ends_with("\n\n")) {
+        return None;
+    }
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.trim() == s
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || " ，。！？、".contains(c))
+    };
+    for count in 1..=2 {
+        let group = parsed.get(i..i + count)?;
+        let end = group.last()?.source.end;
+        let Some(new_end) = end.checked_add_signed(next.len() as isize - old.len() as isize) else {
+            continue;
+        };
+        if first > new_end || next.get(new_end..) != Some(&old[end..]) {
+            continue;
+        }
+        if end != old.len() && !old[end..].starts_with("\n\n") {
+            return None;
+        }
+        let src = next.get(start..new_end)?;
+        let valid = |s: &str, n: usize| s.split("\n\n").count() == n && s.split("\n\n").all(plain);
+        if group.iter().any(|b| b.inline.is_none())
+            || !valid(&old[start..end], count)
+            || !valid(src, 3 - count)
+        {
+            continue;
+        }
+        let mut fresh = blocks(src);
+        if fresh.len() != 3 - count || fresh.iter().any(|b| b.inline.is_none()) {
+            return None;
+        }
+        for b in &mut fresh {
+            shift(b, start as isize);
+        }
+        for b in &mut parsed[i + count..] {
+            shift(b, new_end as isize - end as isize);
+        }
+        parsed.splice(i..i + count, fresh);
+        return Some(i);
+    }
+    None
+}
+
 impl Editor {
     pub(crate) fn update_document(&mut self, next: String) {
         if self.doc == next {
@@ -80,18 +130,22 @@ impl Editor {
         }
         let first = common_prefix(&self.doc, &next);
         if !patch(&self.doc, &next, &mut self.blocks, first) {
-            let parsed = blocks(&next);
-            // Only carry measurements across matching Markdown boundaries.
-            let unchanged = self
-                .blocks
-                .iter()
-                .zip(&parsed)
-                .take_while(|(a, b)| {
-                    a.source.end <= first && a.source == b.source && a.text == b.text
-                })
-                .count();
-            self.layout_cache.invalidate_from(unchanged);
-            self.blocks = parsed;
+            if let Some(i) = patch_pair(&self.doc, &next, &mut self.blocks, first) {
+                self.layout_cache.invalidate_from(i);
+            } else {
+                let parsed = blocks(&next);
+                // Only carry measurements across matching Markdown boundaries.
+                let unchanged = self
+                    .blocks
+                    .iter()
+                    .zip(&parsed)
+                    .take_while(|(a, b)| {
+                        a.source.end <= first && a.source == b.source && a.text == b.text
+                    })
+                    .count();
+                self.layout_cache.invalidate_from(unchanged);
+                self.blocks = parsed;
+            }
         }
         self.doc = next;
         self.formulas.invalidate();
@@ -114,6 +168,19 @@ mod tests {
                 parsed.last().unwrap().inline.as_ref().unwrap()
             ));
             assert_eq!(format!("{parsed:?}"), format!("{:?}", blocks(&next)));
+        }
+    }
+    #[test]
+    fn split_join_matches_full_parse() {
+        let a = "# 标题\n\n段落正文\n\n末尾";
+        let b = "# 标题\n\n段落\n\n正文\n\n末尾";
+        for (old, next) in [(a, b), (b, a)] {
+            let mut parsed = blocks(old);
+            assert_eq!(
+                patch_pair(old, next, &mut parsed, common_prefix(old, next)),
+                Some(1)
+            );
+            assert_eq!(format!("{parsed:?}"), format!("{:?}", blocks(next)));
         }
     }
     #[test]
@@ -202,7 +269,9 @@ fn randomized_edit_history_and_incremental_parse() {
                 text
             };
             let full = blocks(&next);
-            if patch(&doc, &next, &mut parsed, common_prefix(&doc, &next)) {
+            if patch(&doc, &next, &mut parsed, common_prefix(&doc, &next))
+                || patch_pair(&doc, &next, &mut parsed, common_prefix(&doc, &next)).is_some()
+            {
                 hits += 1;
                 assert_eq!(
                     format!("{parsed:?}"),

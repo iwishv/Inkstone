@@ -67,16 +67,29 @@ impl Layout {
         build: impl FnOnce() -> (SharedString, Vec<TextRun>),
     ) -> StyledText {
         let mut cache = self.text.borrow_mut();
-        let entry = cache.entry(i).or_insert_with(|| {
-            let (label, runs) = build();
-            CachedText {
-                view: view.clone(),
-                dark: ink::dark(),
-                label,
-                runs,
-            }
-        });
-        StyledText::new(entry.label.clone()).with_runs(entry.runs.clone())
+        if let Some(entry) = cache.get(&i) {
+            return StyledText::new(entry.label.clone()).with_runs(entry.runs.clone());
+        }
+        let (label, runs) = build();
+        let bytes = |label: &SharedString, runs: &Vec<TextRun>| {
+            label.len() + runs.capacity() * std::mem::size_of::<TextRun>()
+        };
+        let used = cache
+            .values()
+            .map(|e| bytes(&e.label, &e.runs))
+            .sum::<usize>();
+        if used + bytes(&label, &runs) <= super::cache::LAYOUT {
+            cache.insert(
+                i,
+                CachedText {
+                    view: view.clone(),
+                    dark: ink::dark(),
+                    label: label.clone(),
+                    runs: runs.clone(),
+                },
+            );
+        }
+        StyledText::new(label).with_runs(runs)
     }
     fn rebuild(&mut self, first: usize) {
         for i in first..self.heights.len() {
@@ -122,28 +135,8 @@ impl Layout {
 impl Editor {
     pub(crate) fn prepare_layout(&mut self, w: &Window) {
         let prefs = &self.settings.values;
-        let focused = self.tools.writing.focus;
-        let sidebar = !focused
-            && self.visible
-            && (!self.show_ai_sidebar() || w.viewport_size().width >= px(990.));
-        let width = (w.viewport_size().width
-            - if !focused && self.reader.is_some() {
-                w.viewport_size().width * 0.45
-            } else {
-                px(0.)
-            }
-            - px(if sidebar { 248. } else { 0. })
-            - px(if !focused && self.show_ai_sidebar() {
-                338.
-            } else {
-                0.
-            }))
-        .max(px(1.));
-        let width = if !focused && self.split.as_ref().is_some_and(|p| !p.below) {
-            width * 0.5
-        } else {
-            width
-        };
+        let geometry = self.geometry(w);
+        let width = px(geometry.page_width);
         let width = if self.embedded && self.sheet.bounds().size.width > px(0.) {
             self.sheet.bounds().size.width
         } else {
@@ -153,7 +146,8 @@ impl Editor {
         let n = if self.raw { 1 } else { self.blocks.len() };
         let cache = &mut self.layout_cache;
         let pad = if self.tools.writing.typewriter && !self.raw {
-            (f32::from(w.viewport_size().height) * 0.5 - 48.).max(32.)
+            let pos = prefs.line_position as f32 / 100.;
+            (f32::from(w.viewport_size().height) * pos.max(1. - pos)).max(32.)
         } else {
             32.
         };
@@ -223,12 +217,11 @@ impl Editor {
             cache.starts.resize(n + 1, 0.);
             cache.rebuild(first);
         }
-        let h = f32::from(w.viewport_size().height)
-            * if !focused && self.split.as_ref().is_some_and(|p| p.below) {
-                0.5
-            } else {
-                1.
-            };
+        let h = if geometry.split == Some(ui::panels::Edge::Vertical) {
+            f32::from(w.viewport_size().height) * geometry.ratio
+        } else {
+            f32::from(w.viewport_size().height)
+        };
         // The refresh check in prepaint must use this same split-pane height.
         cache.viewport_height = h;
         let mut y = -f32::from(self.sheet.offset().y) - pad;
@@ -394,6 +387,51 @@ mod tests {
         assert_eq!(c.rows(), vec![0, 3]);
     }
     #[test]
+    #[ignore = "manual timings; run with --ignored --nocapture"]
+    fn long_document_benchmark() {
+        use crate::editor::{blocks, editing::pattern, history::History};
+        use std::time::Instant;
+        let doc = "论文 **段落** 中文与 emoji 😀 以及长文本查找\n\n".repeat(5000);
+        let t = Instant::now();
+        let parsed = blocks(&doc);
+        let open = t.elapsed();
+        let span = parsed[2500].source.clone();
+        let id = std::rc::Rc::new(());
+        let mut h = History::default();
+        let t = Instant::now();
+        h.observe_live(&doc, span.clone(), "测试", &id);
+        let first = t.elapsed();
+        let t = Instant::now();
+        for n in 0..200 {
+            h.observe_live(&doc, span.clone(), &format!("连续输入{n}"), &id);
+        }
+        let edits = t.elapsed();
+        let mut layout = Layout {
+            heights: vec![46.; parsed.len()],
+            starts: vec![0.; parsed.len() + 1],
+            gap: 12.,
+            ..Default::default()
+        };
+        layout.rebuild(0);
+        let t = Instant::now();
+        for i in 0..5000 {
+            std::hint::black_box(layout.visible(i as f32 * 58., 800.));
+        }
+        let scroll = t.elapsed();
+        let t = Instant::now();
+        assert_eq!(
+            pattern("长文本", false, true)
+                .unwrap()
+                .find_iter(&doc)
+                .count(),
+            5000
+        );
+        eprintln!(
+            "10k lines: parse={open:?} first_history={first:?} history_200={edits:?} visible_5000={scroll:?} search={:?}",
+            t.elapsed()
+        );
+    }
+    #[test]
     fn bounds_work_for_large_documents() {
         let mut c = Layout {
             heights: vec![46.; 10000],
@@ -464,7 +502,12 @@ impl Editor {
         if dy.abs() < px(1.) {
             offset.y = goal;
         } else {
-            offset.y += dy * 0.32;
+            let rate = if self.tools.writing.typewriter && dy.abs() < px(100.) {
+                0.23
+            } else {
+                0.32
+            };
+            offset.y += dy * rate;
             self.smooth = Some((offset.y, goal));
             cx.on_next_frame(w, Self::animate_scroll);
         }

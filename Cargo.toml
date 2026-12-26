@@ -8,6 +8,7 @@ layout-test = []
 portable-pdf = []
 
 [dependencies]
+ropey = "=2.0.0-beta.1"
 sysinfo = "0.31"
 html5ever = "0.27"
 markup5ever_rcdom = "0.3"

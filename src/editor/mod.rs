@@ -1,3 +1,4 @@
+pub(crate) mod cache;
 use crate::*;
 pub(crate) mod editing;
 mod files;

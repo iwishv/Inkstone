@@ -57,6 +57,12 @@ pub(crate) fn run() {
             }
         });
         cx.bind_keys([
+            KeyBinding::new("secondary-=", EnlargeText, None),
+            KeyBinding::new("secondary-shift-=", EnlargeText, None),
+            KeyBinding::new("secondary-+", EnlargeText, None),
+            KeyBinding::new("secondary-shift-+", EnlargeText, None),
+            KeyBinding::new("secondary--", ReduceText, None),
+            KeyBinding::new("secondary-0", ResetText, None),
             KeyBinding::new("secondary-q", Quit, None),
             KeyBinding::new("secondary-j", Assistant, None),
             KeyBinding::new("secondary-l", AskSelection, None),
@@ -68,6 +74,7 @@ pub(crate) fn run() {
             KeyBinding::new("tab", NextField, Some("InkstoneField")),
             KeyBinding::new("shift-tab", PrevField, Some("InkstoneField")),
             KeyBinding::new("secondary-w", CloseNote, None),
+            KeyBinding::new("secondary-shift-t", ReopenTab, None),
             KeyBinding::new("secondary-t", NewTab, None),
             KeyBinding::new("ctrl-tab", NextTab, None),
             KeyBinding::new("ctrl-shift-tab", PrevTab, None),
@@ -78,6 +85,7 @@ pub(crate) fn run() {
             KeyBinding::new("secondary-shift-b", Sidebar, None),
             KeyBinding::new("secondary-f", Find, None),
             KeyBinding::new("secondary-shift-f", FindFolder, None),
+            KeyBinding::new("secondary-shift-p", Commands, None),
             KeyBinding::new("secondary-p", QuickOpen, None),
             KeyBinding::new("secondary-shift-k", NoteLinks, None),
             KeyBinding::new("secondary-shift-h", Versions, None),
@@ -105,6 +113,9 @@ pub(crate) fn run() {
                     MenuItem::action("上下分屏", SplitBelow),
                     MenuItem::action("在独立窗口编辑", Detach),
                     MenuItem::action("新建标签", NewTab),
+                    MenuItem::action("固定 / 取消固定标签", PinTab),
+                    MenuItem::action("重新打开关闭的标签", ReopenTab),
+                    MenuItem::action("关闭其他标签", CloseOthers),
                     MenuItem::action("最近打开", Recent),
                     MenuItem::action("打开目录…", Folder),
                     MenuItem::action("保存", Save),
@@ -134,8 +145,21 @@ pub(crate) fn run() {
                 ],
             },
             Menu {
+                name: "视图".into(),
+                items: vec![
+                    MenuItem::action("沉浸写作", Immersive),
+                    MenuItem::action("段落聚焦", ParagraphFocus),
+                    MenuItem::action("打字机模式", Typewriter),
+                    MenuItem::separator(),
+                    MenuItem::action("放大正文", EnlargeText),
+                    MenuItem::action("缩小正文", ReduceText),
+                    MenuItem::action("恢复实际大小", ResetText),
+                ],
+            },
+            Menu {
                 name: "编辑".into(),
                 items: vec![
+                    MenuItem::action("命令面板…", Commands),
                     MenuItem::action("查找", Find),
                     MenuItem::action("目录搜索与替换", FindFolder),
                     MenuItem::action("快速打开", QuickOpen),

@@ -6,6 +6,7 @@ mod plugins;
 pub(crate) use monitor::{first_frame, start_clock};
 mod panel;
 pub(crate) mod shortcuts;
+mod writing;
 use super::*;
 use gpui_component::theme::{Theme, ThemeMode};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,8 @@ enum Paper {
     Ivory,
     Mist,
     Classic,
+    White,
+    Night,
 }
 impl Paper {
     fn color(self) -> Rgba {
@@ -48,6 +51,8 @@ impl Paper {
             Self::Ivory => ink::pair(0xfffcf4, 0x21201e),
             Self::Mist => ink::pair(0xf2f8f4, 0x192522),
             Self::Classic => ink::paper(),
+            Self::White => rgb(0xffffff),
+            Self::Night => rgb(0x191d20),
         }
     }
 }
@@ -58,6 +63,11 @@ pub(super) struct Values {
     disabled: Vec<String>,
     mode: Mode,
     paper: Paper,
+    pub zoom: i32,
+    pub dim: i32,
+    pub line_position: i32,
+    pub paragraph_focus: bool,
+    custom_enabled: bool,
     pub fonts: [String; 3],
     metrics: [i32; 4],
     pub toolbar: bool,
@@ -71,6 +81,11 @@ impl Default for Values {
             disabled: vec![],
             mode: Mode::System,
             paper: Paper::default(),
+            zoom: 100,
+            dim: 52,
+            line_position: 50,
+            paragraph_focus: false,
+            custom_enabled: true,
             fonts: if cfg!(windows) {
                 ["Microsoft YaHei UI", "Segoe UI", "Consolas"]
             } else if cfg!(target_os = "linux") {
@@ -109,16 +124,19 @@ impl Values {
         match self.paper {
             Paper::Ivory => ink::pair(0xf5f2e7, 0x2b2a25),
             Paper::Mist => ink::pair(0xe6f1ea, 0x22332d),
-            Paper::Classic => ink::current(),
+            Paper::Classic | Paper::White | Paper::Night => ink::current(),
         }
     }
     pub fn show_marker(&self) -> bool {
         self.paper != Paper::Classic
     }
     pub fn same_layout(&self, other: &Self) -> bool {
-        self.metrics == other.metrics && self.fonts == other.fonts
+        self.zoom == other.zoom && self.metrics == other.metrics && self.fonts == other.fonts
     }
     fn clamp_metrics(&mut self) {
+        self.zoom = self.zoom.clamp(60, 200);
+        self.dim = self.dim.clamp(10, 85);
+        self.line_position = self.line_position.clamp(35, 65);
         for (i, (_, min, max, _)) in SCALES.iter().copied().enumerate() {
             self.metrics[i] = self.metrics[i].clamp(min, max);
         }
@@ -172,7 +190,7 @@ impl Values {
         self.metrics[2] as f32
     }
     pub fn size(&self) -> f32 {
-        self.metrics[0] as f32
+        self.metrics[0] as f32 * self.zoom as f32 / 100.
     }
     pub fn heading(&self, level: u8) -> f32 {
         (self.size()
@@ -291,6 +309,8 @@ impl Settings {
             .unwrap_or_default();
         // Keep saved choices until the picker actually needs the full catalogue.
         values.clamp_metrics();
+        let reset = shortcuts::chord(&Keystroke::parse("secondary-0").unwrap());
+        values.shortcuts.retain(|_, key| key != &reset);
         for (name, default) in values.fonts.iter_mut().zip(Values::default().fonts) {
             if name.trim().is_empty() || name.contains('\0') {
                 *name = default;
@@ -344,7 +364,11 @@ impl Settings {
     pub fn apply_theme(&self, w: &mut Window, cx: &mut App) {
         let mode = self.values.mode.resolve(w.appearance());
         ink::set_dark(mode.is_dark());
-        ink::set_custom(self.values.palettes[usize::from(mode.is_dark())]);
+        ink::set_custom(if self.values.custom_enabled {
+            self.values.palettes[usize::from(mode.is_dark())]
+        } else {
+            None
+        });
         Theme::change(mode, Some(w), cx);
         // Source mode and split editors use the multiline input's own scroll handle.
         Theme::global_mut(cx).scrollbar_show = gpui_component::scroll::ScrollbarShow::Always;
@@ -359,6 +383,23 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::{Mode, Paper, ThemeMode, Values, WindowAppearance};
+    #[test]
+    fn writing_preferences_roundtrip() {
+        let mut v: Values = serde_json::from_str("{}").unwrap();
+        assert_eq!(v.zoom, 100);
+        let old = v.clone();
+        v.zoom = 150;
+        v.paragraph_focus = true;
+        v.dim = 999;
+        v.line_position = 5;
+        v.clamp_metrics();
+        assert_eq!((v.size(), v.dim, v.line_position), (25.5, 85, 35));
+        assert!(!v.same_layout(&old));
+        assert_eq!(
+            v,
+            serde_json::from_str(&serde_json::to_string(&v).unwrap()).unwrap()
+        );
+    }
     #[test]
     fn paper_preserves_existing_typography() {
         let mut old: Values =
@@ -451,7 +492,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             "cmd-1",
                             "cmd-7",
                             "cmd-2",
-                            "cmd-0",
+                            "cmd-shift-0",
                             "cmd-shift-8",
                             "cmd-shift-8",
                             "cmd-z",

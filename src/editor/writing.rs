@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(crate) struct Writing {
     pub focus: bool,
+    pub reveal: Option<Reveal>,
     pub typewriter: bool,
     pub folds: Folds,
 }
@@ -75,7 +76,7 @@ impl Editor {
             .w_full()
             .flex_shrink_0()
             .pb(px(self.settings.values.spacing()))
-            .child(body);
+            .child(self.context_body(i, body, cx));
         if self.raw || self.tools.open || self.tools.writing.focus {
             return row.into_any_element();
         }
@@ -154,4 +155,132 @@ mod tests {
         );
         assert_eq!(f.len(), 1);
     }
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Reveal {
+    Top,
+    Bottom,
+    Directory,
+    Assistant,
+}
+impl Writing {
+    pub(crate) fn edge(
+        &mut self,
+        pos: Point<Pixels>,
+        size: Size<Pixels>,
+        left: f32,
+        right: f32,
+    ) -> bool {
+        use Reveal::*;
+        let x = f32::from(pos.x);
+        let y = f32::from(pos.y);
+        let w = f32::from(size.width);
+        let h = f32::from(size.height);
+        let next = if y <= 10. {
+            Some(Top)
+        } else if y >= h - 10. {
+            Some(Bottom)
+        } else if x <= 9. {
+            Some(Directory)
+        } else if right > 0. && x >= w - 9. {
+            Some(Assistant)
+        } else {
+            self.reveal.filter(|edge| match edge {
+                Top => y < TITLE_HEIGHT + if cfg!(target_os = "macos") { 10. } else { 38. },
+                Bottom => y > h - 52.,
+                Directory => x < left + 10.,
+                Assistant => x > w - right - 10.,
+            })
+        };
+        let changed = self.reveal != next;
+        self.reveal = next;
+        changed
+    }
+}
+impl Editor {
+    pub(crate) fn immersive(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
+        self.tools.writing.focus = !self.tools.writing.focus;
+        self.tools.writing.reveal = None;
+        self.follow = true;
+        if self.live.is_some() || self.active.is_none() {
+            w.focus(&self.focus);
+        }
+        cx.notify();
+    }
+    pub(crate) fn typewriter(&mut self, cx: &mut Context<Self>) {
+        if self.raw {
+            self.message = "打字机模式请切换至即时编辑".into();
+        } else {
+            self.tools.writing.typewriter = !self.tools.writing.typewriter;
+            self.smooth = None;
+            self.follow = true;
+        }
+        cx.notify();
+    }
+}
+#[cfg(feature = "layout-test")]
+pub(crate) fn writing_smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
+    editor.update(cx, |s, cx| {
+        s.restore_doc("测试正文\n\n第二段".into(), 0, w, cx);
+        s.immersive(w, cx);
+        s.paragraph_focus(cx);
+        s.typewriter(cx);
+    });
+    w.to_async(cx)
+        .spawn(async move |cx| {
+            for (i, key) in ["cmd-=", "cmd--", "cmd-shift-=", "cmd-0", "escape", ""]
+                .iter()
+                .enumerate()
+            {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(440))
+                    .await;
+                cx.update(|w, cx| {
+                    if !key.is_empty() {
+                        w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                    }
+                    editor.update(cx, |s, cx| {
+                        eprintln!(
+                            "writing {i}: {}% {:?}",
+                            s.settings.values.zoom,
+                            s.sheet.bounds()
+                        );
+                        assert_eq!(s.settings.values.zoom, [110, 100, 110, 100, 100, 100][i]);
+                        assert_eq!(s.snapshot(cx), "测试正文\n\n第二段");
+                        assert_eq!(s.tools.writing.focus, i < 4);
+                        assert!(s.settings.values.paragraph_focus);
+                        if i < 4 {
+                            let size = w.viewport_size();
+                            assert_eq!(s.sheet.bounds().size, size);
+                            let pos = [
+                                point(px(130.), px(3.)),
+                                point(px(1.), px(160.)),
+                                point(px(140.), size.height - px(1.)),
+                                point(px(350.), px(240.)),
+                            ][i];
+                            s.tools.writing.edge(pos, size, 248., 0.);
+                            assert_eq!(
+                                s.tools.writing.reveal,
+                                [
+                                    Some(Reveal::Top),
+                                    Some(Reveal::Directory),
+                                    Some(Reveal::Bottom),
+                                    None
+                                ][i]
+                            );
+                            cx.notify();
+                        }
+                        if i == 5 {
+                            assert!(s.sheet.bounds().top() > px(0.));
+                        }
+                    });
+                })
+                .unwrap();
+            }
+            std::process::exit(0);
+        })
+        .detach();
 }

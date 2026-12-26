@@ -1,4 +1,6 @@
+use ropey::Rope;
 use std::collections::VecDeque;
+use std::{ops::Range, rc::Rc};
 
 use super::writing::Folds;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -35,7 +37,8 @@ struct Change {
 }
 #[derive(Default)]
 pub struct History {
-    baseline: Option<String>,
+    baseline: Option<Rope>,
+    live: Option<(Rc<()>, Range<usize>, usize)>,
     undo: VecDeque<Change>,
     redo: Vec<Change>,
 }
@@ -73,7 +76,73 @@ impl History {
         self.record(original, current, None)
     }
     pub(crate) fn record(&mut self, original: &str, current: &str, movement: Option<Move>) {
-        let old = self.baseline.as_deref().unwrap_or(original);
+        self.live = None;
+        if self
+            .baseline
+            .as_ref()
+            .map_or(original == current, |r| r == current)
+        {
+            return;
+        }
+        let previous = self.baseline.as_ref().map(ToString::to_string);
+        self.delta(
+            previous.as_deref().unwrap_or(original),
+            current,
+            0,
+            movement,
+        );
+        self.baseline = Some(Rope::from_str(current));
+    }
+
+    // Only the active span changes during a live session. Its length in
+    // the undo baseline can differ from its length in the parsed document.
+    pub(crate) fn observe_live(
+        &mut self,
+        original: &str,
+        range: Range<usize>,
+        body: &str,
+        session: &Rc<()>,
+    ) {
+        let start = range.start;
+        let len = match &self.live {
+            Some((id, span, len)) if Rc::ptr_eq(id, session) && *span == range => *len,
+            _ => {
+                if self.baseline.as_ref().is_some_and(|r| r != original) {
+                    self.observe(
+                        original,
+                        &[&original[..start], body, &original[range.end..]].concat(),
+                    );
+                    self.live = Some((session.clone(), range, body.len()));
+                    return;
+                }
+                if &original[range.clone()] == body {
+                    return;
+                }
+                range.len()
+            }
+        };
+        let rope = self
+            .baseline
+            .get_or_insert_with(|| Rope::from_str(original));
+        let previous = rope.slice(start..start + len);
+        if previous == body {
+            return;
+        }
+        let old = previous.to_string();
+        self.delta(&old, body, start, None);
+        let rope = self.baseline.as_mut().unwrap();
+        if let Some(change) = self.undo.back() {
+            rope.remove(change.at..change.at + change.before.len());
+            rope.insert(change.at, &change.after);
+        } else {
+            // A single edit larger than the undo budget was discarded.
+            rope.remove(start..start + len);
+            rope.insert(start, body);
+        }
+        self.live = Some((session.clone(), range, body.len()));
+    }
+
+    fn delta(&mut self, old: &str, current: &str, offset: usize, movement: Option<Move>) {
         if old == current {
             return;
         }
@@ -83,7 +152,7 @@ impl History {
         let tail = old.len() - old.ceil_char_boundary(old.len() - suffix);
         self.undo.push_back(Change {
             movement,
-            at,
+            at: offset + at,
             before: old[at..old.len() - tail].into(),
             after: current[at..current.len() - tail].into(),
         });
@@ -102,7 +171,6 @@ impl History {
             self.undo.drain(..self.undo.len() - keep);
         }
         self.redo.clear();
-        self.baseline = Some(current.to_owned());
     }
 
     #[cfg(test)]
@@ -115,7 +183,7 @@ impl History {
         current: &str,
         folds: &mut Folds,
     ) -> Option<(String, usize)> {
-        if self.baseline.as_deref() != Some(current) {
+        if self.baseline.as_ref()? != current {
             return None;
         }
         let change = if forward {
@@ -141,7 +209,8 @@ impl History {
         } else {
             self.redo.push(change);
         }
-        self.baseline = Some(result.clone());
+        self.live = None;
+        self.baseline = Some(Rope::from_str(&result));
         Some((result, pos))
     }
 }
@@ -149,6 +218,27 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_utf8_undo_and_switch() {
+        let mut h = History::default();
+        let id = Rc::new(());
+        let doc = "首\r\n\r\n原文\n\n尾";
+        let start = doc.find("原文").unwrap();
+        let span = start..start + "原文".len();
+        for body in ["😀", "改😀", "改😀", "新"] {
+            h.observe_live(doc, span.clone(), body, &id);
+        }
+        let edited = doc.replace("原文", "新");
+        h.observe(doc, &edited);
+        h.observe_live(&edited, 0..3, "开头", &Rc::new(()));
+        let mut current = edited.replace("首", "开头");
+        for expected in ["新", "改😀", "😀", "原文"] {
+            current = h.step(false, &current).unwrap().0;
+            assert_eq!(current, doc.replace("原文", expected));
+        }
+        assert!(h.step(false, &current).is_none());
+        assert_eq!(h.step(true, doc).unwrap().0, doc.replace("原文", "😀"));
+    }
     #[test]
     fn undo_across_chunk_boundaries() {
         for pos in [0, 1, 255, 256, 257, 1024] {

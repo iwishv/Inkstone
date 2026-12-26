@@ -108,6 +108,36 @@ pub(crate) fn styled(block: &Block, part: Range<usize>, prefs: &settings::Values
         block.code,
     )
 }
+fn measure_columns(text: &str, rows: &[Vec<std::ops::Range<usize>>], cols: usize) -> Vec<f32> {
+    let mut widths = vec![70f32; cols];
+    for row in rows {
+        for (width, r) in widths.iter_mut().zip(row) {
+            if *width >= 260. {
+                continue;
+            }
+            let mut size = 28;
+            for c in text[r.clone()].chars() {
+                size += if c.is_ascii() { 8 } else { 15 };
+                if size >= 260 {
+                    break;
+                }
+            }
+            *width = width.max(size.min(260) as f32);
+        }
+    }
+    widths
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn table_width_limits() {
+    let text = "123456中文中文".repeat(20);
+    assert_eq!(
+        measure_columns(&text, &[vec![0..6, 6..18, 0..text.len()]], 4),
+        vec![76., 88., 260., 70.]
+    );
+}
+
 pub(super) fn table(
     block: &Block,
     index: usize,
@@ -115,29 +145,49 @@ pub(super) fn table(
     prefs: &settings::Values,
 ) -> Div {
     use pulldown_cmark::Alignment;
-    let widths: Vec<_> = (0..block.align.len())
-        .map(|i| {
-            if let Some(w) = editor
-                .as_ref()
-                .and_then(|(s, _)| s.grid_state.widths.get(&(index, i)))
-            {
-                return *w;
+    let cols = block.align.len();
+    let measured = block.table_widths.get_or_init(|| {
+        use std::{cell::RefCell, rc::Rc};
+        if block.rows.len().saturating_mul(cols) >= 1024
+            && let Some((_, cx)) = editor.as_mut()
+        {
+            let initial =
+                measure_columns(&block.text, &block.rows[..block.rows.len().min(12)], cols);
+            let cache = Rc::new(RefCell::new(initial));
+            let target = Rc::downgrade(&cache);
+            let text = block.text.clone();
+            let rows = block.rows.clone();
+            let task = cx
+                .background_executor()
+                .spawn(async move { measure_columns(&text, &rows, cols) });
+            cx.spawn(async move |owner, cx| {
+                let widths = task.await;
+                // A reparse or tab switch drops the old block.
+                if let Some(cache) = target.upgrade()
+                    && *cache.borrow() != widths
+                {
+                    cache.replace(widths);
+                    let _ = owner.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+            cache
+        } else {
+            Rc::new(RefCell::new(measure_columns(
+                &block.text,
+                &block.rows,
+                cols,
+            )))
+        }
+    });
+    let mut widths = measured.borrow().clone();
+    if let Some((s, _)) = editor.as_ref() {
+        for (i, width) in widths.iter_mut().enumerate() {
+            if let Some(w) = s.grid_state.widths.get(&(index, i)) {
+                *width = *w;
             }
-            let max = block
-                .rows
-                .iter()
-                .filter_map(|row| row.get(i))
-                .map(|r| {
-                    block.text[r.clone()]
-                        .chars()
-                        .map(|c| if c.is_ascii() { 8 } else { 15 })
-                        .sum::<usize>()
-                })
-                .max()
-                .unwrap_or(0);
-            (max + 28).clamp(70, 260) as f32
-        })
-        .collect();
+        }
+    }
     let mut grid = div()
         .w_full()
         .min_w(px(widths.iter().sum::<f32>() + 2.))

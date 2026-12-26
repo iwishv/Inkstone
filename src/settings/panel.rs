@@ -291,17 +291,23 @@ impl Editor {
                     })
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.settings.values.mode = mode;
+                        if matches!(s.settings.values.paper, Paper::White | Paper::Night) {
+                            s.settings.values.paper = Paper::Classic;
+                        }
+                        s.layout_cache.invalidate_from(0);
                         s.apply_settings(w, cx);
                     })),
             );
         }
         let mut papers = div().flex().gap_2();
         for (label, paper) in [
-            ("暖白", Paper::Ivory),
-            ("雾绿", Paper::Mist),
+            ("纯白", Paper::White),
+            ("暖纸", Paper::Ivory),
+            ("护眼绿", Paper::Mist),
+            ("深色", Paper::Night),
             ("经典", Paper::Classic),
         ] {
-            let selected = v.paper == paper;
+            let selected = v.paper == paper && ink::custom().is_none();
             papers = papers.child(
                 div()
                     .id(label)
@@ -313,11 +319,24 @@ impl Editor {
                     .border_1()
                     .border_color(if selected { ink::accent() } else { ink::line() })
                     .text_center()
-                    .text_color(if selected { ink::accent() } else { ink::text() })
+                    .text_color(match paper {
+                        Paper::White => rgb(0x23332f),
+                        Paper::Night => rgb(0xe5eae7),
+                        _ => ink::text(),
+                    })
                     .hover(|d| d.border_color(ink::accent()))
                     .child(label)
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.settings.values.paper = paper;
+                        s.settings.values.custom_enabled = false;
+                        match paper {
+                            Paper::Night => s.settings.values.mode = Mode::Dark,
+                            Paper::White | Paper::Ivory | Paper::Mist => {
+                                s.settings.values.mode = Mode::Light
+                            }
+                            _ => {}
+                        }
+                        s.layout_cache.invalidate_from(0);
                         s.apply_settings(w, cx);
                     })),
             );
@@ -346,6 +365,8 @@ impl Editor {
                         })),
                 ),
             )
+            .child(section("写作体验"))
+            .child(self.writing_options(cx))
             .child(section("扩展与工具"))
             .children(super::extras::TOOLS.into_iter().map(|tool| {
                 row().child(tool.name()).child(
@@ -395,6 +416,13 @@ impl Editor {
             .child(modes)
             .child(section("写作背景"))
             .child(papers)
+            .child(
+                row()
+                    .child("自定义背景与文字")
+                    .child(button("编辑配色  ›").on_click(
+                        cx.listener(|s, _, w, cx| s.open_extra(super::extras::Tool::Theme, w, cx)),
+                    )),
+            )
             .child(section("字体"))
             .child(
                 div()

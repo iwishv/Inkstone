@@ -21,6 +21,7 @@ impl Editor {
             embedded: false,
             smooth: None,
             multi: Default::default(),
+            panels: Default::default(),
             grid_state: Default::default(),
             settings,
             updates: Default::default(),
@@ -104,7 +105,7 @@ impl Editor {
     pub(crate) fn snapshot(&self, cx: &App) -> String {
         self.with_text(cx, |prefix, body, suffix| [prefix, body, suffix].concat())
     }
-    fn with_text<T>(&self, cx: &App, f: impl FnOnce(&str, &str, &str) -> T) -> T {
+    pub(crate) fn with_text<T>(&self, cx: &App, f: impl FnOnce(&str, &str, &str) -> T) -> T {
         if self.active.is_none() {
             return f("", &self.doc, "");
         }

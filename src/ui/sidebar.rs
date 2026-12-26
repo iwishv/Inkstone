@@ -1,5 +1,97 @@
 use super::*;
+use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use workspace::label;
+
+#[derive(Clone, Copy)]
+enum TreeCmd {
+    Open,
+    Toggle,
+    New(Op),
+    Path(bool),
+    Trash,
+    Refresh,
+}
+fn tree_menu(
+    mut m: PopupMenu,
+    owner: WeakEntity<Editor>,
+    path: PathBuf,
+    dir: bool,
+    root: bool,
+) -> PopupMenu {
+    use TreeCmd::*;
+    let mut entries = vec![];
+    if !root {
+        entries.push(if dir {
+            ("展开 / 收起", Toggle)
+        } else {
+            ("打开笔记", Open)
+        });
+    }
+    if dir {
+        entries.extend([
+            ("新建笔记", New(Op::File)),
+            ("新建文件夹", New(Op::Dir)),
+            ("刷新目录", Refresh),
+        ]);
+    }
+    entries.push(("复制绝对路径", Path(false)));
+    if !root {
+        entries.extend([
+            ("复制相对路径", Path(true)),
+            ("重命名", New(Op::Rename)),
+            ("移到废纸篓…", Trash),
+        ]);
+    }
+    for (label, cmd) in entries {
+        if matches!(cmd, Trash) {
+            m = m.separator();
+        }
+        let p = path.clone();
+        let editor = owner.clone();
+        m = m.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {
+            let _ = editor.update(cx, |s, cx| {
+                if s.pending || s.naming.is_some() {
+                    return;
+                }
+                let Some(t) = &mut s.tree else {
+                    return;
+                };
+                if t.verify(&p).is_err() || p.is_dir() != dir || (p == t.root) != root {
+                    s.message = "路径已变化，请刷新目录".into();
+                    cx.notify();
+                    return;
+                }
+                if let Path(relative) = cmd {
+                    let value = if relative {
+                        p.strip_prefix(&t.root).unwrap_or(&p)
+                    } else {
+                        p.as_path()
+                    };
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        value.to_string_lossy().into_owned(),
+                    ));
+                    return;
+                }
+                t.selected = p.clone();
+                match cmd {
+                    Open => s.load(p.clone(), w, cx),
+                    Toggle => {
+                        if !t.expanded.remove(&p) {
+                            t.expanded.insert(p.clone());
+                        }
+                        s.refresh(cx);
+                    }
+                    New(op) => s.begin(op, w, cx),
+                    Refresh => s.refresh(cx),
+                    Trash => s.trash(w, cx),
+                    Path(_) => unreachable!(),
+                }
+                cx.notify();
+            });
+        }));
+    }
+    m
+}
 #[derive(Clone, Copy, PartialEq)]
 pub enum Op {
     File,
@@ -35,7 +127,7 @@ impl Editor {
     }
     pub fn sidebar_toggle(&mut self, _: &Sidebar, w: &mut Window, cx: &mut Context<Self>) {
         self.visible = self.tools.writing.focus || !self.visible;
-        self.tools.writing.focus=false;
+        self.tools.writing.focus = false;
         if self.naming.take().is_some() {
             w.focus(&self.focus)
         }
@@ -188,9 +280,11 @@ impl Editor {
         self.refresh(cx);
     }
 
-    pub fn sidebar(&self, cx: &mut Context<Self>) -> Div {
+    pub fn sidebar(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let mut bar = div()
-            .w(px(248.))
+            .w(px(width))
+            .min_w_0()
+            .overflow_hidden()
             .flex_shrink_0()
             .flex()
             .flex_col()
@@ -235,6 +329,8 @@ impl Editor {
                 p.strip_prefix(&t.root).unwrap_or(p).display().to_string()
             }
         };
+        let root = t.root.clone();
+        let editor = cx.weak_entity();
         bar = bar.child(
             div()
                 .id("workspace")
@@ -249,7 +345,10 @@ impl Editor {
                     }
                     s.naming = None;
                     cx.notify()
-                })),
+                }))
+                .context_menu(move |m, _, _| {
+                    tree_menu(m, editor.clone(), root.clone(), true, true)
+                }),
         );
         if let Some((op, p, input)) = &self.naming {
             let title = match op {
@@ -307,45 +406,52 @@ impl Editor {
             };
             let p = path.clone();
             let dir = *is_dir;
+            let target = p.clone();
+            let editor = cx.weak_entity();
             rows = rows.child(
-                div()
-                    .id(("item", i))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .py_1()
-                    .pl(px(8. + 14. * (*depth).min(8) as f32))
-                    .pr_1()
-                    .rounded_md()
-                    .truncate()
-                    .hover(|d| d.bg(ink::hover()))
-                    .when(path == &t.selected, |d| {
-                        d.bg(ink::active()).text_color(ink::accent())
-                    })
-                    .child(icons::icon(icon))
-                    .child(div().flex_1().min_w_0().truncate().child(label(path)))
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        let Some(t) = &mut s.tree else { return };
-                        if let Err(e) = t.verify(&p) {
-                            s.message = e.to_string();
-                            cx.notify();
-                            return;
-                        }
-                        s.naming = None;
-                        if dir {
-                            t.selected = p.clone();
-                            if !t.expanded.remove(&p) {
-                                t.expanded.insert(p.clone());
+                div().id(("tree-menu", i)).child(
+                    div()
+                        .id(("item", i))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .py_1()
+                        .pl(px(8. + 14. * (*depth).min(8) as f32))
+                        .pr_1()
+                        .rounded_md()
+                        .truncate()
+                        .hover(|d| d.bg(ink::hover()))
+                        .when(path == &t.selected, |d| {
+                            d.bg(ink::active()).text_color(ink::accent())
+                        })
+                        .child(icons::icon(icon))
+                        .child(div().flex_1().min_w_0().truncate().child(label(path)))
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            let Some(t) = &mut s.tree else { return };
+                            if let Err(e) = t.verify(&p) {
+                                s.message = e.to_string();
+                                cx.notify();
+                                return;
                             }
-                            s.refresh(cx);
-                        } else if s.path.as_ref() == Some(&p) {
-                            t.selected = p.clone();
-                            cx.notify()
-                        } else {
-                            s.load(p.clone(), w, cx)
-                        }
-                    })),
+                            s.naming = None;
+                            if dir {
+                                t.selected = p.clone();
+                                if !t.expanded.remove(&p) {
+                                    t.expanded.insert(p.clone());
+                                }
+                                s.refresh(cx);
+                            } else if s.path.as_ref() == Some(&p) {
+                                t.selected = p.clone();
+                                cx.notify()
+                            } else {
+                                s.load(p.clone(), w, cx)
+                            }
+                        }))
+                        .context_menu(move |m, _, _| {
+                            tree_menu(m, editor.clone(), target.clone(), dir, false)
+                        }),
+                ),
             );
         }
         bar.child(rows)

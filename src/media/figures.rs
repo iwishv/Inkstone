@@ -66,7 +66,7 @@ fn fetch(url: &str) -> Result<Arc<RenderImage>, String> {
     Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
 }
 
-const BUDGET: usize = 96 * 1024 * 1024;
+use crate::editor::cache::IMAGES as BUDGET;
 fn reserve(map: &mut HashMap<String, State>, incoming: usize, new_slot: bool) -> bool {
     if incoming > BUDGET {
         return false;

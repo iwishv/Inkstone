@@ -35,7 +35,12 @@ mod tests {
                 "Ctrl+1"
             }
         );
-        for k in ["secondary-s", "secondary-shift-i", "secondary-alt-f"] {
+        for k in [
+            "secondary-shift-p",
+            "secondary-s",
+            "secondary-shift-i",
+            "secondary-alt-f",
+        ] {
             assert!(validate(&chord(&Keystroke::parse(k).unwrap()), 0, &v).is_err());
         }
     }
@@ -114,7 +119,7 @@ pub(crate) const KEYS: &[Binding] = &[
     Binding {
         id: "paragraph",
         label: "正文",
-        default: primary!("0"),
+        default: primary!("shift-0"),
         op: Line(""),
     },
     Binding {
@@ -243,12 +248,14 @@ pub fn validate(key: &str, index: usize, v: &settings::Values) -> Result<(), Str
     };
     if matches!(
         reserved.as_str(),
-        "cmd-q"
+        "cmd-0"
+            | "cmd-q"
             | "cmd-j"
             | "cmd-l"
             | "cmd-shift-i"
             | "cmd-w"
             | "cmd-t"
+            | "cmd-shift-t"
             | "cmd-shift-r"
             | "cmd-s"
             | "cmd-o"
@@ -257,6 +264,7 @@ pub fn validate(key: &str, index: usize, v: &settings::Values) -> Result<(), Str
             | "cmd-f"
             | "cmd-shift-f"
             | "cmd-p"
+            | "cmd-shift-p"
             | "cmd-shift-k"
             | "cmd-shift-h"
             | "alt-cmd-f"

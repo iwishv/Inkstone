@@ -70,6 +70,7 @@ impl Frame {
 }
 #[derive(Default)]
 pub(super) struct Live {
+    session: std::rc::Rc<()>,
     choices: Option<math_input::Choices>,
     input_changed: bool,
     pub part: Option<usize>,
@@ -303,6 +304,9 @@ impl Editor {
         self.multi = Default::default();
         self.tools.jump = None;
         self.update_document(text);
+        self.restore_caret(pos, w, cx);
+    }
+    pub(crate) fn restore_caret(&mut self, pos: usize, w: &mut Window, cx: &mut Context<Self>) {
         let pos = self.doc.floor_char_boundary(pos.min(self.doc.len()));
         let idx = self
             .blocks
@@ -387,11 +391,24 @@ impl Editor {
         }
         self.prediction_changed(typed, cx);
         self.follow = true;
-        let current = self.snapshot(cx);
-        if self.live.as_ref().is_none_or(|l| l.marked.is_none()) {
+        if let (Some(_), Some(live)) = (&self.active, &self.live) {
+            if live.marked.is_none() {
+                self.history
+                    .observe_live(&self.doc, self.range(), live.text(), &live.session);
+            }
+        } else {
+            let current = self.snapshot(cx);
             self.history.observe(&self.doc, &current);
         }
-        self.track_changes(current != self.saved, cx);
+        let dirty = self.with_text(cx, |left, body, right| {
+            self.saved.len() != left.len() + body.len() + right.len()
+                || self
+                    .saved
+                    .strip_prefix(left)
+                    .and_then(|rest| rest.strip_suffix(right))
+                    != Some(body)
+        });
+        self.track_changes(dirty, cx);
         self.message = if self.dirty {
             "尚未保存"
         } else {
