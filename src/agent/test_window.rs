@@ -259,7 +259,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 assert_eq!(s.snapshot(cx), s.saved);
                                 s.ai().clear();
                                 assert!(s.ai().scope == Scope::Agent);
-                                s.ai().scope = Scope::Folder;
+                                s.ai().scope = Scope::Knowledge;
                                 s.ai()
                                     .prompt
                                     .update(cx, |v, cx| v.set_value("解释 fixture", w, cx));
@@ -357,12 +357,36 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     assert!(!result.exists());
                     assert_eq!(s.ai().plan.as_ref().unwrap().files.len(), 2);
                     s.apply_batch(false, w, cx);
+                    assert!(!result.exists());
+                    s.ai().selected.insert("nested/fixture.md".into());
+                    s.apply_batch(false, w, cx);
                     assert_eq!(std::fs::read_to_string(&path).unwrap(), "新版正文");
-                    assert!(result.exists());
+                    assert!(!result.exists());
                     s.apply_batch(true, w, cx);
                     assert_eq!(std::fs::read_to_string(path).unwrap(), "目录测试正文");
                     assert!(!result.exists());
                     eprintln!("Agent preview, apply and undo passed");
+                    s.restore_doc("当前段\n\n下一段".into(), 0, w, cx);
+                    s.ai()
+                        .prompt
+                        .update(cx, |v, cx| v.set_value("对话框草稿", w, cx));
+                    s.toggle_ai(true, true, w, cx);
+                    assert!(!s.show_ai_sidebar());
+                    let pin = s.ai().pinned.as_ref().unwrap();
+                    assert_eq!(&pin.text[pin.range.clone()], "当前段");
+                    assert!(s.ai().prompt.read(cx).value().is_empty());
+                });
+                w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                editor.update(cx, |s, cx| {
+                    assert!(s.show_ai_sidebar());
+                    assert_eq!(s.ai().prompt.read(cx).value().as_ref(), "对话框草稿");
+                    assert!(s.ai().scope == Scope::Agent);
+                    s.mock_review(w, cx);
+                    s.restore_doc("用户刚改过".into(), 0, w, cx);
+                    s.decide(true, w, cx);
+                    assert_eq!(s.snapshot(cx), "用户刚改过");
+                    assert!(s.ai().change.is_some());
+                    eprintln!("Inline draft, cancel and conflict protection passed");
                 })
             })
             .unwrap();

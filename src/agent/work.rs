@@ -48,7 +48,7 @@ pub(super) struct Work {
     results: Vec<String>,
     pub pending: Option<Pending>,
     pub inline: bool,
-    pub pieces: Vec<(String, String)>,
+    pub pieces: Vec<super::diff::Piece>,
     pub part: usize,
 }
 // Model names are hints only. Never route a document to an unselected provider.
@@ -112,18 +112,8 @@ impl Work {
         self.persist()
     }
     pub fn review(&mut self, old: &str, new: &str) {
-        let a = old.replace("\r\n", "\n");
-        let b = new.replace("\r\n", "\n");
-        let mut pairs: Vec<_> = if a.split("\n\n").count() == b.split("\n\n").count() {
-            a.split("\n\n")
-                .zip(b.split("\n\n"))
-                .map(|(x, y)| (x.to_owned(), y.to_owned()))
-                .collect()
-        } else {
-            vec![(a, b)]
-        };
-        self.part = pairs.iter().position(|(x, y)| x != y).unwrap_or(0);
-        self.pieces = std::mem::take(&mut pairs);
+        self.pieces = super::diff::align(old, new);
+        self.part = self.pieces.iter().position(|p| p.changed()).unwrap_or(0);
     }
 }
 pub(crate) fn resolve(root: &Path, name: &str) -> Result<PathBuf, String> {
@@ -242,31 +232,16 @@ impl Editor {
     pub(super) fn decide(&mut self, accept: bool, w: &mut Window, cx: &mut Context<Self>) {
         let a = self.ai();
         let p = &mut a.work;
-        if let Some((old, new)) = p.pieces.get_mut(p.part) {
-            if !accept {
-                new.clone_from(old);
-            }
+        let Some(piece) = p.pieces.get_mut(p.part) else {
+            return;
+        };
+        piece.keep = !accept;
+        p.part += 1;
+        while p.pieces.get(p.part).is_some_and(|p| !p.changed()) {
             p.part += 1;
-            while p.pieces.get(p.part).is_some_and(|(a, b)| a == b) {
-                p.part += 1;
-            }
-            if p.part >= p.pieces.len() {
-                let reply = p
-                    .pieces
-                    .iter()
-                    .map(|(_, s)| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-                let change = a.change.as_mut().unwrap();
-                if change.target.text[change.target.range.clone()].replace("\r\n", "\n") == reply {
-                    a.change = None;
-                    a.status = "已保留原文".into();
-                    a.work.inline = false;
-                } else {
-                    change.reply = reply;
-                    self.accept_ai(w, cx);
-                }
-            }
+        }
+        if p.part >= p.pieces.len() {
+            self.accept_ai(w, cx);
         }
         cx.notify();
     }

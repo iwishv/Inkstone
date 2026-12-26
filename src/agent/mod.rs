@@ -9,7 +9,9 @@ mod accounts;
 pub(crate) mod batch;
 mod codex;
 mod context;
+mod diff;
 mod folder;
+mod knowledge;
 #[cfg(feature = "layout-test")]
 mod test_window;
 mod transport;
@@ -23,6 +25,7 @@ pub(crate) use transport::Event as PredictionEvent;
 pub(super) enum Scope {
     Agent,
     Folder,
+    Knowledge,
     None,
     Selection,
     Document,
@@ -49,6 +52,10 @@ enum ChatMenu {
     Options,
 }
 pub(super) struct Agent {
+    return_to: Option<(bool, Scope, bool, Entity<InputState>)>,
+    pinned: Option<Target>,
+    knowledge: knowledge::Cache,
+    selected: std::collections::BTreeSet<String>,
     plan: Option<batch::Batch>,
     undo_batch: Option<batch::Batch>,
     menu: Option<ChatMenu>,
@@ -156,7 +163,7 @@ impl Agent {
                     let a = s.ai();
                     a.stop();
                     a.change = None;
-                    a.work.inline = false;
+                    a.end_inline();
                     a.status = "已取消改写".into();
                     w.focus(&s.focus);
                 } else {
@@ -192,6 +199,10 @@ impl Agent {
         });
         Self {
             open: false,
+            return_to: None,
+            pinned: None,
+            knowledge: Default::default(),
+            selected: Default::default(),
             plan: None,
             undo_batch: None,
             menu: None,
@@ -220,6 +231,18 @@ impl Agent {
             offers: vec![],
         }
     }
+    fn end_inline(&mut self) {
+        self.work.pieces.clear();
+        self.work.part = 0;
+        self.pinned = None;
+        self.work.inline = false;
+        if let Some((open, scope, edit, prompt)) = self.return_to.take() {
+            self.open = open;
+            self.scope = scope;
+            self.edit = edit;
+            self.prompt = prompt;
+        }
+    }
     fn stop(&mut self) {
         self.catalog = None;
         self.auth = None;
@@ -231,6 +254,8 @@ impl Agent {
         }
     }
     pub fn clear(&mut self) {
+        self.end_inline();
+        self.selected.clear();
         self.plan = None;
         self.menu = None;
         self.work.reset();
@@ -357,6 +382,7 @@ impl Agent {
         if let Some(sources) = r.sources {
             match sources.plan(&r.reply) {
                 Ok((summary, plan)) => {
+                    self.selected.clear();
                     self.plan = plan;
                     self.history.push((r.question, summary));
                     self.status = if self.plan.is_some() {
@@ -393,6 +419,11 @@ impl Agent {
     }
 }
 impl Editor {
+    pub(crate) fn show_ai_sidebar(&self) -> bool {
+        self.agent
+            .as_ref()
+            .is_some_and(|a| a.open && !a.work.inline)
+    }
     pub(super) fn ai_open(&self) -> bool {
         self.agent.as_ref().is_some_and(|a| a.open)
     }
@@ -431,10 +462,22 @@ impl Editor {
         if self.pending {
             return;
         }
-        self.tools.writing.focus=false;
+        self.tools.writing.focus = false;
+        if self.agent.as_ref().is_some_and(|a| a.work.inline) {
+            let a = self.ai();
+            if selection {
+                a.prompt.update(cx, |v, cx| v.focus(w, cx));
+                return;
+            }
+            a.stop();
+            a.change = None;
+            a.end_inline();
+            w.focus(&self.focus);
+            cx.notify();
+            return;
+        }
         if self.ai_open() && !selection {
             let a = self.ai();
-            a.work.inline = false;
             a.open = false;
             a.stop();
             a.key.update(cx, |v, cx| v.set_value("", w, cx));
@@ -445,8 +488,51 @@ impl Editor {
         if self.settings.open {
             self.toggle_settings(w, cx);
         }
-        let selected = self.selection_range().is_some_and(|r| !r.is_empty());
+        if selection && self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+            return;
+        }
+        if selection
+            && edit
+            && self.selection_range().is_some_and(|r| r.is_empty())
+            && let Some(l) = self
+                .live
+                .as_mut()
+                .filter(|l| l.marked.is_none() && !l.text().trim().is_empty())
+        {
+            l.select(0..l.text().len());
+        }
+        let range = self.selection_range().filter(|r| !r.is_empty());
+        let selected = range.is_some();
+        let pinned = if selection && edit {
+            range.map(|range| Target {
+                text: self.snapshot(cx),
+                range,
+            })
+        } else {
+            None
+        };
         let a = self.agent.get_or_insert_with(|| Agent::new(w, cx));
+        if selection && (a.running.is_some() || a.plan.is_some() || a.change.is_some()) {
+            a.status = "请先完成当前建议".into();
+            cx.notify();
+            return;
+        }
+        if pinned.is_some() && !a.setup {
+            let input = cx.new(|cx| {
+                InputState::new(w, cx)
+                    .multi_line(true)
+                    .rows(2)
+                    .soft_wrap(true)
+                    .placeholder("输入修改要求，回车生成…")
+            });
+            a.return_to = Some((
+                a.open,
+                a.scope,
+                a.edit,
+                std::mem::replace(&mut a.prompt, input),
+            ));
+            a.pinned = pinned;
+        }
         a.open = true;
         a.menu = None;
         if selection && a.running.is_none() && a.plan.is_none() {
@@ -496,7 +582,8 @@ impl Editor {
             }
             let change = self.ai().change.take().unwrap();
             if self.snapshot(cx) != change.target.text
-                || self.selection_range() != Some(change.target.range.clone())
+                || (!self.ai().work.inline
+                    && self.selection_range() != Some(change.target.range.clone()))
             {
                 self.ai().change = Some(change);
                 self.ai().status = "原文或选区已变化，请重新选择".into();
@@ -505,7 +592,8 @@ impl Editor {
             }
             let prompt = format!(
                 "在上次改写稿的基础上继续修改，只输出完整的新稿。\n上次稿件：\n{}\n新要求：{}",
-                change.reply, instruction
+                diff::compose(&self.ai().work.pieces),
+                instruction
             );
             self.ai()
                 .prompt
@@ -542,7 +630,8 @@ impl Editor {
     }
     pub(super) fn explain_excerpt(&mut self, text: String, w: &mut Window, cx: &mut Context<Self>) {
         if self.agent.as_ref().is_some_and(|a| {
-            a.running.is_some()
+            a.work.inline
+                || a.running.is_some()
                 || a.change.is_some()
                 || a.plan.is_some()
                 || !a.prompt.read(cx).value().is_empty()

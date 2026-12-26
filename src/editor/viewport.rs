@@ -107,8 +107,9 @@ impl Editor {
     pub(crate) fn prepare_layout(&mut self, w: &Window) {
         let prefs = &self.settings.values;
         let focused = self.tools.writing.focus;
-        let sidebar =
-            !focused && self.visible && (!self.ai_open() || w.viewport_size().width >= px(990.));
+        let sidebar = !focused
+            && self.visible
+            && (!self.show_ai_sidebar() || w.viewport_size().width >= px(990.));
         let width = (w.viewport_size().width
             - if !focused && self.reader.is_some() {
                 w.viewport_size().width * 0.45
@@ -116,7 +117,11 @@ impl Editor {
                 px(0.)
             }
             - px(if sidebar { 248. } else { 0. })
-            - px(if !focused && self.ai_open() { 338. } else { 0. }))
+            - px(if !focused && self.show_ai_sidebar() {
+                338.
+            } else {
+                0.
+            }))
         .max(px(1.));
         let width = if !focused && self.split.as_ref().is_some_and(|p| !p.below) {
             width * 0.5

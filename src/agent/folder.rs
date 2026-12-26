@@ -19,7 +19,7 @@ pub(super) fn excluded(name: &str) -> bool {
             .any(|s| n.ends_with(s))
 }
 
-fn terms(q: &str) -> Vec<String> {
+pub(super) fn terms(q: &str) -> Vec<String> {
     let mut words = Vec::new();
     for token in q
         .split(|c: char| !c.is_alphanumeric())
@@ -98,44 +98,10 @@ pub(super) fn scan(
     cancel: async_channel::Receiver<()>,
     sources: Option<&mut super::batch::Sources>,
 ) -> String {
-    let mut dirs = vec![root.to_owned()];
-    let mut files = Vec::new();
-    let mut remaining = 10000usize;
-    let mut partial = false;
-    'walk: while let Some(dir) = dirs.pop() {
-        if dir.canonicalize().ok().as_ref() != Some(&dir) {
-            partial = true;
-            continue;
-        }
-        let Ok(entries) = fs::read_dir(&dir) else {
-            partial = true;
-            continue;
-        };
-        for entry in entries.flatten() {
-            if !cancel.is_empty() || cancel.is_closed() {
-                return String::new();
-            }
-            if remaining == 0 {
-                partial = true;
-                break 'walk;
-            }
-            remaining -= 1;
-            if excluded(&entry.file_name().to_string_lossy()) {
-                continue;
-            }
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            if kind.is_dir() {
-                dirs.push(path);
-            } else if kind.is_file()
-                && let Some(name) = path.strip_prefix(root).ok().and_then(Path::to_str)
-            {
-                files.push(crate::platform::relative_name(name));
-            }
-        }
-    }
+    let Some((files, partial)) = manifest(root, &cancel) else {
+        return String::new();
+    };
+    let mut partial = partial;
     let query = q.to_lowercase();
     let keywords = terms(&query);
     let request = query.lines().next().unwrap_or_default();
@@ -406,4 +372,49 @@ mod tests {
         tx.try_send(()).unwrap();
         assert!(collect(&root, "总结", None, 65536, rx).is_empty());
     }
+}
+pub(super) fn manifest(
+    root: &Path,
+    cancel: &async_channel::Receiver<()>,
+) -> Option<(Vec<String>, bool)> {
+    let mut dirs = vec![root.to_owned()];
+    let mut files = Vec::new();
+    let mut remaining = 10000usize;
+    let mut partial = false;
+    'walk: while let Some(dir) = dirs.pop() {
+        if dir.canonicalize().ok().as_ref() != Some(&dir) {
+            partial = true;
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            partial = true;
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !cancel.is_empty() || cancel.is_closed() {
+                return None;
+            }
+            if remaining == 0 {
+                partial = true;
+                break 'walk;
+            }
+            remaining -= 1;
+            if excluded(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                dirs.push(path);
+            } else if kind.is_file()
+                && let Some(name) = path.strip_prefix(root).ok().and_then(Path::to_str)
+            {
+                files.push(crate::platform::relative_name(name));
+            }
+        }
+    }
+
+    Some((files, partial))
 }

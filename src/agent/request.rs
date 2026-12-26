@@ -11,26 +11,36 @@ impl Editor {
             return Err("请输入你的需求".into());
         }
         let agent = a.scope == Scope::Agent;
-        if agent && self.tree.is_none() {
+        let knowledge = (a.scope == Scope::Knowledge).then(|| a.knowledge.clone());
+        if (agent || knowledge.is_some()) && self.tree.is_none() {
             return Err("请先打开笔记目录".into());
         }
         if agent && let Some(plan) = self.title_plan(&question, cx)? {
             let a = self.ai();
             a.history
                 .push((question, "已定位当前笔记的标题，请检查预览。".into()));
+            a.selected.clear();
             a.plan = Some(plan);
             a.status = "仅修改标题 · 待确认".into();
             a.scroll.scroll_to_bottom();
             return Ok(());
         }
-        let target = if matches!(a.scope, Scope::None | Scope::Folder | Scope::Agent) {
+        let target = if matches!(
+            a.scope,
+            Scope::None | Scope::Folder | Scope::Agent | Scope::Knowledge
+        ) {
             if a.edit {
                 return Err("改写需要选区或全文".into());
             }
             None
         } else {
             let text = self.snapshot(cx);
-            let range = if a.scope == Scope::Selection {
+            let range = if let Some(pin) = &a.pinned {
+                if pin.text != text {
+                    return Err("原文已变化，请取消后重新选择".into());
+                }
+                pin.range.clone()
+            } else if a.scope == Scope::Selection {
                 self.selection_range()
                     .filter(|r| !r.is_empty() && text.get(r.clone()).is_some())
                     .ok_or("请在即时编辑区选中文字")?
@@ -76,9 +86,10 @@ impl Editor {
         let root = self
             .tree
             .as_ref()
-            .filter(|_| agent || a.scope == Scope::Folder)
+            .filter(|_| agent || a.scope == Scope::Folder || knowledge.is_some())
             .map(|t| t.root.clone());
         let (stop, cancel) = async_channel::bounded(1);
+        let scanned_is_knowledge = knowledge.is_some();
         let scan = root.as_ref().map(|dir| {
             let dir = dir.clone();
             let query = match a.history.last() {
@@ -92,6 +103,10 @@ impl Editor {
                 .filter(|p| p.starts_with(&dir))
                 .map(|p| (p.clone(), self.snapshot(cx)));
             cx.background_executor().spawn(async move {
+                if let Some(cache) = knowledge {
+                    let found = knowledge::search(&cache, &dir, &query, current, budget, &cancel);
+                    return (found, None);
+                }
                 let mut sources = agent.then(|| batch::Sources {
                     root: dir.clone(),
                     ..Default::default()
@@ -103,7 +118,11 @@ impl Editor {
         let a = self.ai();
         a.serial += 1;
         let id = a.serial;
-        a.status.clear();
+        a.status = if a.scope == Scope::Knowledge {
+            "正在本地检索…".into()
+        } else {
+            String::new()
+        };
         a.running = Some(Running {
             sources: None,
             id,
@@ -117,6 +136,14 @@ impl Editor {
             if let Some(scan) = scan {
                 let (extra, scanned) = scan.await;
                 sources = scanned;
+                if scanned_is_knowledge && extra.is_empty(){
+                    let _=editor.update(cx,|s,cx|{
+                        if let Some(a)=s.agent.as_mut()&&a.running.as_ref().is_some_and(|r|r.id==id){
+                            a.finish(Err("未找到相关片段，请换个关键词。本次未发送。".into()));cx.notify();
+                        }
+                    });
+                    return;
+                }
                 if let Some(last) = payload["messages"]
                     .as_array_mut()
                     .and_then(|m| m.last_mut())
@@ -133,6 +160,7 @@ impl Editor {
                     let changed = root.is_some() && s.tree.as_ref().map(|t| &t.root) != root.as_ref();
                     let a = s.agent.as_mut()?;
                     let running = a.running.as_mut().filter(|r| r.id == id)?;
+                    if scanned_is_knowledge{a.status="知识库 · 已附匹配片段".into();}
                     running.sources = sources.take();
                     let result = if let Some(error) = running.sources.as_mut().and_then(|src|src.error.take()) {
                         Err(error)

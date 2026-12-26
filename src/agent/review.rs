@@ -16,7 +16,7 @@ impl Editor {
             .anchor
             .map(|p| p.y + px(38.))
             .unwrap_or(b.top() + px(12.))
-            .min(b.bottom() - px(230.))
+            .min(b.bottom() - px(345.))
             .max(b.top());
         let mut panel = div()
             .absolute()
@@ -31,32 +31,85 @@ impl Editor {
             .flex()
             .flex_col()
             .gap_2()
-            .text_sm();
+            .text_sm()
+            .when(a.work.inline && !a.status.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(ink::muted())
+                        .child(a.status.clone()),
+                )
+            });
         if a.running.is_some() {
             return Some(
                 panel
                     .child("改写中 · Esc 取消")
-                    .child(Input::new(&a.prompt).h(px(42.))),
+                    .child(
+                        div()
+                            .id("inline-stream")
+                            .max_h(px(90.))
+                            .overflow_y_scroll()
+                            .child(
+                                a.running
+                                    .as_ref()
+                                    .map(|r| {
+                                        r.reply
+                                            .chars()
+                                            .rev()
+                                            .take(320)
+                                            .collect::<Vec<_>>()
+                                            .into_iter()
+                                            .rev()
+                                            .collect::<String>()
+                                    })
+                                    .unwrap_or_default(),
+                            ),
+                    )
+                    .child(Input::new(&a.prompt).h(px(42.)))
+                    .child(button("停止").on_click(cx.listener(|s, _, _, cx| {
+                        s.ai().stop();
+                        cx.notify();
+                    }))),
             );
         }
         if a.change.is_some() {
             let i = a.work.part;
-            let (old, new) = a.work.pieces.get(i)?;
+            let part = a.work.pieces.get(i)?;
+            let old = part.old.as_deref().unwrap_or("");
+            let new = part.new.as_deref().unwrap_or("");
             panel = panel
                 .child(
                     div()
                         .id("rewrite-diff")
                         .max_h(px(130.))
                         .overflow_y_scroll()
-                        .child(div().text_color(ink::danger()).child(format!("− {old}")))
-                        .child(div().text_color(ink::accent()).child(format!("+ {new}"))),
+                        .when(part.old.is_some(), |d| {
+                            d.child(
+                                div()
+                                    .bg(rgba(0xe0525218))
+                                    .text_color(ink::danger())
+                                    .child(format!("− {old}")),
+                            )
+                        })
+                        .when(part.new.is_some(), |d| {
+                            d.child(
+                                div()
+                                    .bg(rgba(0x23975a1a))
+                                    .text_color(rgb(0x23975a))
+                                    .child(format!("+ {new}")),
+                            )
+                        }),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .flex_wrap()
-                        .child(format!("{}/{}", i + 1, a.work.pieces.len()))
+                        .child(format!(
+                            "{}/{}",
+                            a.work.pieces[..=i].iter().filter(|p| p.changed()).count(),
+                            a.work.pieces.iter().filter(|p| p.changed()).count()
+                        ))
                         .child(
                             button("保留原段")
                                 .on_click(cx.listener(|s, _, w, cx| s.decide(false, w, cx))),
@@ -69,7 +122,22 @@ impl Editor {
                 );
             if a.work.inline {
                 panel = panel
-                    .child("回车采用此段 · Esc 取消 · 输入新要求继续修改")
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("采用剩余建议").on_click(cx.listener(|s, _, w, cx| {
+                                s.accept_ai(w, cx);
+                                cx.notify();
+                            })))
+                            .child(button("取消改写").on_click(cx.listener(|s, _, w, cx| {
+                                s.ai().change = None;
+                                s.ai().end_inline();
+                                w.focus(&s.focus);
+                                cx.notify();
+                            }))),
+                    )
+                    .child("回车采用此段 · Esc 取消")
                     .child(Self::prompt_box(a, px(55.), cx))
                     .child(button("继续调整").on_click(cx.listener(|s, _, w, cx| {
                         if s.ai().prompt.read(cx).value().trim().is_empty() {
@@ -87,7 +155,7 @@ impl Editor {
                     div()
                         .flex()
                         .child(button("取消").on_click(cx.listener(|s, _, w, cx| {
-                            s.ai().work.inline = false;
+                            s.ai().end_inline();
                             w.focus(&s.focus);
                             cx.notify();
                         })))
@@ -104,20 +172,28 @@ impl Editor {
         let Some(change) = self.ai().change.take() else {
             return;
         };
+        let reply = diff::compose(&self.ai().work.pieces);
+        if reply == change.target.text[change.target.range.clone()].replace("\r\n", "\n") {
+            self.ai().end_inline();
+            self.ai().status = "已保留原文".into();
+            w.focus(&self.focus);
+            cx.notify();
+            return;
+        }
         if self.snapshot(cx) != change.target.text
             || self.pending
             || self.live.as_ref().is_some_and(|l| l.marked.is_some())
         {
             self.ai().status = "原文已变更或正在输入，未覆盖。请重试。".into();
+            let a = self.ai();
+            a.work.part = a.work.pieces.iter().position(|p| p.changed()).unwrap_or(0);
             self.ai().change = Some(change);
+            cx.notify();
             return;
         }
-        let replacement = change
-            .reply
-            .replace("\r\n", "\n")
-            .replace('\n', self.newline);
+        let replacement = reply.replace("\r\n", "\n").replace('\n', self.newline);
         self.splice_doc(change.target.range, &replacement, w, cx);
-        self.ai().work.inline = false;
+        self.ai().end_inline();
         self.ai().status = platform::hint("已应用 · ⌘Z 可撤销");
     }
 }
