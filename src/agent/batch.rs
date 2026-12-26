@@ -271,12 +271,28 @@ impl Batch {
 impl Editor {
     pub(super) fn apply_batch(&mut self, undo: bool, w: &mut Window, cx: &mut Context<Self>) {
         let a = self.ai();
-        let Some(batch) = (if undo {
+        let Some(mut batch) = (if undo {
             a.undo_batch.take()
         } else {
             a.plan.take()
         }) else {
             return;
+        };
+        let excluded = if !undo && batch.files.len() > 1 {
+            if !batch.files.iter().any(|f| a.selected.contains(&f.name)) {
+                a.plan = Some(batch);
+                a.status = "请先勾选要写入的文件".into();
+                cx.notify();
+                return;
+            }
+            let (yes, no) = batch
+                .files
+                .into_iter()
+                .partition(|f| a.selected.contains(&f.name));
+            batch.files = yes;
+            no
+        } else {
+            Vec::new()
         };
         let result = self.commit_files(&batch, undo, w, cx);
         if let Err(e) = result {
@@ -285,6 +301,8 @@ impl Editor {
             if undo {
                 a.undo_batch = Some(batch);
             } else {
+                batch.files.extend(excluded);
+                batch.files.sort_by(|a, b| a.name.cmp(&b.name));
                 a.plan = Some(batch);
             }
         } else {
@@ -295,6 +313,7 @@ impl Editor {
                 batch.files.len()
             );
             if !undo {
+                a.selected.clear();
                 a.undo_batch = Some(batch);
             }
         }

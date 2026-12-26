@@ -231,7 +231,29 @@ impl Editor {
             ));
         }
         if let Some(plan) = &a.plan {
-            for f in &plan.files {
+            for (i, f) in plan.files.iter().enumerate() {
+                if plan.files.len() > 1 {
+                    let checked = a.selected.contains(&f.name);
+                    let name = f.name.clone();
+                    log = log.child(
+                        pill(
+                            if checked {
+                                "☑ 已选择"
+                            } else {
+                                "☐ 选择写入"
+                            },
+                            checked,
+                        )
+                        .id(("file-choice", i))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            let set = &mut s.ai().selected;
+                            if !set.remove(&name) {
+                                set.insert(name.clone());
+                            }
+                            cx.notify();
+                        })),
+                    );
+                }
                 let (before, after) = delta(f.old.as_deref().unwrap_or(""), &f.new);
                 log = log.child(format!(
                     "{} · {}",
@@ -274,14 +296,53 @@ impl Editor {
         }
         if let Some(plan) = &a.plan {
             return panel
-                .child(format!("共 {} 个文件 · 确认后保存到磁盘", plan.files.len()))
+                .child(if plan.files.len() == 1 {
+                    "确认后写入此文件".into()
+                } else {
+                    format!(
+                        "已选 {}/{} · 未选文件不写入",
+                        a.selected.len(),
+                        plan.files.len()
+                    )
+                })
+                .when(plan.files.len() > 1, |d| {
+                    d.child(
+                        pill(
+                            if a.selected.len() == plan.files.len() {
+                                "清空选择"
+                            } else {
+                                "全选"
+                            },
+                            false,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            let a = s.ai();
+                            if let Some(b) = &a.plan {
+                                if a.selected.len() == b.files.len() {
+                                    a.selected.clear();
+                                } else {
+                                    a.selected = b.files.iter().map(|f| f.name.clone()).collect();
+                                }
+                            }
+                            cx.notify();
+                        })),
+                    )
+                })
                 .child(
                     line()
                         .child(
-                            pill("确认全部写入", true)
-                                .on_click(cx.listener(|s, _, w, cx| s.apply_batch(false, w, cx))),
+                            pill(
+                                if plan.files.len() == 1 {
+                                    "确认写入"
+                                } else {
+                                    "写入所选"
+                                },
+                                true,
+                            )
+                            .on_click(cx.listener(|s, _, w, cx| s.apply_batch(false, w, cx))),
                         )
                         .child(pill("取消", false).on_click(cx.listener(|s, _, _, cx| {
+                            s.ai().selected.clear();
                             s.ai().plan = None;
                             s.ai().status = "已取消，未修改文件".into();
                             cx.notify();
@@ -295,7 +356,7 @@ impl Editor {
             return panel.child(
                 line()
                     .child(
-                        pill("采用全部建议", true).on_click(cx.listener(|s, _, w, cx| {
+                        pill("采用剩余建议", true).on_click(cx.listener(|s, _, w, cx| {
                             s.accept_ai(w, cx);
                             cx.notify();
                         })),
@@ -331,6 +392,7 @@ impl Editor {
             Scope::Agent => "当前目录",
             Scope::Folder if self.tree.is_some() => "当前目录",
             Scope::Folder => "未开目录",
+            Scope::Knowledge => "知识库",
             Scope::None => "不附文档",
             Scope::Selection => "选区",
             Scope::Document => "全文",
@@ -443,6 +505,7 @@ impl Editor {
         let a = self.agent.as_ref().unwrap();
         let mut scopes = line();
         for (label, scope) in [
+            ("知识库", Scope::Knowledge),
             ("当前目录", Scope::Folder),
             ("不附文档", Scope::None),
             ("选区", Scope::Selection),
@@ -452,7 +515,7 @@ impl Editor {
                 move |s, _, _, cx| {
                     let a = s.ai();
                     a.scope = scope;
-                    if matches!(scope, Scope::Folder | Scope::None) {
+                    if matches!(scope, Scope::Knowledge | Scope::Folder | Scope::None) {
                         a.edit = false;
                     }
                     a.status.clear();
@@ -493,17 +556,31 @@ impl Editor {
                     .child(pill("改写", a.edit).on_click(cx.listener(|s, _, _, cx| {
                         let a = s.ai();
                         a.edit = true;
-                        if matches!(a.scope, Scope::Folder | Scope::None | Scope::Agent) {
+                        if matches!(
+                            a.scope,
+                            Scope::Knowledge | Scope::Folder | Scope::None | Scope::Agent
+                        ) {
                             a.scope = Scope::Selection;
                         }
                         cx.notify();
                     }))),
             )
             .when(a.scope != Scope::Agent, |d| d.child(scopes))
+            .when(a.scope == Scope::Knowledge, |d| {
+                d.child(
+                    pill("清除本地索引", false).on_click(cx.listener(|s, _, _, cx| {
+                        s.ai().knowledge = Default::default();
+                        s.ai().status = "索引已清除，下次提问时重建".into();
+                        cx.notify();
+                    })),
+                )
+            })
             .child(div().text_xs().text_color(ink::muted()).child(if a.edit {
                 "仅发送本次要求和指定原文，确认后写入"
             } else if a.scope == Scope::Agent {
                 "默认修改当前标签，点名其他文件可切换目标"
+            } else if a.scope == Scope::Knowledge {
+                "本地关键词检索 · 最多附 6 段及相对路径，另附对话历史"
             } else if a.scope == Scope::Folder {
                 "提问时发送文件名和笔记正文，超限时选取片段"
             } else {

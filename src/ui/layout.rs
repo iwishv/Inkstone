@@ -414,7 +414,8 @@ impl Render for Editor {
                     .when(
                         self.visible
                             && !focused
-                            && (!self.ai_open() || window.viewport_size().width >= px(990.)),
+                            && (!self.show_ai_sidebar()
+                                || window.viewport_size().width >= px(990.)),
                         |d| d.child(self.sidebar(cx)),
                     )
                     .child(
@@ -479,7 +480,9 @@ impl Render for Editor {
                     .when(!focused && self.reader.is_some(), |d| {
                         d.child(self.pdf_panel(window, cx))
                     })
-                    .when(!focused && self.ai_open(), |d| d.child(self.ai_panel(cx))),
+                    .when(!focused && self.show_ai_sidebar(), |d| {
+                        d.child(self.ai_panel(cx))
+                    }),
             )
             .child(
                 div()
