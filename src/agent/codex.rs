@@ -3,7 +3,6 @@ use async_channel::{Receiver, Sender};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::fs::DirBuilderExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -35,6 +34,11 @@ impl Drop for Server {
         let _ = self.child.wait();
     }
 }
+#[cfg(not(target_os = "macos"))]
+fn binary() -> Result<PathBuf, String> {
+    Err("此平台暂不支持 ChatGPT 授权，请使用 API 模式".into())
+}
+#[cfg(target_os = "macos")]
 fn binary() -> Result<PathBuf, String> {
     [
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
@@ -50,11 +54,7 @@ fn binary() -> Result<PathBuf, String> {
 
 impl Server {
     fn new(stop: Receiver<()>, home: PathBuf) -> Result<Self, String> {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&home)
-            .map_err(|_| "无法创建墨页授权目录")?;
+        crate::platform::private_dir(&home).map_err(|_| "无法创建墨页授权目录")?;
         let work = tempfile::tempdir().map_err(|_| "无法创建临时目录")?;
         let mut child = Command::new(binary()?)
             .args([

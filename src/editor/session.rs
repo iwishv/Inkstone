@@ -16,6 +16,8 @@ impl Editor {
         let focus = cx.focus_handle();
         window.focus(&focus);
         Self {
+            #[cfg(not(target_os = "macos"))]
+            menu_bar: gpui_component::menu::AppMenuBar::new(window, cx),
             settings,
             library: library::Panel::new(window, cx),
             nav: navigator::Navigator::new(window, cx),
@@ -52,7 +54,7 @@ impl Editor {
             dirty: false,
             pending: false,
             autosave: Default::default(),
-            message: "点击文字编辑 · ⌘E 切换源码".into(),
+            message: platform::hint("点击文字编辑 · ⌘E 切换源码"),
         }
     }
     pub(crate) fn input(window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {

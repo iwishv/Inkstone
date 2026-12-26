@@ -1,5 +1,5 @@
 use super::*;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(tag = "tool", rename_all = "lowercase")]
 pub(super) enum Proposal {
@@ -144,12 +144,16 @@ pub(crate) fn resolve(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 pub(crate) fn read(path: &Path) -> Result<String, String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let f = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|_| "无法打开笔记")?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    let f = options.open(path).map_err(|_| "无法打开笔记")?;
     if !f.metadata().is_ok_and(|m| m.is_file()) {
         return Err("只能读取普通文件".into());
     }
@@ -189,11 +193,8 @@ fn search(root: &Path, term: &str) -> Vec<String> {
             if !kind.is_file() || !workspace::note(&path) {
                 continue;
             }
-            let name = path
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
+            let name =
+                crate::platform::relative_name(&path.strip_prefix(root).unwrap().to_string_lossy());
             if name.contains(term) || read(&path).is_ok_and(|s| s.contains(term)) {
                 out.push(name);
             }
@@ -589,6 +590,7 @@ mod tests {
         let reply = references(Some(&root), "对比 @A.md 和 @{B B.md}").unwrap();
         assert!(reply.contains("甲") && reply.contains("乙"));
         assert!(references(Some(&root), "@{../outside.md}").is_err());
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&p, root.join("link.md")).unwrap();
         assert!(references(Some(&root), "@link.md").is_err());
         let mut change = Pending {

@@ -132,7 +132,7 @@ pub(super) fn scan(
             } else if kind.is_file()
                 && let Some(name) = path.strip_prefix(root).ok().and_then(Path::to_str)
             {
-                files.push(name.to_owned());
+                files.push(crate::platform::relative_name(name));
             }
         }
     }
@@ -379,6 +379,7 @@ mod tests {
         for name in [".hidden.md", "password.txt", "secret.md"] {
             fs::write(root.join(name), "不应上传").unwrap();
         }
+        #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("论文"), root.join("link")).unwrap();
         let (tx, rx) = async_channel::bounded(1);
         let data = collect(

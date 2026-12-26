@@ -130,6 +130,10 @@ impl Sources {
                     return Err("未读取到当前笔记正文，请保存后重试".into());
                 }
             }
+            #[cfg(windows)]
+            {
+                e.path = crate::platform::relative_name(&e.path);
+            }
             let name = &e.path;
             if name.chars().any(char::is_control)
                 || name

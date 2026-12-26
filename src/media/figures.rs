@@ -21,7 +21,7 @@ fn fetch(url: &str) -> Result<Arc<RenderImage>, String> {
     if !trusted(url) {
         return Err("不支持该图片来源".into());
     }
-    let mut curl = std::process::Command::new("/usr/bin/curl");
+    let mut curl = std::process::Command::new(crate::platform::CURL);
     curl.args([
         "-q",
         "-fsS",

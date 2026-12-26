@@ -7,14 +7,14 @@ impl Editor {
         if self.raw || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
             return false;
         }
-        if m.platform && key == "z" {
+        if m.secondary() && key == "z" {
             let current = self.snapshot(cx);
             if let Some((s, at)) = self.history.step(m.shift, &current) {
                 self.restore_doc(s, at, w, cx);
             }
             return true;
         }
-        if m.platform && key == "a" && self.live.as_ref().is_none_or(|l| l.part.is_none()) {
+        if m.secondary() && key == "a" && self.live.as_ref().is_none_or(|l| l.part.is_none()) {
             if self.active.is_none()
                 && let Some(i) = self.blocks.iter().position(|b| {
                     b.inline.is_some()
@@ -31,7 +31,7 @@ impl Editor {
         }
         let nl = self.newline;
         if let Some(r) = self.selected_doc() {
-            match (m.platform, key) {
+            match (m.secondary(), key) {
                 (true, "c" | "x") => {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         self.snapshot(cx)[r.clone()].to_owned(),
@@ -79,7 +79,7 @@ impl Editor {
         let (Some(n), Some(l)) = (self.active, &self.live) else {
             return false;
         };
-        if m.platform || l.part.is_some() || self.blocks[n].inline.is_none() {
+        if m.secondary() || l.part.is_some() || self.blocks[n].inline.is_none() {
             return false;
         }
         let start = self.range().start;
@@ -134,7 +134,8 @@ impl Editor {
         if !self.focus.is_focused(w) {
             return;
         }
-        if self.tools.open {
+        // While an IME owns the preedit text, Enter, Tab and arrows select candidates.
+        if self.live.as_ref().is_some_and(|l| l.marked.is_some()) || self.tools.open {
             return;
         }
         if self.format_key(&event.keystroke, w, cx) {
@@ -148,12 +149,12 @@ impl Editor {
             w.prevent_default();
             return;
         }
-        if !event.keystroke.modifiers.platform && self.choice_key(&event.keystroke.key, cx) {
+        if !event.keystroke.modifiers.secondary() && self.choice_key(&event.keystroke.key, cx) {
             cx.stop_propagation();
             w.prevent_default();
             return;
         }
-        if event.keystroke.modifiers.platform
+        if event.keystroke.modifiers.secondary()
             && event.keystroke.key == "v"
             && self.paste_image(w, cx)
         {
@@ -162,7 +163,7 @@ impl Editor {
             return;
         }
         let key = &event.keystroke;
-        let smart = !key.modifiers.platform
+        let smart = !key.modifiers.secondary()
             && match key.key.as_str() {
                 "enter" if !key.modifiers.shift => self.list_key(None, w, cx),
                 "tab" if !key.modifiers.control && !key.modifiers.alt => {
@@ -181,7 +182,7 @@ impl Editor {
         }
         let m = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
-        if !m.platform && key == "backspace" && l.erase_pair() {
+        if !m.secondary() && key == "backspace" && l.erase_pair() {
             cx.stop_propagation();
             w.prevent_default();
             self.changed(cx);
@@ -272,7 +273,7 @@ impl Editor {
             }
         }
         // Transfer focus only across adjacent editable text, never skip a table or image.
-        if !m.platform && !m.shift && sel.is_empty() {
+        if !m.secondary() && !m.shift && sel.is_empty() {
             let back = matches!(key, "left" | "up") && i == 0;
             let forward = matches!(key, "right" | "down") && i == l.text().len();
             if (back || forward)
@@ -296,7 +297,7 @@ impl Editor {
                 .map_or(0, |(p, _)| p)
         };
         let next = || i + l.text()[i..].graphemes(true).next().map_or(0, str::len);
-        match (m.platform, key) {
+        match (m.secondary(), key) {
             (true, "a") => {
                 l.state.anchor = 0;
                 l.state.cursor = l.text().len();

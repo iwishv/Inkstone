@@ -87,7 +87,11 @@ impl EntityInputHandler for Editor {
             return Some(bounds);
         };
         Some(Bounds::new(
-            f.point(byte(l.text(), r.start)),
+            f.point(if l.marked.is_some() {
+                l.state.cursor
+            } else {
+                byte(l.text(), r.start)
+            }),
             size(px(1.), f.height),
         ))
     }

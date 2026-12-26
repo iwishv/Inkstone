@@ -190,7 +190,7 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                     let at = click.hit(e.position);
-                    if e.modifiers.platform {
+                    if e.modifiers.secondary() {
                         let text = if active {
                             s.live.as_ref().unwrap().text().to_owned()
                         } else {

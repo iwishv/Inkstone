@@ -1,4 +1,5 @@
 use async_channel::{Receiver, Sender};
+#[cfg(target_os = "macos")]
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
@@ -36,11 +37,13 @@ pub(super) fn endpoint(base: &str, claude: bool) -> Result<reqwest::Url, String>
 fn local(url: &reqwest::Url) -> bool {
     matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
+#[cfg(target_os = "macos")]
 pub(super) fn load_key(url: &str) -> Result<String, String> {
     let secret =
         get_generic_password(SERVICE, url).map_err(|_| "无法读取钥匙串，请重新配置 API Key")?;
     String::from_utf8(secret).map_err(|_| "密钥格式错误".into())
 }
+#[cfg(target_os = "macos")]
 pub(super) fn store_key(url: &str, key: &str) -> Result<(), String> {
     let result = if key.is_empty() {
         delete_generic_password(SERVICE, url)
@@ -51,6 +54,32 @@ pub(super) fn store_key(url: &str, key: &str) -> Result<(), String> {
         Ok(()) => Ok(()),
         Err(e) if e.code() == -25300 && key.is_empty() => Ok(()),
         Err(_) => Err("钥匙串写入失败，请检查访问权限".into()),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn credential(url: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(SERVICE, url).map_err(|_| "无法连接系统密钥库".into())
+}
+#[cfg(not(target_os = "macos"))]
+pub(super) fn load_key(url: &str) -> Result<String, String> {
+    credential(url)?.get_password().map_err(|e| match e {
+        keyring::Error::NoEntry => "未找到密钥，请重新配置 API Key".into(),
+        _ => "无法读取系统密钥库，请检查服务是否可用并解锁".into(),
+    })
+}
+#[cfg(not(target_os = "macos"))]
+pub(super) fn store_key(url: &str, key: &str) -> Result<(), String> {
+    let entry = credential(url)?;
+    let result = if key.is_empty() {
+        entry.delete_credential()
+    } else {
+        entry.set_password(key)
+    };
+    match result {
+        Ok(()) => Ok(()),
+        Err(keyring::Error::NoEntry) if key.is_empty() => Ok(()),
+        Err(_) => Err("系统密钥库写入失败，请确认凭据服务已启用并解锁".into()),
     }
 }
 

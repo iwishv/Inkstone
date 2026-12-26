@@ -59,7 +59,14 @@ impl Default for Values {
         Self {
             mode: Mode::System,
             paper: Paper::default(),
-            fonts: ["PingFang SC".into(), ".SystemUIFont".into(), "Menlo".into()],
+            fonts: if cfg!(windows) {
+                ["Microsoft YaHei UI", "Segoe UI", "Consolas"]
+            } else if cfg!(target_os = "linux") {
+                ["Noto Sans CJK SC", "DejaVu Sans", "DejaVu Sans Mono"]
+            } else {
+                ["PingFang SC", ".SystemUIFont", "Menlo"]
+            }
+            .map(String::from),
             metrics: [17, 175, 12, 820],
             shortcuts: Default::default(),
         }
@@ -99,7 +106,36 @@ impl Values {
         let defaults = Self::default();
         for (i, f) in self.fonts.iter_mut().enumerate() {
             if !names.contains(f) {
-                *f = defaults.fonts[i].clone();
+                let candidates: &[&str] = match i {
+                    0 => &[
+                        "Microsoft YaHei UI",
+                        "PingFang SC",
+                        "Noto Sans CJK SC",
+                        "Source Han Sans SC",
+                        "WenQuanYi Micro Hei",
+                        "SimSun",
+                    ],
+                    1 => &[
+                        "Segoe UI",
+                        ".SystemUIFont",
+                        "Noto Sans",
+                        "DejaVu Sans",
+                        "Liberation Sans",
+                    ],
+                    _ => &[
+                        "Consolas",
+                        "Menlo",
+                        "Cascadia Mono",
+                        "DejaVu Sans Mono",
+                        "Liberation Mono",
+                    ],
+                };
+                *f = std::iter::once(defaults.fonts[i].as_str())
+                    .chain(candidates.iter().copied())
+                    .find_map(|c| names.iter().find(|n| n.eq_ignore_ascii_case(c)))
+                    .or_else(|| names.first())
+                    .unwrap_or(&defaults.fonts[i])
+                    .clone();
             }
         }
     }
@@ -223,9 +259,7 @@ impl Settings {
         let file = if cfg!(feature = "layout-test") {
             None
         } else {
-            std::env::var_os("HOME").map(|home| {
-                PathBuf::from(home).join("Library/Application Support/Inkstone/preferences.json")
-            })
+            platform::data_path("preferences.json")
         };
         let mut values: Values = file
             .as_ref()
@@ -239,6 +273,14 @@ impl Settings {
                 *name = default;
             }
         }
+        #[cfg(not(target_os = "macos"))]
+        let names = {
+            let mut names = cx.text_system().all_font_names();
+            names.retain(|n| !n.starts_with('.'));
+            names.sort_by_cached_key(|n| n.to_lowercase());
+            values.normalize(&names);
+            names
+        };
         let query = cx.new(|cx| InputState::new(w, cx).placeholder("搜索本机字体"));
         let editor = cx.weak_entity();
         cx.intercept_keystrokes(move |event, w, cx| {
@@ -259,7 +301,10 @@ impl Settings {
         let s = Self {
             values,
             open: false,
+            #[cfg(target_os = "macos")]
             names: Vec::new(),
+            #[cfg(not(target_os = "macos"))]
+            names,
             file,
             picker: None,
             keys_open: false,
@@ -276,6 +321,12 @@ impl Settings {
         let mode = self.values.mode.resolve(w.appearance());
         ink::set_dark(mode.is_dark());
         Theme::change(mode, Some(w), cx);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let theme = Theme::global_mut(cx);
+            theme.font_family = self.values.fonts[1].clone().into();
+            theme.mono_font_family = self.values.fonts[2].clone().into();
+        }
     }
 }
 #[cfg(test)]
@@ -291,6 +342,20 @@ mod tests {
         assert!(old.same_layout(&layout));
         assert_eq!(old.width(), 900.);
         assert_eq!(old.mode, Mode::Dark);
+    }
+    #[test]
+    fn resolve_missing_fonts_by_role() {
+        let mut prefs = Values::default();
+        prefs.fonts = ["missing".into(), "User Font".into(), "missing".into()];
+        prefs.normalize(&[
+            "User Font".into(),
+            "Source Han Sans SC".into(),
+            "Liberation Mono".into(),
+        ]);
+        assert_eq!(
+            prefs.fonts,
+            ["Source Han Sans SC", "User Font", "Liberation Mono"]
+        );
     }
     #[test]
     fn theme_selection() {

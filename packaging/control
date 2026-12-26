@@ -1,0 +1,7 @@
+Package: inkstone
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Inkstone <iwishv@users.noreply.github.com>
+Depends: libc6 (>= 2.39), libstdc++6, libfontconfig1, libfreetype6, libxkbcommon-x11-0, libxcb-randr0, libxcb-shape0, libxcb-xfixes0, libwayland-client0, libvulkan1, libasound2t64, libdbus-1-3, libglib2.0-bin, curl
+Recommends: fonts-noto-cjk, gnome-keyring, xdg-desktop-portal
+Description: Inkstone native Markdown editor

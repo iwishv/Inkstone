@@ -5,7 +5,8 @@ pub(super) fn open_editor(cx: &mut App) {
         WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some("墨页".into()),
-                traffic_light_position: Some(point(px(15.), px(TITLE_HEIGHT / 2. - 7.))),
+                traffic_light_position: cfg!(target_os = "macos")
+                    .then_some(point(px(15.), px(TITLE_HEIGHT / 2. - 7.))),
                 ..TitleBar::title_bar_options()
             }),
             window_min_size: Some(size(px(610.), px(360.))),
@@ -22,7 +23,11 @@ pub(super) fn open_editor(cx: &mut App) {
                 s.resume_session(window, cx);
                 s.offer_recovery(window, cx);
             });
-            #[cfg(feature = "layout-test")]
+            #[cfg(all(
+                feature = "layout-test",
+                target_os = "macos",
+                not(feature = "portable-pdf")
+            ))]
             if std::env::var_os("INKSTONE_RESEARCH_TEST").is_some() {
                 tabs::split::smoke(editor.clone(), window, cx);
             }

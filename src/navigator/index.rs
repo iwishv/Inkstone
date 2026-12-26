@@ -101,7 +101,7 @@ impl Index {
                     && workspace::note(&p)
                     && let Some(name) = p.strip_prefix(root).ok().and_then(Path::to_str)
                 {
-                    index.paths.push(name.into());
+                    index.paths.push(platform::relative_name(name));
                 }
             }
         }

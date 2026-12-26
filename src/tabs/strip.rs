@@ -109,7 +109,8 @@ impl Editor {
                 button("+")
                     .px_2()
                     .tooltip(|w, cx| {
-                        gpui_component::tooltip::Tooltip::new("新建标签页  ⌘T").build(w, cx)
+                        gpui_component::tooltip::Tooltip::new(platform::hint("新建标签页  ⌘T"))
+                            .build(w, cx)
                     })
                     .on_click(cx.listener(|s, _, w, cx| s.new_tab(w, cx))),
             )

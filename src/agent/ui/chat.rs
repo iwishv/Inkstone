@@ -108,7 +108,7 @@ impl Editor {
                     .text_center()
                     .text_xs()
                     .text_color(ink::muted())
-                    .child("⌘L 询问选区　⌘⇧I 改写选区"),
+                    .child(platform::hint("⌘L 询问选区　⌘⇧I 改写选区")),
             );
             log = log.child(
                 stack()

@@ -346,6 +346,9 @@ impl Editor {
         self.restore_doc(after, pos, w, cx);
     }
     pub(super) fn tab_field(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+            return;
+        }
         if self.focus.is_focused(w) && self.list_key(Some(back), w, cx) {
             return;
         }
@@ -438,6 +441,20 @@ mod tests {
         let mut word = Live::new("don".into());
         word.place(3, false);
         assert!(!word.pair("'"));
+    }
+    #[test]
+    fn ime_replaces_composition_without_eating_surrounding_text() {
+        let mut l = Live::new("🌱你好。".into());
+        l.insert(Some(2..4), "zhong", true, Some(5..5));
+        assert_eq!(l.text(), "🌱zhong。");
+        l.insert(None, "中文", true, Some(1..1));
+        assert_eq!(l.state.utf16(l.state.cursor), 3);
+        l.insert(None, "中文", false, None);
+        assert_eq!(l.text(), "🌱中文。");
+        assert!(l.marked.is_none());
+        l.insert(None, "pin", true, None);
+        l.insert(None, "", false, None);
+        assert_eq!(l.text(), "🌱中文。");
     }
     #[test]
     fn compose_chinese_next_to_emoji() {

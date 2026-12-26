@@ -6,8 +6,7 @@ use std::{
 };
 
 fn directory() -> io::Result<PathBuf> {
-    let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("找不到用户目录"))?;
-    Ok(PathBuf::from(home).join("Library/Application Support/Inkstone/Recovery"))
+    platform::data_path("Recovery").ok_or_else(|| io::Error::other("找不到用户目录"))
 }
 
 // Lock a separate file: atomic replacements of the draft change its inode.
@@ -17,11 +16,7 @@ struct Draft {
 }
 impl Draft {
     fn create(root: &Path) -> io::Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(root)?;
+        platform::private_dir(root)?;
         let file = tempfile::Builder::new()
             .prefix("note-")
             .suffix(".lock")
@@ -200,7 +195,9 @@ impl Editor {
                     self.autosave.clear();
                     self.message = "已自动保存".into();
                 }
-                Err(e) => self.message = format!("自动保存暂停：{e}，请按 ⌘S 保存"),
+                Err(e) => {
+                    self.message = platform::hint(&format!("自动保存暂停：{e}，请按 ⌘S 保存"))
+                }
             }
             cx.notify();
         }
@@ -260,7 +257,7 @@ impl Editor {
                         s.raw = false;
                         s.span = None;
                         s.dirty = true;
-                        s.message = "草稿已恢复 · ⌘S 另存为".into();
+                        s.message = platform::hint("草稿已恢复 · ⌘S 另存为");
                         w.focus(&s.focus);
                     }
                     Ok(2) => {
@@ -280,6 +277,20 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::{Autosave, Draft, fs, io, save_existing};
+    #[test]
+    fn autosave_unicode_crlf_and_conflict() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("中文 笔记.md");
+        let baseline = "# 标题\r\n原文\r\n";
+        let next = "# 标题\r\n新内容 🌱\r\n";
+        fs::write(&path, baseline)?;
+        save_existing(&path, baseline, next)?;
+        assert_eq!(fs::read_to_string(&path)?, next);
+        assert!(save_existing(&path, baseline, "过期写入").is_err());
+        assert_eq!(fs::read_to_string(&path)?, next);
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
     #[test]
     fn interrupted_session_and_discard() -> io::Result<()> {
         let tmp = tempfile::tempdir()?;

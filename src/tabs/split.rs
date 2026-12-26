@@ -1,5 +1,9 @@
 use super::*;
-#[cfg(feature = "layout-test")]
+#[cfg(all(
+    feature = "layout-test",
+    target_os = "macos",
+    not(feature = "portable-pdf")
+))]
 pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();

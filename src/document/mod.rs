@@ -544,7 +544,6 @@ pub fn save_checked(
     text: &str,
     baseline: Option<&str>,
 ) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     use std::{fs, io::Write};
     let target = if path.exists() {
         path.canonicalize()?
@@ -559,11 +558,11 @@ pub fn save_checked(
             .unwrap_or_default()
             .as_nanos()
     ));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&tmp)?;
     let result = (|| {
         file.write_all(text.as_bytes())?;
         if let Ok(meta) = fs::metadata(&target) {
@@ -580,6 +579,7 @@ pub fn save_checked(
                 return Err(std::io::Error::other("原文件已更改或不可写"));
             }
         }
+        drop(file);
         fs::rename(&tmp, &target)
     })();
     if result.is_err() {

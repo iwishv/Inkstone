@@ -234,9 +234,43 @@ Agent 不会执行脚本。原文重复、文件有未保存更改、预览后�
 - 在对话框输入 `/工具 新建一篇实验总结，保存为总结.md`，助手可提议搜索、引用、写入操作。检查建议后手动执行。也可在「工具」填写目标文件名，点「回复写入文件」。确认会用完整回复新建或替换文件，不进入编辑器撤销栈；正在编辑的笔记请用改写。
 - 默认不附文档。普通对话附带最近六轮问答；改写仅发本次要求和指定原文，两种模式都会附加显式引用的笔记。请先核对服务地址，避免发送敏感内容。
 - 普通问答以明文存于 `~/Library/Application Support/Inkstone/conversations.json`。新对话、切换模型或笔记不会删除存档。在「工具」中恢复、重命名或删除会话。点「编辑并重试」可修改旧问题再发送，回复作为新一轮加入当前会话。
-- API Key 通过 macOS 钥匙串管理；服务地址和模型保存在 `~/Library/Application Support/Inkstone/ai.json`。不要在地址或对话中粘贴密钥。
+- API Key 通过系统密钥库管理；服务地址和模型保存在用户数据目录的 `ai.json`。不要在地址或对话中粘贴密钥。
 
-## 从源码构建
+## 跨平台开发状态
+
+macOS 为现有应用版本。Windows 和 Linux 处于试验阶段，安装包仍需在对应系统上验收。三平台原生检查见 [Desktop checks](.github/workflows/desktop.yml)，包含内核测试、应用编译和单元测试，不代替桌面交互验收。
+
+| 系统 | 用户数据目录 | 常用快捷键 |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/Inkstone` | ⌘S 保存，⌘1 一级标题 |
+| Windows | `%APPDATA%\Inkstone` | Ctrl+S 保存，Ctrl+1 一级标题 |
+| Linux | `$XDG_DATA_HOME/inkstone`，默认 `~/.local/share/inkstone` | Ctrl+S 保存，Ctrl+1 一级标题 |
+
+用户数据目录包含设置、会话、自动恢复草稿和历史版本。已保存的 Markdown 仍在原位置。Windows 和 Linux 的菜单在应用内，暂不提供 ChatGPT 浏览器授权。Linux 通过 `gio trash` 移入回收站，Windows 暂需在文件资源管理器中操作。
+
+在 Windows 安装 Rust MSVC 工具链、Visual Studio C++ 构建工具及 Windows SDK；在 Ubuntu 24.04 安装工作流所列依赖，建议另装 `fonts-noto-cjk`。在仓库根目录执行 `cargo run --locked` 启动开发版。联网插图和 DOI 查询需要系统 curl。
+
+### 打包与发布
+
+在 GitHub Actions 的 [Desktop installers](.github/workflows/release.yml) 中选择 Run workflow 试打包，完成后从 Artifacts 下载安装包，不会创建 Release。
+
+- macOS：Intel 和 Apple Silicon 各一个 DMG。已准备好离线公式资源的 Mac 也可执行 `make dmg`，输出在 `target/dist/`。目前仅临时签名，未公证。
+- Windows x64：当前用户安装的 EXE，未进行代码签名。
+- Linux x64：基于 Ubuntu 24.04 的 DEB 和 AppImage，推荐同版本系统。AppImage 仍需要兼容的系统库、图形驱动和 FUSE，下载后需赋予执行权限。
+
+正式发布时，先确认四个构建任务全部通过，再推送与 Cargo.toml 版本完全一致的 `vX.Y.Z` 标签。工作流会重新构建并测试，检查五个安装包，生成 SHA256SUMS，上传至草稿后再公开。不要重复推送已发布的标签。
+
+### Windows / Linux 运行环境
+
+安装包包含 PDFium、Tectonic 和预热的公式缓存。下面关于手动准备这些组件的说明适用于源码运行。
+
+- **密钥**：Windows 使用凭据管理器；Linux 使用桌面 Secret Service（如 GNOME Keyring，需要 D-Bus 和已解锁的密钥库）。不可用时会提示错误，不把 API Key 存入配置文件。第一阶段只保存在内存中的密钥需重新填写。
+- **输入和外观**：拼音组合时将选词键留给输入法；主题可以跟随系统或手动切换。缺少指定字体时按中文、英文和代码分别查找本机替代字体。
+- **PDF**：安装与 CPU 架构匹配的 [PDFium](https://github.com/bblanchon/pdfium-binaries/releases) 动态库，在墨页可执行文件旁放置 `pdfium.dll` 或 `libpdfium.so`，也可将 `INKSTONE_PDFIUM` 指向库文件的绝对路径。只使用可信来源。重新启动后可翻页、缩放、拖选、高亮、划线、添加批注、另存副本和引用原页。单份文件上限 256 MiB，扫描件不含文本层时无法选字。macOS 默认仍使用 PDFKit。
+- **LaTeX**：除 PDFium 外，还需安装 [Tectonic](https://tectonic-typesetting.github.io/)。将 `tectonic.exe` 或 `tectonic` 放在墨页可执行文件旁，或设置 `INKSTONE_TECTONIC` 为绝对路径。启动前将 `INKSTONE_TEX_CACHE` 和 `TECTONIC_CACHE_DIR` 指向同一个绝对缓存目录，创建该目录并在仓库根目录运行一次 `tectonic --untrusted -r 0 smoke.tex` 联网准备宏包。之后墨页只使用离线缓存；资源不全时采用简化显示。Windows 和 Linux 没有 macOS 的 sandbox-exec 系统隔离，仅对可信文档启用外部排版。
+- **验证**：设置好动态库后执行 `cargo test --locked portable_pdf_roundtrip -- --ignored`，准备公式资源后执行 `cargo test --locked offline_math -- --ignored`。Mac 开发者可以增加 `--features portable-pdf` 并指定 `INKSTONE_PDFIUM` 来验证跨平台阅读器。
+
+## 从源码构建（macOS）
 
 需要 macOS、Rust 工具链、Xcode Command Line Tools 和独立的 Tectonic 可执行文件。首次下载依赖和准备公式资源需要联网。以下命令在仓库根目录执行。
 
@@ -276,6 +310,7 @@ open "target/墨页.app"
 
 | 要修改的功能 | 从这里看 |
 | --- | --- |
+| 平台路径、文件系统差异 | `platform/` |
 | 窗口、菜单与退出 | `app/` |
 | 主界面、侧栏、段落预览 | `ui/layout.rs`、`ui/sidebar.rs`、`ui/preview.rs` |
 | Markdown 解析、行内标记、公式语法 | `document/`（也是 `core` 的库入口，不依赖图形界面） |

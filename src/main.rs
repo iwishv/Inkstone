@@ -6,6 +6,7 @@ mod live;
 mod math;
 mod media;
 mod navigator;
+mod platform;
 mod prediction;
 mod research;
 mod settings;
@@ -15,7 +16,9 @@ mod ui;
 use app::termination;
 use editor::{editing, grid, history, smart, viewport};
 use math::{equation, formulas, latex};
-use research::{bib, pdf, reader};
+#[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
+use research::pdf;
+use research::{bib, reader};
 use storage::{recovery, versions, workspace};
 use ui::{icons, ink, library, sidebar};
 
@@ -83,6 +86,8 @@ enum Exit {
 }
 
 struct Editor {
+    #[cfg(not(target_os = "macos"))]
+    menu_bar: Entity<gpui_component::menu::AppMenuBar>,
     buffer_id: tabs::split::Buffer,
     split: Option<tabs::split::Split>,
     library: library::Panel,

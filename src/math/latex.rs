@@ -1,12 +1,13 @@
 use gpui::{Div, RenderImage, div, img, prelude::*, px};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
-    fs, io,
-    os::unix::process::CommandExt,
+    fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
     time::{Duration, Instant},
 };
+use std::{io, sync::Arc};
 
 #[derive(Clone)]
 pub struct Picture {
@@ -65,6 +66,7 @@ impl Picture {
         )
     }
 }
+#[cfg(target_os = "macos")]
 fn resources() -> io::Result<(PathBuf, PathBuf)> {
     let exe = std::env::current_exe()?;
     let bin = exe.parent().unwrap();
@@ -77,6 +79,27 @@ fn resources() -> io::Result<(PathBuf, PathBuf)> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
         Ok((root.join("tectonic"), root.join("tex-cache")))
     }
+}
+#[cfg(not(target_os = "macos"))]
+fn resources() -> io::Result<(PathBuf, PathBuf)> {
+    let bin = std::env::current_exe()?;
+    let dir = bin.parent().ok_or(io::ErrorKind::NotFound)?;
+    let engine = std::env::var_os("INKSTONE_TECTONIC")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            dir.join(if cfg!(windows) {
+                "tectonic.exe"
+            } else {
+                "tectonic"
+            })
+        });
+    let cache = std::env::var_os("INKSTONE_TEX_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dir.join("tex-cache"));
+    if !engine.is_absolute() || !cache.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok((engine, cache))
 }
 fn source(tex: &str, display: bool) -> String {
     let tex = tex.trim();
@@ -114,26 +137,44 @@ pub fn render(tex: &str, display: bool) -> io::Result<Picture> {
         .tempdir()?;
     let work = dir.path().canonicalize()?;
     fs::write(work.join("math.tex"), source(tex, display))?;
-    let mut cmd = Command::new("/usr/bin/sandbox-exec");
-    for (name, path) in [("WORK", &work), ("ENGINE", &bin), ("CACHE", &cache)] {
-        cmd.arg("-D").arg(format!("{name}={}", path.display()));
-    }
-    cmd.arg("-p")
-        .arg(include_str!("latex.sb"))
-        .arg(bin)
-        .args(["--untrusted", "--only-cached", "-r", "0", "math.tex"])
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut cmd = Command::new("/usr/bin/sandbox-exec");
+        for (name, path) in [("WORK", &work), ("ENGINE", &bin), ("CACHE", &cache)] {
+            cmd.arg("-D").arg(format!("{name}={}", path.display()));
+        }
+        cmd.arg("-p").arg(include_str!("latex.sb")).arg(&bin);
+        cmd
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = Command::new(&bin);
+    cmd.args(["--untrusted", "--only-cached", "-r", "0", "math.tex"])
         .current_dir(&work)
         .env_clear()
         .env("HOME", &work)
         .env("TMPDIR", &work)
         .env("TECTONIC_CACHE_DIR", cache)
-        .env("PATH", "/usr/bin:/bin")
+        .env("TEMP", &work)
+        .env("TMP", &work)
         .stdin(Stdio::null())
         .stdout(Stdio::null());
+    #[cfg(unix)]
+    cmd.env("PATH", "/usr/bin:/bin");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+        for name in ["SystemRoot", "WINDIR", "LOCALAPPDATA", "APPDATA"] {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
+    }
     if !cfg!(test) {
         cmd.stderr(Stdio::null());
     }
     // Only async-signal-safe system calls between fork and exec.
+    #[cfg(unix)]
     unsafe {
         cmd.pre_exec(|| {
             for (kind, amount) in [
@@ -170,8 +211,15 @@ pub fn render(tex: &str, display: bool) -> io::Result<Picture> {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    let bytes = fs::read(work.join("math.pdf"))?;
+    let output = work.join("math.pdf");
+    if fs::symlink_metadata(&output)?.len() > 16 * 1024 * 1024 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let bytes = fs::read(output)?;
+    #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
     let pixels = crate::pdf::raster(&bytes).ok_or(io::ErrorKind::InvalidData)?;
+    #[cfg(any(not(target_os = "macos"), feature = "portable-pdf"))]
+    let pixels = crate::research::engine::raster(bytes).map_err(io::Error::other)?;
     Ok(Picture {
         night: Default::default(),
         w: pixels.width() as f32 / 2.,
@@ -184,7 +232,7 @@ pub fn render(tex: &str, display: bool) -> io::Result<Picture> {
 mod tests {
     use super::*;
     #[test]
-    #[ignore = "requires the local offline bundle and macOS sandbox"]
+    #[ignore = "requires the local offline bundle and PDF rasterizer"]
     fn offline_math() {
         for (tex, display) in [
             (

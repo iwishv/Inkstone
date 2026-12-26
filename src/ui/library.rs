@@ -10,6 +10,7 @@ mod tests {
         fs::write(root.join("子/a.md"), "开头\r\n任务42 任务3").unwrap();
         fs::write(root.join("b.txt"), "任务1").unwrap();
         fs::write(root.join(".hidden.md"), "任务4").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("b.txt"), root.join("link.md")).unwrap();
         let mut q = Query {
             root: root.clone(),
