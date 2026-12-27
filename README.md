@@ -48,8 +48,6 @@
 
 macOS 版仅作临时签名，未经 Apple 公证；Windows 安装程序未签名。Windows 和 Linux 版仍处于试验阶段。
 
-仓库目前为私有，下载安装包需要登录有仓库访问权限的 GitHub 账号。
-
 <details>
 <summary>Linux 如何运行 AppImage？</summary>
 
