@@ -100,7 +100,7 @@ git push -u origin HEAD
 
 ```sh
 cargo +stable test --locked --manifest-path core/Cargo.toml
-cargo +stable check --locked --all-targets --features layout-test
+cargo +stable build --locked --all-targets --features layout-test
 cargo +stable build --locked
 cargo +stable test --locked
 ```
@@ -123,6 +123,21 @@ INKSTONE_LAYOUT_TEST=README.md cargo run --locked --features layout-test
 ```
 
 [Desktop checks](.github/workflows/desktop.yml) 在 macOS、Windows 和 Ubuntu 上执行内核测试、应用检查、构建、应用测试及 PDFium 专项测试。编译 `layout-test` 只验证代码能编译。涉及窗口、输入法、剪贴板或滚动的修改，还需在可用平台上实测，在 PR 中列出未验证的平台和原因。
+
+### 什么时候会运行 CI
+
+| 操作 | Desktop checks 行为 |
+| --- | --- |
+| 推送功能分支 | 等创建 PR 后再检查。需要提前检查时，在 Actions 中手动运行 |
+| 创建 PR、重新打开或更新代码 | 运行三平台检查，同一 PR 有新提交时取消旧任务 |
+| 仅改 `README.md`、`CONTRIBUTING.md` 或 `docs/` | 跳过自动桌面检查，仍需自行预览并检查链接 |
+| 合并到 `main` | 普通双亲合并会核对成功 PR 的测试快照。文件树完全相同时复用结果 |
+| 直接推送、Squash、Rebase 或无法核实 PR 结果 | 对涉及代码的变更执行完整检查 |
+| 推送版本标签 | 只触发对应的安装包工作流，保留构建、测试及校验步骤 |
+
+桌面检查和安装包按平台、架构分别缓存 Rust 依赖。首次运行、切换工具链或依赖变化后可能需要重新编译。为后续 PR 准备主分支缓存，涉及依赖清单、锁文件、`compat/`、Rust 工具链、Cargo 配置或桌面检查工作流本身的合并仍会在 `main` 完整构建。需要强制执行全套检查时，在 Actions 中选择 **Desktop checks → Run workflow**。
+
+修改合并判定逻辑后，可在仓库根目录执行 `bash tests/ci/reuse-desktop.sh`，使用临时 Git 仓库验证复用规则。
 
 ## 代码与数据保护
 

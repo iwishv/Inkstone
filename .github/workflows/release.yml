@@ -50,6 +50,18 @@ jobs:
       - if: runner.os != 'macOS'
         run: |
           python -m pip install --only-binary=:all: --no-deps pypdfium2==5.13.0 Pillow==11.3.0
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: installers-${{ matrix.os }}-${{ runner.arch }}
+          cache-bin: false
+          workspaces: |
+            .
+            core
       - name: Prepare offline resources
         shell: bash
         env:
@@ -58,8 +70,6 @@ jobs:
       - name: Build and test
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup override set stable
           cargo test --locked --manifest-path core/Cargo.toml
           cargo build --locked --release
           cargo test --locked --release
@@ -68,7 +78,7 @@ jobs:
             cargo test --locked --release portable_pdf_roundtrip -- --ignored
           fi
       - if: runner.os == 'macOS'
-        run: make dmg
+        run: INKSTONE_PREBUILT=1 make dmg
       - if: runner.os == 'Linux'
         run: bash packaging/linux/build.sh "$VERSION"
       - if: runner.os == 'Windows'
