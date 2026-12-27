@@ -47,6 +47,14 @@ mod tests {
         );
     }
     #[test]
+    fn numbered_continuation() {
+        let doc = "1. 甲\n2. 新\n   续行\n2. 乙";
+        assert_eq!(
+            super::renumber(doc.into(), doc.find('新').unwrap(), false).0,
+            "1. 甲\n2. 新\n   续行\n3. 乙"
+        );
+    }
+    #[test]
     fn increment_and_reset() {
         assert_eq!(continuation("  9) [x] 完成").unwrap().1, "  10) [ ] ");
         assert!(continuation("2026.07").is_none());
@@ -66,6 +74,10 @@ static ITEM: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"^([ \t]*)([-+*]|[0-9]{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?").unwrap()
 });
 
+pub(crate) fn is_list_item(line: &str) -> bool {
+    ITEM.is_match(line)
+}
+
 fn continuation(line: &str) -> Option<(usize, String)> {
     let c = ITEM.captures(line)?;
     let mark = &c[2];
@@ -84,7 +96,8 @@ fn shift_branch(doc: &str, at: usize, back: bool) -> Option<(String, usize)> {
     let prev = doc[..start]
         .lines()
         .rev()
-        .map_while(|s| ITEM.captures(s))
+        .take_while(|s| is_list_item(s) || s.starts_with([' ', '\t']))
+        .filter_map(|s| ITEM.captures(s))
         .find(|c| {
             if back {
                 c[1].len() < depth
@@ -123,7 +136,7 @@ fn renumber(doc: String, mut at: usize, moved: bool) -> (String, usize) {
     let start = doc[..at].rfind('\n').map_or(0, |i| i + 1);
     let mut first = start;
     for line in doc[..start].split_inclusive('\n').rev() {
-        if !ITEM.is_match(line) {
+        if !ITEM.is_match(line) && !line.starts_with([' ', '\t']) {
             break;
         }
         first -= line.len();
@@ -132,7 +145,14 @@ fn renumber(doc: String, mut at: usize, moved: bool) -> (String, usize) {
     let mut result = doc[..first].to_owned();
     let mut offset = first;
     for line in doc[first..].split_inclusive('\n') {
-        let Some(c) = ITEM.captures(line) else { break };
+        let Some(c) = ITEM.captures(line) else {
+            if !line.starts_with([' ', '\t']) {
+                break;
+            }
+            result.push_str(line);
+            offset += line.len();
+            continue;
+        };
         let depth = c[1].len();
         levels.retain(|&k, _| k <= depth);
         let mark = c.get(2).unwrap().as_str();

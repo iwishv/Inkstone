@@ -308,18 +308,18 @@ impl Editor {
         else {
             return false;
         };
-        if md == plain {
+        let block = data.is_some()
+            || md.contains('\n')
+            || md.starts_with(['#', '>'])
+            || md.starts_with("| ")
+            || crate::editor::smart::is_list_item(&md);
+        if md == plain && !block {
             return false;
         }
         let doc = self.snapshot(cx);
         let range = self.selection_range().unwrap_or(doc.len()..doc.len());
         let mut insert = md.replace('\n', self.newline);
-        if data.is_some()
-            || md.contains('\n')
-            || md.starts_with(['#', '>'])
-            || md.starts_with("- ")
-            || md.starts_with("| ")
-        {
+        if block {
             let gap = self.newline.repeat(2);
             if range.start > 0 && !doc[..range.start].ends_with(&gap) {
                 insert.insert_str(0, &gap);
