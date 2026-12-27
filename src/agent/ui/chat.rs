@@ -200,6 +200,7 @@ impl Editor {
                         }
                         Proposal::Search { name } => {
                             let a = s.ai();
+                            a.work.history_input = None;
                             a.work.drawer = true;
                             a.work.query =
                                 Some(cx.new(|cx| InputState::new(w, cx).default_value(name)));

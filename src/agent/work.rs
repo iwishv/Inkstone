@@ -28,6 +28,8 @@ use std::{
 };
 #[derive(Clone, Serialize, Deserialize)]
 struct Session {
+    #[serde(default)]
+    pinned: bool,
     title: String,
     turns: Vec<(String, String)>,
     provider: usize,
@@ -45,6 +47,9 @@ pub(super) struct Work {
     active: Option<usize>,
     pub drawer: bool,
     pub query: Option<Entity<InputState>>,
+    pub(super) history_input: Option<Entity<InputState>>,
+    filter: String,
+    history_rows: std::cell::OnceCell<Vec<usize>>,
     results: Vec<String>,
     pub pending: Option<Pending>,
     pub inline: bool,
@@ -68,6 +73,24 @@ fn archive() -> Option<PathBuf> {
     Config::file().map(|p| p.with_file_name("conversations.json"))
 }
 impl Work {
+    fn matching_sessions(&self) -> Vec<usize> {
+        let key = self.filter.trim().to_lowercase();
+        let matches = |text: &str| text.to_lowercase().contains(&key);
+        let mut ids: Vec<_> = (0..self.sessions.len())
+            .rev()
+            .filter(|&i| {
+                let s = &self.sessions[i];
+                key.is_empty()
+                    || matches(&s.title)
+                    || matches(&s.model)
+                    || s.turns.iter().any(|(q, a)| matches(q) || matches(a))
+            })
+            .collect();
+        // Sort the view only: active and the row actions use archive indices.
+        ids.sort_by_key(|&i| !self.sessions[i].pinned);
+        ids
+    }
+
     pub fn load() -> Self {
         let sessions = archive()
             .and_then(|p| fs::read(p).ok())
@@ -78,7 +101,8 @@ impl Work {
             ..Default::default()
         }
     }
-    fn persist(&self) -> Result<(), String> {
+    fn persist(&mut self) -> Result<(), String> {
+        self.history_rows.take();
         if let Some(path) = archive() {
             fs::create_dir_all(path.parent().unwrap()).map_err(|_| "无法创建会话目录")?;
             document::save(&path, &serde_json::to_string(&self.sessions).unwrap())
@@ -92,6 +116,9 @@ impl Work {
         self.pending = None;
         self.results.clear();
         self.query = None;
+        self.history_input = None;
+        self.filter.clear();
+        self.history_rows.take();
         self.inline = false;
         self.pieces.clear();
         self.part = 0;
@@ -99,6 +126,7 @@ impl Work {
     pub fn record(&mut self, history: &[(String, String)], config: &Config) -> Result<(), String> {
         let i = *self.active.get_or_insert_with(|| {
             self.sessions.push(Session {
+                pinned: false,
                 title: history[0].0.chars().take(26).collect(),
                 turns: vec![],
                 provider: config.provider,
@@ -318,8 +346,17 @@ impl Editor {
                         cx.notify();
                     },
                 )));
-        } else {
+        } else if work.history_input.is_none() {
             list = list
+                .child(button("会话历史").on_click(cx.listener(|s, _, w, cx| {
+                    let work = &mut s.ai().work;
+                    work.filter.clear();
+                    work.history_rows.take();
+                    work.history_input = Some(cx.new(|cx| {
+                        InputState::new(w, cx).placeholder("标题、模型、对话内容或新名称")
+                    }));
+                    cx.notify();
+                })))
                 .child("笔记工具 · 搜索后点文件引用")
                 .child(Input::new(query).w_full())
                 .child(
@@ -446,10 +483,41 @@ impl Editor {
                         })),
                 );
             }
+        } else if let Some(input) = &work.history_input {
+            // Avoid scanning message bodies on every redraw of the input.
+            let ids = work.history_rows.get_or_init(|| work.matching_sessions());
             list = list
-                .child("本地会话 · 点标题恢复")
+                .child(Input::new(input).w_full())
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .child(button("搜索会话").on_click(cx.listener(|s, _, _, cx| {
+                            let work = &mut s.ai().work;
+                            if let Some(input) = &work.history_input {
+                                work.filter = input.read(cx).value().trim().to_owned();
+                                work.history_rows.take();
+                            }
+                            cx.notify();
+                        })))
+                        .child(button("清空搜索").on_click(cx.listener(|s, _, w, cx| {
+                            let work = &mut s.ai().work;
+                            work.filter.clear();
+                            work.history_rows.take();
+                            if let Some(input) = &work.history_input {
+                                input.update(cx, |v, cx| v.set_value("", w, cx));
+                            }
+                            cx.notify();
+                        })))
+                        .child(button("返回工具").on_click(cx.listener(|s, _, _, cx| {
+                            s.ai().work.history_input = None;
+                            cx.notify();
+                        }))),
+                )
+                .child(format!("{} 条会话 · 点标题恢复", ids.len()))
                 .child("上方输入框填写新名称后点重命名");
-            for (i, session) in work.sessions.iter().enumerate().rev() {
+            for &i in ids {
+                let session = &work.sessions[i];
                 list = list.child(
                     div()
                         .id(("session", i))
@@ -461,7 +529,17 @@ impl Editor {
                                 .id("resume")
                                 .cursor_pointer()
                                 .text_color(ink::accent())
-                                .child(format!("{} · {}", session.title, session.model))
+                                .child(format!(
+                                    "{}{} · {} · {} 轮",
+                                    if work.active == Some(i) {
+                                        "当前 · "
+                                    } else {
+                                        ""
+                                    },
+                                    session.title,
+                                    session.model,
+                                    session.turns.len()
+                                ))
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     let a = s.ai();
                                     let saved = a.work.sessions[i].clone();
@@ -486,12 +564,31 @@ impl Editor {
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
+                                .child(
+                                    button(if session.pinned {
+                                        "取消置顶"
+                                    } else {
+                                        "置顶"
+                                    })
+                                    .on_click(cx.listener(
+                                        move |s, _, _, cx| {
+                                            let a = s.ai();
+                                            a.work.sessions[i].pinned ^= true;
+                                            if let Err(e) = a.work.persist() {
+                                                a.work.sessions[i].pinned ^= true;
+                                                a.status = e;
+                                            }
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
                                 .child(button("重命名").on_click(cx.listener(
                                     move |s, _, _, cx| {
                                         let a = s.ai();
                                         let name = a
                                             .work
-                                            .query
+                                            .history_input
                                             .as_ref()
                                             .unwrap()
                                             .read(cx)
@@ -529,7 +626,11 @@ impl Editor {
         }
         div().flex_1().min_h_0().w_full().child(
             div()
-                .id("work-tools")
+                .id(if work.history_input.is_some() {
+                    "work-history"
+                } else {
+                    "work-tools"
+                })
                 .size_full()
                 .overflow_y_scroll()
                 .child(list),
@@ -546,6 +647,7 @@ mod tests {
         c.profiles[0].models.push("test".into());
         let turns = vec![("问".to_string(), "答".to_string())];
         w.sessions.push(super::Session {
+            pinned: true,
             title: "会话".into(),
             turns: turns.clone(),
             provider: 0,
@@ -554,6 +656,32 @@ mod tests {
         let data = serde_json::to_string(&w.sessions).unwrap();
         let sessions: Vec<super::Session> = serde_json::from_str(&data).unwrap();
         assert_eq!(sessions[0].turns, turns);
+        assert!(sessions[0].pinned);
+    }
+    #[test]
+    fn legacy_archive_search_preserves_indices_and_pin_order() {
+        let mut w = Work::default();
+        w.sessions = serde_json::from_str(
+            r#"[
+            {"title":"论文","turns":[["问题","HexPlane"]],"provider":0,"model":"mini"},
+            {"title":"草稿","turns":[["HexPlane","回答"]],"provider":0,"model":"other"},
+            {"title":"新对话","turns":[],"provider":0,"model":"mini"}
+        ]"#,
+        )
+        .unwrap();
+        assert_eq!(w.matching_sessions(), [2, 1, 0]);
+        w.sessions[0].pinned = true;
+        assert_eq!(w.matching_sessions(), [0, 2, 1]);
+        for (q, ids) in [
+            (" hexplane ", vec![0, 1]),
+            ("论文", vec![0]),
+            ("MINI", vec![0, 2]),
+            ("未命中", vec![]),
+        ] {
+            w.filter = q.into();
+            assert_eq!(w.matching_sessions(), ids);
+        }
+        assert_eq!(w.sessions[0].title, "论文");
     }
     #[test]
     fn scoped_notes() {

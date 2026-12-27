@@ -72,6 +72,7 @@ impl Editor {
                         pill("工具", a.work.drawer).on_click(cx.listener(|s, _, w, cx| {
                             let a = s.ai();
                             a.work.drawer = !a.work.drawer;
+                            a.work.history_input = None;
                             a.menu = None;
                             a.work.pending = None;
                             if a.work.query.is_none() {
