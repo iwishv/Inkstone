@@ -329,7 +329,7 @@ mod tests {
                 .create_text_object(
                     PdfPoints::new(24.),
                     PdfPoints::new(500.),
-                    "Moyink PDF",
+                    "Selection test PDF",
                     font,
                     PdfPoints::new(18.),
                 )
@@ -344,7 +344,7 @@ mod tests {
         #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
         crate::research::portable::check_crop(&p);
         let region = (0, 5);
-        assert_eq!(p.selected(Some(region)), "Inksto");
+        assert_eq!(p.selected(Some(region)), "Select");
         assert!(p.width > 0. && p.height > 0. && p.image.as_bytes(0).is_some());
         let r = p.glyphs[0].area;
         assert_eq!(p.hit(r.x + r.w / 2., r.y + r.h / 2.), Some(0));
