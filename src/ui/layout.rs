@@ -392,6 +392,16 @@ impl Render for Editor {
             .on_action(cx.listener(|s, _: &Zotero, _, cx| s.import_bib(None, None, cx)))
             .on_action(cx.listener(|s, _: &Bibliography, w, cx| s.bibliography(w, cx)))
             .on_action(
+                cx.listener(|s, _: &BibGB, w, cx| s.bibliography_style(bib::Style::Gb, w, cx)),
+            )
+            .on_action(
+                cx.listener(|s, _: &BibIEEE, w, cx| s.bibliography_style(bib::Style::Ieee, w, cx)),
+            )
+            .on_action(
+                cx.listener(|s, _: &BibAPA, w, cx| s.bibliography_style(bib::Style::Apa, w, cx)),
+            )
+            .on_action(cx.listener(|s, _: &EquationRef, w, cx| s.equation_reference(w, cx)))
+            .on_action(
                 cx.listener(|s, _: &QuickOpen, w, cx| {
                     s.navigate(navigator::Mode::Open, None, w, cx)
                 }),
@@ -482,6 +492,9 @@ impl Render for Editor {
                         d.child(self.sidebar(g.left, cx))
                             .child(self.grip(Edge::Directory, g, cx))
                     })
+                    .when(!focused && self.reader.is_some(), |d| {
+                        d.child(self.pdf_panel(window, cx))
+                    })
                     .child(
                         div()
                             .flex()
@@ -553,9 +566,6 @@ impl Render for Editor {
                                 )
                             }),
                     )
-                    .when(!focused && self.reader.is_some(), |d| {
-                        d.child(self.pdf_panel(window, cx))
-                    })
                     .when(g.right > 0., |d| {
                         d.child(self.grip(Edge::AiPanel, g, cx))
                             .child(self.ai_panel(g.right, cx))

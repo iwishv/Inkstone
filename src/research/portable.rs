@@ -8,13 +8,13 @@ use std::{
 
 pub(super) struct View {
     doc: RefCell<Document>,
-    page: RefCell<Page>,
+    pub(super) page: RefCell<Page>,
     pub(super) clipping: Cell<bool>,
     region: Cell<Option<Region>>,
-    zoom: Cell<f32>,
+    pub(super) zoom: Cell<f32>,
     origin: Cell<Point<Pixels>>,
     drag: Cell<bool>,
-    selection: Cell<Option<(usize, usize)>>,
+    pub(super) selection: Cell<Option<(usize, usize)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -105,8 +105,10 @@ impl View {
         let mut p = self.page.borrow_mut();
         let mut doc = self.doc.borrow_mut();
         match n {
-            0 | 1 => {
-                let number = if n == 0 {
+            0 | 1 | 20 => {
+                let number = if n == 20 {
+                    note.parse().unwrap_or(0)
+                } else if n == 0 {
                     p.number.saturating_sub(1)
                 } else {
                     p.number + 1
@@ -125,7 +127,7 @@ impl View {
             2 | 3 => self
                 .zoom
                 .set((self.zoom.get() * if n == 2 { 1.25 } else { 0.8 }).clamp(0.5, 4.)),
-            4..=6 => {
+            4..=6 | 15 | 16 => {
                 let Some(range) = self.selection.get() else {
                     return false;
                 };
@@ -156,8 +158,8 @@ impl View {
         cx: &mut Context<Editor>,
     ) -> Div {
         let p = self.page.borrow();
-        let scale =
-            (f32::from(w.viewport_size().width) * 0.45 - 18.).max(100.) / p.width * self.zoom.get();
+        let scale = (f32::from(w.viewport_size().width) * reader.ratio() - 18.).max(100.) / p.width
+            * self.zoom.get();
         let width = px(p.width * scale);
         let height = px(p.height * scale);
 

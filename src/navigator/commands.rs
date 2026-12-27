@@ -62,6 +62,14 @@ const COMMANDS: &[Command] = &[
         Box::new(NoteTemplates)
     }),
     ("插入文献引用", "cite", "", || Box::new(Citations)),
+    ("插入公式引用", "eqref", "", || Box::new(EquationRef)),
+    ("生成参考文献 · GB/T 7714", "gbt", "", || {
+        Box::new(BibGB)
+    }),
+    ("生成参考文献 · IEEE", "ieee", "", || {
+        Box::new(BibIEEE)
+    }),
+    ("生成参考文献 · APA", "apa", "", || Box::new(BibAPA)),
     ("通过 DOI 导入文献", "doi", "", || Box::new(ImportDoi)),
     ("加粗", "bold", "", || Box::new(Bold)),
     ("斜体", "italic", "", || Box::new(Italic)),

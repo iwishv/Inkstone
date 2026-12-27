@@ -275,7 +275,7 @@ impl Document {
                 bounds.right().value.max(r.right().value),
             );
         }
-        let mut a = if kind == 4 {
+        let mut a = if matches!(kind, 4 | 15 | 16) {
             PdfPageAnnotation::Highlight(
                 page.annotations_mut()
                     .create_highlight_annotation()
@@ -289,10 +289,11 @@ impl Document {
             )
         };
         a.set_bounds(bounds).map_err(error)?;
-        a.set_stroke_color(if kind == 4 {
-            PdfColor::YELLOW.with_alpha(110)
-        } else {
-            PdfColor::BLUE
+        a.set_stroke_color(match kind {
+            4 => PdfColor::YELLOW.with_alpha(110),
+            15 => PdfColor::new(45, 196, 110, 110),
+            16 => PdfColor::new(65, 145, 255, 110),
+            _ => PdfColor::BLUE,
         })
         .map_err(error)?;
         for r in rects {

@@ -133,7 +133,11 @@ pub(crate) fn run() {
                     MenuItem::action("通过 DOI 导入…", ImportDoi),
                     MenuItem::action("从本机 Zotero 导入最近 100 条", Zotero),
                     MenuItem::action("插入引用…", Citations),
+                    MenuItem::action("插入公式引用…", EquationRef),
                     MenuItem::action("生成或更新参考文献", Bibliography),
+                    MenuItem::action("参考文献 · GB/T 7714", BibGB),
+                    MenuItem::action("参考文献 · IEEE", BibIEEE),
+                    MenuItem::action("参考文献 · APA", BibAPA),
                 ],
             },
             Menu {

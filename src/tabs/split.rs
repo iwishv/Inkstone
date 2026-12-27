@@ -8,6 +8,8 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let first = root.join("甲.md");
+    let paper = root.join("论文(测试).pdf");
+    std::fs::copy("target/smoke.pdf", &paper).unwrap();
     std::fs::write(&first, "甲 [[乙]]").unwrap();
     std::fs::write(root.join("乙.md"), "乙").unwrap();
     editor.update(cx, |s, cx| {
@@ -70,18 +72,30 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         }
                         9 => {
                             assert!(s.snapshot(cx).contains("参考文献"));
-                            s.open_pdf(
-                                std::fs::canonicalize("target/smoke.pdf").unwrap(),
-                                1,
-                                w,
-                                cx,
-                            );
+                            s.open_pdf(paper.clone(), 1, w, cx);
+                            s.reader.as_ref().unwrap().sample(false);
+                            s.pdf_action(15, w, cx);
+                            s.pdf_action(19, w, cx);
+                            s.pdf_action(10, w, cx);
+                            assert!(s.reader.is_none());
+                            s.open_pdf(paper.clone(), 0, w, cx);
+                            s.reader.as_ref().unwrap().sample(true);
+                            s.mock_translation(w, cx);
+                            s.pdf_action(17, w, cx);
                         }
                         10 => {
+                            s.pdf_action(17, w, cx);
                             s.reader
                                 .as_ref()
                                 .unwrap()
                                 .check_annotations(&root.join("批注.pdf"));
+                            s.pdf_action(8, w, cx);
+                            let note = s.snapshot(cx);
+                            assert!(s.follow_pdf(&note, note.find("#page=1").unwrap(), w, cx));
+                            assert_eq!(
+                                std::fs::read(&paper).unwrap(),
+                                std::fs::read("target/smoke.pdf").unwrap()
+                            );
                             s.navigate(navigator::Mode::Graph, None, w, cx);
                         }
                         11 => s.close_nav(w, cx),

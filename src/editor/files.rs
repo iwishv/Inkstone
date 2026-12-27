@@ -173,7 +173,7 @@ impl Editor {
                         if folder {
                             s.open_folder(path, w, cx)
                         } else if reader::is_pdf(&path) {
-                            s.open_pdf(path, 1, w, cx);
+                            s.open_pdf(path, 0, w, cx);
                         } else if path
                             .extension()
                             .is_some_and(|e| e.eq_ignore_ascii_case("bib"))

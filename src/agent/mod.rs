@@ -20,6 +20,7 @@ mod knowledge;
 pub(crate) mod related;
 #[cfg(feature = "layout-test")]
 mod test_window;
+pub(crate) mod translation;
 mod transport;
 mod ui;
 mod usage;

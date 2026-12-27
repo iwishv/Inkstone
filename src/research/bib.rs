@@ -1,7 +1,31 @@
 use super::*;
 use std::collections::BTreeMap;
 use std::fs;
-pub(crate) type Library = BTreeMap<String, String>;
+mod styles;
+pub(crate) use styles::Style;
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+#[serde(untagged)]
+pub(crate) enum Record {
+    Legacy(String),
+    Full {
+        summary: String,
+        kind: String,
+        fields: BTreeMap<String, String>,
+    },
+}
+impl Record {
+    pub(crate) fn summary(&self) -> &str {
+        match self {
+            Self::Legacy(v) | Self::Full { summary: v, .. } => v,
+        }
+    }
+}
+impl From<&str> for Record {
+    fn from(s: &str) -> Self {
+        Self::Legacy(s.into())
+    }
+}
+pub(crate) type Library = BTreeMap<String, Record>;
 fn path() -> Option<PathBuf> {
     if cfg!(feature = "layout-test") {
         return None;
@@ -92,7 +116,14 @@ fn parse(s: &str) -> Library {
         if let Some(doi) = map.get("doi") {
             line.push_str(&format!(". https://doi.org/{doi}"));
         }
-        entries.insert(key.to_owned(), line);
+        entries.insert(
+            key.to_owned(),
+            Record::Full {
+                summary: line,
+                kind: m[1].to_lowercase(),
+                fields: map,
+            },
+        );
     }
     entries
 }
@@ -161,7 +192,26 @@ fn fetch(doi: Option<String>) -> Result<Library, String> {
 }
 const BEGIN: &str = "<!-- inkstone:references -->";
 const END: &str = "<!-- /inkstone:references -->";
+#[cfg(test)]
 fn references(text: &str, lib: &Library, nl: &str) -> Result<(Range<usize>, String), String> {
+    render(text, lib, nl, Style::Original)
+}
+fn render(
+    text: &str,
+    lib: &Library,
+    nl: &str,
+    style: Style,
+) -> Result<(Range<usize>, String), String> {
+    use sha2::{Digest, Sha256};
+    let existing = match (text.find(BEGIN), text.find(END)) {
+        (None, None) => None,
+        (Some(a), Some(b))
+            if a < b && text.matches(BEGIN).count() == 1 && text.matches(END).count() == 1 =>
+        {
+            Some(a..b + END.len())
+        }
+        _ => return Err("参考文献标记不完整，未修改".into()),
+    };
     let mut keys = Vec::new();
     let re = regex::Regex::new(r"\[@([^\]\s]+)\]").unwrap();
     use pulldown_cmark::{Event, Tag};
@@ -181,6 +231,9 @@ fn references(text: &str, lib: &Library, nl: &str) -> Result<(Range<usize>, Stri
     let mut seen = std::collections::HashSet::new();
     for m in re.captures_iter(text) {
         let start = m.get(0).unwrap().start();
+        if existing.as_ref().is_some_and(|r| r.contains(&start)) {
+            continue;
+        }
         while ignored.peek().is_some_and(|r| r.end <= start) {
             ignored.next();
         }
@@ -194,12 +247,10 @@ fn references(text: &str, lib: &Library, nl: &str) -> Result<(Range<usize>, Stri
     if keys.is_empty() {
         return Err("没有找到 [@引用键]".into());
     }
-    let mut output = format!("{BEGIN}\n## 参考文献\n\n");
-    for key in keys {
-        let entry = lib.get(&key).ok_or_else(|| format!("文献库中缺少 {key}"))?;
-        output.push_str(&format!("1. **{key}** · {entry}\n"));
-    }
-    output.push_str(END);
+    let body = styles::list(keys, lib, style)?;
+    let hash = format!("{:x}", Sha256::digest(body.as_bytes()));
+    let mut output =
+        format!("{BEGIN}\n## 参考文献\n\n{body}<!-- inkstone:sha256 {hash} -->\n{END}");
     let range = match (text.find(BEGIN), text.find(END)) {
         (Some(i), Some(j))
             if i < j
@@ -208,9 +259,18 @@ fn references(text: &str, lib: &Library, nl: &str) -> Result<(Range<usize>, Stri
                 && text[i + BEGIN.len()..j]
                     .trim_start()
                     .starts_with("## 参考文献")
-                && text[i + BEGIN.len()..j].lines().map(str::trim).all(|line| {
-                    line.is_empty() || line == "## 参考文献" || line.starts_with("1. **")
-                }) =>
+                && {
+                    let section = text[i + BEGIN.len()..j].replace("\r\n", "\n");
+                    if let Some((body, checksum)) = section.rsplit_once("<!-- inkstone:sha256 ") {
+                        body.strip_prefix("\n## 参考文献\n\n").is_some_and(|body| {
+                            checksum == format!("{:x} -->\n", Sha256::digest(body.as_bytes()))
+                        })
+                    } else {
+                        section.lines().map(str::trim).all(|line| {
+                            line.is_empty() || line == "## 参考文献" || line.starts_with("1. **")
+                        })
+                    }
+                } =>
         {
             i..j + END.len()
         }
@@ -271,10 +331,18 @@ impl Editor {
         .detach();
     }
     pub(crate) fn bibliography(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.bibliography_style(Style::Original, w, cx);
+    }
+    pub(crate) fn bibliography_style(
+        &mut self,
+        style: Style,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.pending || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
             return;
         }
-        match references(&self.snapshot(cx), &self.bib, self.newline) {
+        match render(&self.snapshot(cx), &self.bib, self.newline, style) {
             Ok((r, s)) => self.splice_doc(r, &s, w, cx),
             Err(e) => {
                 self.message = e;
@@ -285,6 +353,26 @@ impl Editor {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn style_order_and_edit_protection() {
+        use super::{Style, parse, render};
+        let lib = parse(
+            "@article{z,author={Ann Zhang},title={First},year={2020}}\n@book{a,author={Ben Allen},title={Second},year={2021}}",
+        );
+        let mut note = "[@z] [@a] [@z]\r\n".to_string();
+        for (style, prefix) in [
+            (Style::Gb, "[1] ZHANG A"),
+            (Style::Ieee, "[1] A. Zhang"),
+            (Style::Apa, "Allen, B."),
+        ] {
+            let (r, s) = render(&note, &lib, "\r\n", style).unwrap();
+            assert!(s.contains(prefix), "{s}");
+            assert_eq!(s.matches("First").count(), 1);
+            assert_eq!(s.find("Second") < s.find("First"), style == Style::Apa);
+            note.replace_range(r, &s);
+            assert!(render(&note.replace("First", "手动调整"), &lib, "\r\n", style).is_err());
+        }
+    }
     #[test]
     fn skip_code_and_guard_user_text() {
         let lib = super::parse("@book{b,title={乙}}");
@@ -303,7 +391,7 @@ mod tests {
         assert!(
             entries
                 .values()
-                .any(|s| s.contains("Nanometre-scale thermometry"))
+                .any(|s| s.summary().contains("Nanometre-scale thermometry"))
         );
     }
     #[test]
@@ -311,7 +399,7 @@ mod tests {
         let lib = super::parse(
             "@article{test,\n title={An {AI}, study}, author=\"A, B\", year=2026}\n@book{b,title={乙}}",
         );
-        assert_eq!(lib["test"], "A, B. An AI, study. 2026");
+        assert_eq!(lib["test"].summary(), "A, B. An AI, study. 2026");
         let mut text = "论文 [@b] 和 [@test] [@b]".to_string();
         let (r, s) = super::references(&text, &lib, "\n").unwrap();
         text.replace_range(r, &s);

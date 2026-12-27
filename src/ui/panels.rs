@@ -184,7 +184,7 @@ impl Editor {
         let normal = !self.tools.writing.focus && !self.embedded;
         let width = f32::from(size.width)
             * if normal && self.reader.is_some() {
-                0.55
+                1. - self.reader.as_ref().unwrap().ratio()
             } else {
                 1.
             };

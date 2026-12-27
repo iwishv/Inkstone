@@ -185,6 +185,7 @@ pub(super) enum Mode {
     Templates,
     Language,
     Cite,
+    Equation,
     Doi,
     Open,
     Link,
@@ -396,12 +397,32 @@ impl Editor {
             self.nav.filter(cx);
             return;
         }
+        if mode == Mode::Equation {
+            self.nav.items = self
+                .formulas
+                .names()
+                .filter_map(|key| {
+                    let (n, _) = self.formulas.target(key)?;
+                    Some(Choice {
+                        caption: key.clone(),
+                        detail: format!("公式 ({n})"),
+                        path: None,
+                        insert: Some(format!(r"\eqref{{{key}}}")),
+                    })
+                })
+                .collect();
+            if self.nav.items.is_empty() {
+                self.nav.status = r"请先在独立公式中加入 \label{名称}，同名标签不参与引用".into();
+            }
+            self.nav.filter(cx);
+            return;
+        }
         if mode == Mode::Cite {
             self.nav.items = self
                 .bib
                 .iter()
                 .map(|(key, title)| Choice {
-                    caption: format!("{key} · {title}"),
+                    caption: format!("{key} · {}", title.summary()),
                     detail: String::new(),
                     path: None,
                     insert: Some(format!("[@{key}]")),
@@ -552,7 +573,7 @@ impl Editor {
         }
         if matches!(
             mode,
-            Mode::Link | Mode::Insert | Mode::Cite | Mode::Language
+            Mode::Link | Mode::Insert | Mode::Cite | Mode::Language | Mode::Equation
         ) {
             let Some(content) = item.insert else {
                 return;
@@ -631,6 +652,18 @@ impl Editor {
         self.nav.source = self.snapshot(cx);
         self.navigate(mode, None, w, cx);
     }
+    pub(crate) fn equation_reference(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pending || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+            return;
+        }
+        self.nav.source = self.snapshot(cx);
+        let at = self
+            .selection_range()
+            .map_or(self.nav.source.len(), |r| r.end);
+        self.nav.range = at..at;
+        self.schedule_math(cx);
+        self.navigate(Mode::Equation, None, w, cx);
+    }
     pub(super) fn cite(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.nav.source = self.snapshot(cx);
         let at = self
@@ -662,6 +695,7 @@ impl Editor {
             Mode::Commands => "命令面板",
             Mode::Open => "快速打开",
             Mode::Cite => "插入文献引用",
+            Mode::Equation => "插入公式引用",
             Mode::Doi => "通过 DOI 导入文献",
             Mode::Link => "链接笔记",
             Mode::Insert => "插入内容",

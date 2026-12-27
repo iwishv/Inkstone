@@ -111,7 +111,7 @@ impl Book {
             }
         }
     }
-    fn target(&self, label: &str) -> Option<(usize, usize)> {
+    pub(crate) fn target(&self, label: &str) -> Option<(usize, usize)> {
         self.labels.get(label).copied().flatten()
     }
     fn resolve(&self, tex: &str) -> String {

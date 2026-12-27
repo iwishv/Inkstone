@@ -1,6 +1,9 @@
 use super::*;
+mod session;
 #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use session::{Mark, Session};
+use std::cell::RefCell;
 #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
 use std::ffi::{CStr, CString, c_void};
 use std::{cell::Cell, path::Path, rc::Rc};
@@ -11,6 +14,9 @@ unsafe extern "C" {
     fn ink_pdf_frame(p: *mut c_void, host: *mut c_void, x: f64, y: f64, width: f64, height: f64);
     fn ink_pdf_selection(p: *mut c_void, page: *mut usize) -> *mut i8;
     fn ink_pdf_action(p: *mut c_void, action: i32, text: *const i8) -> i32;
+    fn ink_pdf_range(p: *mut c_void, range: *mut usize, restore: i32) -> i32;
+    fn ink_pdf_scale(p: *mut c_void, scale: f64) -> f64;
+    fn ink_pdf_page(p: *mut c_void) -> usize;
 }
 pub(crate) struct Reader {
     #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
@@ -20,11 +26,23 @@ pub(crate) struct Reader {
     path: PathBuf,
     note: Entity<InputState>,
     dirty: Cell<bool>,
+    session: RefCell<Session>,
+    storage: Option<PathBuf>,
+    last: RefCell<Option<String>>,
+    show_marks: Cell<bool>,
+    translation: RefCell<String>,
+    translations: RefCell<std::collections::VecDeque<(String, String, String)>>,
+    translating: Cell<bool>,
 }
-#[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
 impl Drop for Reader {
     fn drop(&mut self) {
-        unsafe { ink_pdf_close(self.view) }
+        if !self.dirty.get() {
+            self.remember();
+        }
+        #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
+        unsafe {
+            ink_pdf_close(self.view)
+        }
     }
 }
 pub(crate) fn is_pdf(p: &Path) -> bool {
@@ -43,7 +61,21 @@ impl Reader {
 #[cfg(all(target_os = "macos", not(feature = "portable-pdf")))]
 impl Reader {
     #[cfg(feature = "layout-test")]
+    pub(crate) fn sample(&self, restored: bool) {
+        if restored {
+            assert_eq!(self.ratio(), 0.55);
+            let s = self.session.borrow();
+            assert_eq!(s.marks.len(), 1);
+            assert_eq!(s.marks[0].kind, 15);
+            assert!(self.select_mark(s.marks[0].location, true));
+            assert_eq!(self.selection().1, s.marks[0].excerpt);
+        } else {
+            assert!(self.action(99, ""));
+        }
+    }
+    #[cfg(feature = "layout-test")]
     pub(crate) fn check_annotations(&self, path: &Path) {
+        assert_eq!(self.translation.borrow().as_str(), "测试译文");
         assert!(self.action(99, ""));
         assert!(!self.selection().1.is_empty());
         assert!(self.action(4, ""));
@@ -82,10 +114,24 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(current) = &self.reader
+            && current.path == path
+        {
+            if page > 0 {
+                current.action(20, &page.to_string());
+            }
+            cx.notify();
+            return;
+        }
         if self.reader.as_ref().is_some_and(|v| v.dirty.get()) {
             self.message = "请先另存 PDF 批注副本".into();
             cx.notify();
             return;
+        }
+        let (mut state, storage, last) = Session::load(&path);
+        let page = if page == 0 { state.page.max(1) } else { page };
+        if !(0.3..=0.65).contains(&state.width) {
+            state.width = 0.45;
         }
         #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
         let view = match super::portable::View::open(&path, page) {
@@ -114,10 +160,22 @@ impl Editor {
             path,
             note: cx.new(|cx| InputState::new(w, cx).placeholder("选中文字后输入批注…")),
             dirty: Cell::new(false),
+            session: RefCell::new(state),
+            storage,
+            last: RefCell::new(last),
+            show_marks: Cell::new(false),
+            translation: Default::default(),
+            translations: Default::default(),
+            translating: Cell::new(false),
         }));
         self.visible = false;
         self.split = None;
-        self.message = "PDF · 选中文字可高亮、批注或引用".into();
+        self.message = if self.reader.as_ref().unwrap().restore(page) {
+            "PDF · 左侧阅读，右侧笔记"
+        } else {
+            "部分批注未能复原，请检查原文"
+        }
+        .into();
         cx.notify();
     }
     pub(crate) fn follow_pdf(
@@ -151,7 +209,51 @@ impl Editor {
         self.open_pdf(path, m[2].parse().unwrap_or(1), w, cx);
         true
     }
-    fn pdf_action(&mut self, n: i32, w: &mut Window, cx: &mut Context<Self>) {
+    fn translate_pdf(&mut self, pdf: &Rc<Reader>, cx: &mut Context<Self>) -> Result<(), String> {
+        if pdf.translating.get() {
+            return Ok(());
+        }
+        let (_, text) = pdf.selection();
+        if text.is_empty() {
+            return Err("请先在 PDF 中选择允许复制的文字".into());
+        }
+        if text.len() > 16384 {
+            return Err("选区超过 16 KiB，请分段翻译".into());
+        }
+        let client = self.translator();
+        let key = client.identity()?;
+        if let Some((_, _, v)) = pdf
+            .translations
+            .borrow()
+            .iter()
+            .find(|(k, t, _)| k == &key && t == &text)
+        {
+            pdf.translation.replace(v.clone());
+            return Ok(());
+        }
+        pdf.translating.set(true);
+        pdf.translation.replace("正在翻译选区…".into());
+        let weak = Rc::downgrade(pdf);
+        cx.spawn(async move |editor, cx| {
+            let result = client.translate(&text).await;
+            let _ = editor.update(cx, |_, cx| {
+                let Some(p) = weak.upgrade() else {
+                    return;
+                };
+                p.translating.set(false);
+                if let Ok(v) = &result {
+                    let mut cache = p.translations.borrow_mut();
+                    cache.push_front((key, text, v.clone()));
+                    cache.truncate(32);
+                }
+                p.translation.replace(result.unwrap_or_else(|e| e));
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+    pub(crate) fn pdf_action(&mut self, n: i32, w: &mut Window, cx: &mut Context<Self>) {
         let Some(pdf) = self.reader.clone() else {
             return;
         };
@@ -193,18 +295,54 @@ impl Editor {
             return;
         }
         match n {
-            0..=6 => {
+            17 => {
+                if let Err(e) = self.translate_pdf(&pdf, cx) {
+                    pdf.translation.replace(e);
+                }
+            }
+            18 => pdf.show_marks.set(!pdf.show_marks.get()),
+            19 => {
+                let width = pdf.ratio();
+                pdf.session.borrow_mut().width = if width < 0.44 {
+                    0.45
+                } else if width < 0.54 {
+                    0.55
+                } else {
+                    0.35
+                };
+                if !pdf.dirty.get() {
+                    pdf.remember();
+                }
+            }
+            0..=6 | 15 | 16 => {
                 let note = pdf.note.read(cx).value().to_string();
+                let location = pdf.location();
+                let excerpt = if n >= 4 {
+                    pdf.selection().1.chars().take(140).collect()
+                } else {
+                    String::new()
+                };
                 if n == 6 && note.trim().is_empty() {
                     self.message = "请填写批注".into();
-                } else if !pdf.action(n, &note) {
+                } else if (n >= 4 && location.is_none()) || !pdf.action(n, &note) {
                     self.message = "请先选择文字，并确认 PDF 允许批注".into();
                 } else if n >= 4 {
-                    pdf.dirty.set(true);
+                    pdf.session.borrow_mut().marks.push(Mark {
+                        kind: n,
+                        location: location.unwrap(),
+                        note: if n == 6 { note } else { String::new() },
+                        excerpt,
+                    });
+                    pdf.dirty.set(!pdf.remember());
                     if n == 6 {
                         pdf.note.update(cx, |v, cx| v.set_value("", w, cx));
                     }
-                    self.message = "已标注 · 请另存 PDF 副本".into();
+                    self.message = if pdf.dirty.get() {
+                        "本地保存失败，请另存 PDF 副本"
+                    } else {
+                        "批注已独立保存 · 未改动 PDF"
+                    }
+                    .into();
                 }
             }
             7 => {
@@ -248,7 +386,7 @@ impl Editor {
                         text.lines().collect::<Vec<_>>().join("\n> "),
                         title,
                         page,
-                        path,
+                        path.as_str().replace(')', "%29").replace('(', "%28"),
                         page
                     )
                     .replace('\n', self.newline);
@@ -316,7 +454,7 @@ impl Editor {
             "下一页",
             "＋",
             "−",
-            "高亮",
+            "黄标",
             "划线",
             "批注",
             "另存",
@@ -329,6 +467,12 @@ impl Editor {
         {
             bar = bar.child(btn(n as i32, *name));
         }
+        bar = bar
+            .child(btn(15, "绿标"))
+            .child(btn(16, "蓝标"))
+            .child(btn(17, "翻译选区"))
+            .child(btn(18, "批注列表"))
+            .child(btn(19, "栏宽"));
         #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
         {
             bar = bar.child(btn(
@@ -346,12 +490,15 @@ impl Editor {
         if pdf.dirty.get() {
             bar = bar.child(btn(11, "放弃批注并关闭").text_color(ink::danger()));
         }
+        let translated = !pdf.translation.borrow().is_empty();
         let hidden = self.settings.open || self.library.open || self.nav.mode.is_some();
         if hidden {
             pdf.hide();
         }
         div()
-            .w(w.viewport_size().width * 0.45)
+            .w(w.viewport_size().width * pdf.ratio())
+            .flex_shrink_0()
+            .min_h_0()
             .min_w_0()
             .flex()
             .flex_col()
@@ -360,6 +507,75 @@ impl Editor {
             .border_color(ink::line())
             .child(bar)
             .child(Input::new(&pdf.note))
+            .when(translated, |d| {
+                d.child(
+                    div()
+                        .bg(ink::hover())
+                        .p_2()
+                        .child(
+                            div().flex().justify_between().child("选区翻译").child(
+                                button("收起译文").text_xs().on_click(cx.listener(
+                                    |s, _, _, cx| {
+                                        if let Some(p) = &s.reader {
+                                            p.translation.borrow_mut().clear();
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .id("translation")
+                                .max_h(px(140.))
+                                .overflow_y_scroll()
+                                .text_sm()
+                                .child(pdf.translation.borrow().clone()),
+                        ),
+                )
+            })
+            .when(pdf.show_marks.get(), |d| {
+                let state = pdf.session.borrow();
+                let mut list = div()
+                    .id("pdf-marks")
+                    .max_h(px(150.))
+                    .overflow_y_scroll()
+                    .text_sm();
+                if state.marks.is_empty() {
+                    list = list.child("暂无批注");
+                }
+                for (i, m) in state.marks.iter().enumerate() {
+                    let loc = m.location;
+                    let label = match m.kind {
+                        4 => "黄标",
+                        15 => "绿标",
+                        16 => "蓝标",
+                        5 => "划线",
+                        _ => "批注",
+                    };
+                    list = list.child(
+                        div()
+                            .id(("mark", i))
+                            .truncate()
+                            .p_1()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(ink::hover()))
+                            .child(format!(
+                                "第 {} 页 · {label}  {}  {}",
+                                loc[0], m.note, m.excerpt
+                            ))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if let Some(p) = &s.reader
+                                    && !p.select_mark(loc, true)
+                                {
+                                    s.message = "无法定位批注".into();
+                                }
+                                cx.notify();
+                            })),
+                    );
+                }
+                d.child(list)
+            })
             .when(!hidden, |d| {
                 #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
                 {
