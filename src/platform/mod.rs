@@ -16,6 +16,12 @@ pub(crate) use macos::*;
 #[cfg(windows)]
 pub(crate) use windows::*;
 
+// Prefer the new prefix without breaking existing PDF, TeX and Codex setups.
+pub(crate) fn runtime_var(key: &str) -> Option<std::ffi::OsString> {
+    env::var_os(format!("MOYINK_{key}")).or_else(|| env::var_os(format!("INKSTONE_{key}")))
+}
+
+// Keep one stable data root across the rename, including recovery and authentication.
 pub(crate) fn data_path(name: &str) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let base = env::home_dir()?.join("Library/Application Support/Inkstone");

@@ -43,7 +43,7 @@ impl Render for Editor {
                 let items = &items[leading..leading + count];
                 entity.update(cx, |s, cx| s.page_layout(items, w, cx));
                 #[cfg(feature = "layout-test")]
-                if std::env::var_os("INKSTONE_LAYOUT_TEST").is_some() {
+                if std::env::var_os("MOYINK_LAYOUT_TEST").is_some() {
                     let width = items[0].size.width;
                     let viewport = w.viewport_size().width;
                     eprintln!(
@@ -237,7 +237,7 @@ impl Render for Editor {
             .when(
                 !self.proposing() && self.live.as_ref().is_some_and(|l| l.part.is_some()),
                 |d| {
-                    d.key_context("InkstoneField")
+                    d.key_context("MoyinkField")
                         .on_action(cx.listener(|s, _: &NextField, w, cx| s.tab_field(false, w, cx)))
                         .on_action(cx.listener(|s, _: &PrevField, w, cx| s.tab_field(true, w, cx)))
                 },
@@ -315,7 +315,7 @@ impl Render for Editor {
                                 .gap_1()
                                 .when(cfg!(feature = "layout-test"), |bar| {
                                     bar.on_children_prepainted(|items, w, _| {
-                                        if std::env::var_os("INKSTONE_TABS_TEST").is_some() {
+                                        if std::env::var_os("MOYINK_TABS_TEST").is_some() {
                                             let right = items.last().unwrap().right();
                                             assert!(
                                                 right <= w.viewport_size().width,

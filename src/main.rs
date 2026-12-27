@@ -33,7 +33,7 @@ use ui::{TITLE_HEIGHT, button, button_base, styled};
 use workspace::Tree;
 
 actions!(
-    inkstone,
+    moyink,
     [
         Save,
         Assistant,

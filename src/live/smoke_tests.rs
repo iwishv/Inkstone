@@ -237,7 +237,9 @@ pub(crate) fn smoke(editor: Entity<Editor>, window: &mut Window, cx: &mut App) {
 #[cfg(feature = "layout-test")]
 pub(crate) fn block_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     editor.update(cx, |s, cx| {
-        s.doc = "| A | B |\n|---|---|\n| x | y |\n\n- 项目\n\n![图](assets/icons/Inkstone.png)\n\n$$x$$".into();
+        s.doc =
+            "| A | B |\n|---|---|\n| x | y |\n\n- 项目\n\n![图](assets/icons/Moyink.png)\n\n$$x$$"
+                .into();
         s.path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sample.md"));
         s.saved = s.doc.clone();
         s.blocks = blocks(&s.doc);
@@ -286,7 +288,7 @@ pub(crate) fn block_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             s.replace_text_in_range(Some(2..3), "图标", w, cx);
                             assert_eq!(
                                 s.live.as_ref().unwrap().preview[0].images,
-                                ["assets/icons/Inkstone.png"]
+                                ["assets/icons/Moyink.png"]
                             );
                         }),
                         5 => editor.update(cx, |s, cx| {
@@ -298,7 +300,7 @@ pub(crate) fn block_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             assert_eq!(s.live.as_ref().unwrap().preview[0].maths[0].1, "y^2");
                             assert!(
                                 s.snapshot(cx)
-                                    .ends_with("![图标](assets/icons/Inkstone.png)\n\n$$y^2$$")
+                                    .ends_with("![图标](assets/icons/Moyink.png)\n\n$$y^2$$")
                             );
                         }
                     }

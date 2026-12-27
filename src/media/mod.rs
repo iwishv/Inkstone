@@ -518,7 +518,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     let note = dir.path().join("插图.md");
     fs::write(&note, "").unwrap();
     let images =
-        read_files(&[PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/icons/Inkstone.png")])
+        read_files(&[PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/icons/Moyink.png")])
             .unwrap();
     editor.update(cx, |s, cx| {
         s.load(note.clone(), w, cx);
@@ -609,7 +609,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                     .unwrap(),
                                     fs::read(
                                         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                                            .join("assets/icons/Inkstone.png")
+                                            .join("assets/icons/Moyink.png")
                                     )
                                     .unwrap()
                                 );
@@ -633,9 +633,9 @@ mod tests {
     fn attachments_roundtrip() {
         let root = tempfile::tempdir().unwrap();
         let note = root.path().join("论文.md");
-        let paths =
-            [std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("assets/icons/Inkstone.png")];
+        let paths = [
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/icons/Moyink.png")
+        ];
         let images = read_files(&paths).unwrap();
         let a = attachments(&note, &images).unwrap();
         let b = attachments(&note, &images).unwrap();

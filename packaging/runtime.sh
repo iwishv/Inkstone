@@ -50,7 +50,7 @@ if [[ "$RUNNER_OS" == Linux ]]; then
 fi
 if [[ "$RUNNER_OS" != macOS ]]; then
   python packaging/pdfium.py
-  for var in "INKSTONE_TECTONIC=$engine" "INKSTONE_TEX_CACHE=$dir/tex-cache" "INKSTONE_PDFIUM=$dir/$pdfium"; do
+  for var in "MOYINK_TECTONIC=$engine" "MOYINK_TEX_CACHE=$dir/tex-cache" "MOYINK_PDFIUM=$dir/$pdfium"; do
     path=$(realpath "${var#*=}")
     if [[ "$RUNNER_OS" == Windows ]]; then path=$(cygpath -m "$path"); fi
     echo "${var%%=*}=$path" >> "$GITHUB_ENV"

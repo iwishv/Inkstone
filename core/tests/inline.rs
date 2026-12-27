@@ -1,4 +1,4 @@
-use inkstone_core::inline::*;
+use moyink_core::inline::*;
 
 #[test]
 fn typing_and_leaving_title() {
@@ -16,7 +16,7 @@ fn typing_and_leaving_title() {
 fn keep_structured_blocks() {
     let doc =
         "**正文**\n\n| A | B |\n|---|---|\n|1|2|\n\n![](a.png)\n\n$$x$$\n\n~~~\n**code**\n~~~";
-    let b = inkstone_core::blocks(doc);
+    let b = moyink_core::blocks(doc);
     assert_eq!(b[0].inline.as_ref().unwrap().text, "正文");
     assert!(b[1..].iter().all(|b| b.inline.is_none()));
 }

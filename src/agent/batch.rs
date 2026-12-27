@@ -230,7 +230,7 @@ fn write(f: &work::Pending, undo: bool) -> Result<(), String> {
     } else {
         // Verify the actual entry removed, never unlink a replacement at the original path.
         let dir = tempfile::Builder::new()
-            .prefix(".inkstone-undo-")
+            .prefix(".moyink-undo-")
             .tempdir_in(path.parent().ok_or("无效文件路径")?)
             .map_err(|_| "无法暂存文件")?;
         let staged = dir.path().join("pending");

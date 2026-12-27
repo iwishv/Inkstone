@@ -190,6 +190,7 @@ fn fetch(doi: Option<String>) -> Result<Library, String> {
     }
     Ok(parse(&String::from_utf8_lossy(&output.stdout)))
 }
+// These markers are part of the on-disk note format, not display names.
 const BEGIN: &str = "<!-- inkstone:references -->";
 const END: &str = "<!-- /inkstone:references -->";
 #[cfg(test)]

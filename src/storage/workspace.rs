@@ -147,7 +147,7 @@ mod tests {
     fn folder_workflow() -> io::Result<()> {
         let root = std::env::temp_dir()
             .canonicalize()?
-            .join(format!("inkstone-workspace-test-{}", std::process::id()));
+            .join(format!("moyink-workspace-test-{}", std::process::id()));
         fs::create_dir(&root)?;
         let mut t = Tree::open(root.clone())?;
         let folder = t.create(&root, "笔记", true)?;

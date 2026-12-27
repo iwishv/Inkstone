@@ -1,4 +1,4 @@
-use inkstone_core::blocks;
+use moyink_core::blocks;
 
 #[test]
 fn quoted_table() {
@@ -70,7 +70,7 @@ fn html_breaks_respect_code() {
 #[test]
 fn tables_are_not_raw_paragraphs() {
     let demo = "## 表格\r\n\r\n| 字段 | 含义 |\r\n| --- | --- |\r\n| 测试 | **中文** |\r\n";
-    let doc = std::env::var("INKSTONE_SAMPLE").ok()
+    let doc = std::env::var("MOYINK_SAMPLE").ok()
         .map(|p| std::fs::read_to_string(p).unwrap()).unwrap_or_else(||demo.to_owned());
     let b=blocks(&doc);
     let tables:Vec<_>=b.iter().filter(|b|!b.code && doc[b.source.clone()].trim_start_matches(['>', ' ']).starts_with('|')).collect();

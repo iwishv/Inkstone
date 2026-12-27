@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./assets/icons/Inkstone.png" width="128" alt="墨页应用图标">
+  <img src="./assets/icons/Moyink.png" width="128" alt="墨页应用图标">
 </p>
 
-<h1 align="center">墨页 · Inkstone</h1>
+<h1 align="center">Moyink · 墨页</h1>
 
 <p align="center">
   在同一页写 Markdown、排 LaTeX 公式、对照 PDF 做笔记。<br>
@@ -27,7 +27,7 @@
   <a href="./LICENSE">MIT 许可证</a>
 </p>
 
-![墨页 macOS 实机截图：阅读计划、待办列表与实验记录表](./assets/inkstone-editor.png)
+![墨页 macOS 实机截图：阅读计划、待办列表与实验记录表](./assets/moyink-editor.png)
 
 ## 下载安装
 
@@ -35,14 +35,14 @@
 > **GitHub Release 的安装包仍为 v0.1.0，落后于 `main` 分支。** `v0.2.0` 目前只有源码标签，尚未在 GitHub Releases 发布安装包。
 > 本文截图和部分功能说明以开发版为准。想体验沉浸写作、命令面板、标签固定等新功能，请[从源码构建](#从源码构建)。完整变更见[更新记录](./CHANGELOG.md)。
 
-**墨页 v0.1.0** · [发布说明](https://github.com/iwishv/Inkstone/releases/tag/v0.1.0) · [SHA-256 校验清单](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/SHA256SUMS)
+**墨页 v0.1.0** · [发布说明](https://github.com/iwishv/Moyink/releases/tag/v0.1.0) · [SHA-256 校验清单](https://github.com/iwishv/Moyink/releases/download/v0.1.0/SHA256SUMS)
 
 | 系统 | 下载安装包 | 安装方式 |
 | :--- | :--- | :--- |
-| macOS · Apple 芯片（M 系列） | [DMG · ARM64](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-macOS-arm64.dmg) | 打开 DMG，将墨页拖到「应用程序」 |
-| macOS · Intel | [DMG · x64](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-macOS-x64.dmg) | 打开 DMG，将墨页拖到「应用程序」 |
-| Windows · x64 | [EXE 安装程序](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-Windows-x64-Setup.exe) | 双击运行，按向导完成安装 |
-| Linux · x64（推荐 Ubuntu 24.04） | [DEB](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-Linux-x64.deb) · [AppImage](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/Inkstone-0.1.0-Linux-x64.AppImage) | 用软件安装器打开 DEB，或给 AppImage 添加执行权限后运行 |
+| macOS · Apple 芯片（M 系列） | [DMG · ARM64](https://github.com/iwishv/Moyink/releases/download/v0.1.0/Inkstone-0.1.0-macOS-arm64.dmg) | 打开 DMG，将墨页拖到「应用程序」 |
+| macOS · Intel | [DMG · x64](https://github.com/iwishv/Moyink/releases/download/v0.1.0/Inkstone-0.1.0-macOS-x64.dmg) | 打开 DMG，将墨页拖到「应用程序」 |
+| Windows · x64 | [EXE 安装程序](https://github.com/iwishv/Moyink/releases/download/v0.1.0/Inkstone-0.1.0-Windows-x64-Setup.exe) | 双击运行，按向导完成安装 |
+| Linux · x64（推荐 Ubuntu 24.04） | [DEB](https://github.com/iwishv/Moyink/releases/download/v0.1.0/Inkstone-0.1.0-Linux-x64.deb) · [AppImage](https://github.com/iwishv/Moyink/releases/download/v0.1.0/Inkstone-0.1.0-Linux-x64.AppImage) | 用软件安装器打开 DEB，或给 AppImage 添加执行权限后运行 |
 
 不确定 Mac 该选哪个版本？打开苹果菜单 →「关于本机」，查看「芯片」或「处理器」一栏。
 
@@ -363,6 +363,8 @@ $$
 <details>
 <summary>本地数据、最近记录与工作区管理</summary>
 
+Moyink 沿用原 Inkstone 数据目录及系统钥匙串标识，升级时无需迁移笔记或重新填写密钥。Codex、PDFium 和 TeX 的运行时配置优先读取 `MOYINK_*`，也兼容旧版 `INKSTONE_*`。
+
 | 系统 | 用户数据目录 | 常用快捷键 |
 | --- | --- | --- |
 | macOS | `~/Library/Application Support/Inkstone` | ⌘S 保存，⌘1 一级标题 |
@@ -398,7 +400,7 @@ $$
 | 浏览器授权 | 点击「用 ChatGPT 登录」，在浏览器完成授权，回到墨页点击「保存并使用」 | macOS、Linux（Linux 需开发版） |
 | API Key | 填写 API Key，保存并刷新模型列表 | macOS、Windows、Linux |
 
-浏览器授权使用 ChatGPT 账户的 Codex 额度，与 API 计费分开。需要支持 `app-server` 的 Codex CLI。Linux 可通过 `INKSTONE_CODEX` 指定其绝对路径。登录状态由 Codex 管理，保存在用户数据目录下的 `codex/`。请勿分享该目录，可在配置面板退出登录。
+浏览器授权使用 ChatGPT 账户的 Codex 额度，与 API 计费分开。需要支持 `app-server` 的 Codex CLI。Linux 可通过 `MOYINK_CODEX` 指定其绝对路径。登录状态由 Codex 管理，保存在用户数据目录下的 `codex/`。请勿分享该目录，可在配置面板退出登录。
 
 ### 选择任务与发送范围
 
@@ -507,9 +509,9 @@ Agent 默认以发送时选中的目录内笔记为目标，切换标签后目�
 
 - **密钥**：Windows 使用凭据管理器；Linux 使用桌面 Secret Service（如 GNOME Keyring，需要 D-Bus 和已解锁的密钥库）。不可用时会提示错误，不把 API Key 存入配置文件。第一阶段只保存在内存中的密钥需重新填写。
 - **输入和外观**：拼音组合时将选词键留给输入法；主题可以跟随系统或手动切换。缺少指定字体时按中文、英文和代码分别查找本机替代字体。
-- **PDF**：安装与 CPU 架构匹配的 [PDFium](https://github.com/bblanchon/pdfium-binaries/releases) 动态库，在墨页可执行文件旁放置 `pdfium.dll` 或 `libpdfium.so`，也可将 `INKSTONE_PDFIUM` 指向库文件的绝对路径。只使用可信来源。重新启动后可翻页、缩放、拖选、高亮、划线、添加批注、另存副本和引用原页。单份文件上限 256 MiB，扫描件不含文本层时无法选字。macOS 默认仍使用 PDFKit。
-- **LaTeX**：除 PDFium 外，还需安装 [Tectonic](https://tectonic-typesetting.github.io/)。将 `tectonic.exe` 或 `tectonic` 放在墨页可执行文件旁，或设置 `INKSTONE_TECTONIC` 为绝对路径。启动前将 `INKSTONE_TEX_CACHE` 和 `TECTONIC_CACHE_DIR` 指向同一个绝对缓存目录，创建该目录并在仓库根目录运行一次 `tectonic --untrusted -r 0 tests/fixtures/latex/smoke.tex` 联网准备宏包。之后墨页只使用离线缓存；资源不全时采用简化显示。Windows 和 Linux 没有 macOS 的 sandbox-exec 系统隔离，仅对可信文档启用外部排版。
-- **验证**：设置好动态库后执行 `cargo test --locked portable_pdf_roundtrip -- --ignored`，准备公式资源后执行 `cargo test --locked offline_math -- --ignored`。Mac 开发者可以增加 `--features portable-pdf` 并指定 `INKSTONE_PDFIUM` 来验证跨平台阅读器。
+- **PDF**：安装与 CPU 架构匹配的 [PDFium](https://github.com/bblanchon/pdfium-binaries/releases) 动态库，在墨页可执行文件旁放置 `pdfium.dll` 或 `libpdfium.so`，也可将 `MOYINK_PDFIUM` 指向库文件的绝对路径。只使用可信来源。重新启动后可翻页、缩放、拖选、高亮、划线、添加批注、另存副本和引用原页。单份文件上限 256 MiB，扫描件不含文本层时无法选字。macOS 默认仍使用 PDFKit。
+- **LaTeX**：除 PDFium 外，还需安装 [Tectonic](https://tectonic-typesetting.github.io/)。将 `tectonic.exe` 或 `tectonic` 放在墨页可执行文件旁，或设置 `MOYINK_TECTONIC` 为绝对路径。启动前将 `MOYINK_TEX_CACHE` 和 `TECTONIC_CACHE_DIR` 指向同一个绝对缓存目录，创建该目录并在仓库根目录运行一次 `tectonic --untrusted -r 0 tests/fixtures/latex/smoke.tex` 联网准备宏包。之后墨页只使用离线缓存；资源不全时采用简化显示。Windows 和 Linux 没有 macOS 的 sandbox-exec 系统隔离，仅对可信文档启用外部排版。
+- **验证**：设置好动态库后执行 `cargo test --locked portable_pdf_roundtrip -- --ignored`，准备公式资源后执行 `cargo test --locked offline_math -- --ignored`。Mac 开发者可以增加 `--features portable-pdf` 并指定 `MOYINK_PDFIUM` 来验证跨平台阅读器。
 
 ## 从源码构建
 
@@ -520,8 +522,8 @@ Windows 和 Linux 请先准备[平台依赖](#跨平台开发状态)，再运行
 ### 1. 获取源码
 
 ```sh
-git clone https://github.com/iwishv/Inkstone.git
-cd Inkstone
+git clone https://github.com/iwishv/Moyink.git
+cd Moyink
 ```
 
 ### 2. 准备离线公式资源
@@ -586,7 +588,7 @@ cargo test --locked
 make test-tex
 
 # 在独立窗口中验证缩放和布局
-INKSTONE_LAYOUT_TEST=README.md cargo run --locked --features layout-test
+MOYINK_LAYOUT_TEST=README.md cargo run --locked --features layout-test
 ```
 
 窗口测试会自动放大、还原并调整窗口大小，检查编辑区宽度。普通打包不包含此测试入口。

@@ -64,7 +64,7 @@ int ink_pdf_range(void *p,size_t *range,int restore){
 int ink_pdf_action(void *p,int action,const char *text){
     PDFView *v=(__bridge PDFView *)p;
     switch(action){
-#ifdef INKSTONE_TEST
+#ifdef MOYINK_TEST
         case 99: {
             PDFPage *first = [v.document pageAtIndex:0];
             PDFSelection *selection = [first selectionForRange:NSMakeRange(0,MIN(first.numberOfCharacters,8))];

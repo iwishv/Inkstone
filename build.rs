@@ -10,7 +10,7 @@ fn main() {
         .args(["clang", "-fobjc-arc", "-c", "src/research/reader.m", "-o"])
         .arg(&obj);
     if env::var_os("CARGO_FEATURE_LAYOUT_TEST").is_some() {
-        clang.arg("-DINKSTONE_TEST");
+        clang.arg("-DMOYINK_TEST");
     }
     assert!(clang.status().unwrap().success());
     println!("cargo:rustc-link-arg={}", obj.display());

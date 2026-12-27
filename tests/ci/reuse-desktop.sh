@@ -12,7 +12,7 @@ git config commit.gpgsign false
 git commit -qm base --allow-empty
 export BEFORE tested
 BEFORE=$(git rev-parse HEAD)
-export GITHUB_REPOSITORY=example/Inkstone GITHUB_OUTPUT="$tmp/output"
+export GITHUB_REPOSITORY=example/Moyink GITHUB_OUTPUT="$tmp/output"
 
 # Stand in for the two read-only gh api calls.
 gh() {

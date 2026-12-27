@@ -18,9 +18,9 @@ fn set_dock_icon() {
     };
     let Some(bin) = exe.parent() else { return };
     let icon = if bin.ends_with("MacOS") {
-        bin.join("../Resources/Inkstone.icns")
+        bin.join("../Resources/Moyink.icns")
     } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/icons/Inkstone.png")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/icons/Moyink.png")
     };
     let path = NSString::from_str(&icon.to_string_lossy());
     if let Some(image) = NSImage::initWithContentsOfFile(NSImage::alloc(), &path) {
@@ -71,8 +71,8 @@ pub(crate) fn run() {
             KeyBinding::new("tab", CompleteMath, Some("MathChoices")),
             KeyBinding::new("tab", AcceptGhost, Some("GhostSuggestion")),
             KeyBinding::new("shift-tab", AcceptPiece, Some("GhostSuggestion")),
-            KeyBinding::new("tab", NextField, Some("InkstoneField")),
-            KeyBinding::new("shift-tab", PrevField, Some("InkstoneField")),
+            KeyBinding::new("tab", NextField, Some("MoyinkField")),
+            KeyBinding::new("shift-tab", PrevField, Some("MoyinkField")),
             KeyBinding::new("secondary-w", CloseNote, None),
             KeyBinding::new("secondary-shift-t", ReopenTab, None),
             KeyBinding::new("secondary-t", NewTab, None),

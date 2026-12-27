@@ -2,6 +2,9 @@
 
 ## 0.2.0 · 待发布
 
+- 英文名由 Inkstone 改为 Moyink，中文名仍为「墨页」。原有配置、批注和文献库继续使用原数据目录，已发布的 v0.1.0 安装包保留旧文件名。
+- 自定义脚本需将程序名从 inkstone 改为 moyink，Linux DEB 路径改为 /opt/moyink/moyink。旧版 Windows 安装请沿用原目录升级。回退时先卸载新版，再安装旧版并恢复脚本路径，保留用户数据目录。
+
 ### 编辑和写作
 
 - 沉浸模式可从窗口边缘唤出目录和工具栏。段落聚焦与打字机模式可单独开启，支持调整淡化强度和光标位置。
@@ -19,6 +22,6 @@
 - 新增自定义主题、文本插件、本地 Git 操作、WebDAV 同步和性能监控。
 - 升级前建议备份笔记和附件。macOS 使用临时签名，Windows 安装器未签名，Windows 与 Linux 仍处于试验阶段。
 
-## [0.1.0](https://github.com/iwishv/Inkstone/releases/tag/v0.1.0)
+## [0.1.0](https://github.com/iwishv/Moyink/releases/tag/v0.1.0)
 
 首批桌面安装包：macOS Intel 与 Apple Silicon、Windows x64、Linux x64（DEB 和 AppImage），附 SHA256SUMS。

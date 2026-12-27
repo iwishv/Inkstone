@@ -21,7 +21,7 @@ fn record(dir: &Path, site: &str, trace: &str) -> io::Result<()> {
         .tempfile_in(dir)?;
     writeln!(
         tmp,
-        "Inkstone {} {} {} unix_ns={stamp}\n{site}",
+        "Moyink {} {} {} unix_ns={stamp}\n{site}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -93,7 +93,7 @@ fn retention_and_privacy() {
         record(
             dir.path(),
             "main.rs:2",
-            "  0: inkstone::main\n at /Users/private/file\n 1: C:\\private\\file",
+            "  0: moyink::main\n at /Users/private/file\n 1: C:\\private\\file",
         )
         .unwrap();
     }
@@ -106,6 +106,6 @@ fn retention_and_privacy() {
     for file in logs {
         let text = fs::read_to_string(file.path()).unwrap();
         assert!(!text.contains("private"));
-        assert!(text.is_empty() || text.contains("inkstone::main"));
+        assert!(text.is_empty() || text.contains("moyink::main"));
     }
 }

@@ -32,79 +32,79 @@ pub(super) fn open_editor(cx: &mut App) {
                 target_os = "macos",
                 not(feature = "portable-pdf")
             ))]
-            if std::env::var_os("INKSTONE_RESEARCH_TEST").is_some() {
+            if std::env::var_os("MOYINK_RESEARCH_TEST").is_some() {
                 tabs::split::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_PANELS_TEST").is_some() {
+            if std::env::var_os("MOYINK_PANELS_TEST").is_some() {
                 ui::panels::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_WRITING_TEST").is_some() {
+            if std::env::var_os("MOYINK_WRITING_TEST").is_some() {
                 crate::editor::writing::writing_smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_CONTEXT_TEST").is_some() {
+            if std::env::var_os("MOYINK_CONTEXT_TEST").is_some() {
                 ui::context::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_NAV_TEST").is_some() {
+            if std::env::var_os("MOYINK_NAV_TEST").is_some() {
                 navigator::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_LIBRARY_TEST").is_some() {
+            if std::env::var_os("MOYINK_LIBRARY_TEST").is_some() {
                 library::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_AGENT_TEST").is_some() {
+            if std::env::var_os("MOYINK_AGENT_TEST").is_some() {
                 agent::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_BOTTOM_TEST").is_some() {
+            if std::env::var_os("MOYINK_BOTTOM_TEST").is_some() {
                 live::bottom_test(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_VIEWPORT_TEST").is_some() {
+            if std::env::var_os("MOYINK_VIEWPORT_TEST").is_some() {
                 viewport::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_SETTINGS_TEST").is_some() {
+            if std::env::var_os("MOYINK_SETTINGS_TEST").is_some() {
                 settings::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_FORMULA_TEST").is_some() {
+            if std::env::var_os("MOYINK_FORMULA_TEST").is_some() {
                 formulas::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_FIGURE_TEST").is_some() {
+            if std::env::var_os("MOYINK_FIGURE_TEST").is_some() {
                 media::figures::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_MEDIA_TEST").is_some() {
+            if std::env::var_os("MOYINK_MEDIA_TEST").is_some() {
                 media::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_TABS_TEST").is_some() {
+            if std::env::var_os("MOYINK_TABS_TEST").is_some() {
                 tabs::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_TOOLS_TEST").is_some() {
+            if std::env::var_os("MOYINK_TOOLS_TEST").is_some() {
                 editing::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_CONTINUOUS_TEST").is_some() {
+            if std::env::var_os("MOYINK_CONTINUOUS_TEST").is_some() {
                 live::continuous_test(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_BLOCK_TEST").is_some() {
+            if std::env::var_os("MOYINK_BLOCK_TEST").is_some() {
                 live::block_test(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if std::env::var_os("INKSTONE_INLINE_TEST").is_some() {
+            if std::env::var_os("MOYINK_INLINE_TEST").is_some() {
                 live::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
-            if let Some(path) = std::env::var_os("INKSTONE_LAYOUT_TEST") {
+            if let Some(path) = std::env::var_os("MOYINK_LAYOUT_TEST") {
                 editor.update(cx, |s, cx| {
                     s.load(path.into(), window, cx);
                     s.edit(0, false, window, cx);

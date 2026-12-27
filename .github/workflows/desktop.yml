@@ -94,6 +94,6 @@ jobs:
       - name: Verify PDF annotations and preservation of the original
         shell: bash
         run: |
-          INKSTONE_PDFIUM="$(python -c 'from pathlib import Path; import pypdfium2_raw as p; print(next(f for f in Path(p.__file__).parent.iterdir() if f.suffix in (".dll",".so",".dylib")).as_posix())' | tr -d '\r')"
-          export INKSTONE_PDFIUM
+          MOYINK_PDFIUM="$(python -c 'from pathlib import Path; import pypdfium2_raw as p; print(next(f for f in Path(p.__file__).parent.iterdir() if f.suffix in (".dll",".so",".dylib")).as_posix())' | tr -d '\r')"
+          export MOYINK_PDFIUM
           cargo +stable test --locked portable_pdf_roundtrip -- --ignored

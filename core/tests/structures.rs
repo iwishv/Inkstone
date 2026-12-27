@@ -1,11 +1,11 @@
-use inkstone_core::blocks;
+use moyink_core::blocks;
 #[test]
 fn pasted_cells() {
     assert_eq!(
-        inkstone_core::cell_input("", "a|b\r\nx\\|y"),
+        moyink_core::cell_input("", "a|b\r\nx\\|y"),
         "a\\|b<br>x\\|y"
     );
-    assert_eq!(inkstone_core::cell_input("\\", "|"), "|");
+    assert_eq!(moyink_core::cell_input("\\", "|"), "|");
 }
 #[test]
 fn quoted_cells() {

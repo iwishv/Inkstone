@@ -3,8 +3,8 @@ use sha2::{Digest, Sha256};
 use std::{fs, io, process::Command};
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const SITE: &str = "https://github.com/iwishv/Inkstone/releases";
-const API: &str = "https://api.github.com/repos/iwishv/Inkstone/releases/latest";
+const SITE: &str = "https://github.com/iwishv/Moyink/releases";
+const API: &str = "https://api.github.com/repos/iwishv/Moyink/releases/latest";
 
 #[derive(Default)]
 pub(crate) enum Update {
@@ -38,7 +38,7 @@ fn asset(ver: &str, os: &str, arch: &str, appimage: bool) -> Option<String> {
         ("linux", "x86_64") => "Linux-x64.deb",
         _ => return None,
     };
-    Some(format!("Inkstone-{ver}-{kind}"))
+    Some(format!("Moyink-{ver}-{kind}"))
 }
 
 fn curl() -> Command {
@@ -55,7 +55,7 @@ fn curl() -> Command {
         "--retry",
         "1",
         "--user-agent",
-        concat!("Inkstone/", env!("CARGO_PKG_VERSION")),
+        concat!("Moyink/", env!("CARGO_PKG_VERSION")),
     ]);
     bib::system_proxy(&mut c);
     c
@@ -245,7 +245,7 @@ mod tests {
         ] {
             assert_eq!(
                 asset("1.2.3", os, arch, portable).unwrap(),
-                format!("Inkstone-1.2.3-{suffix}")
+                format!("Moyink-1.2.3-{suffix}")
             );
         }
         assert!(asset("1.0.0", "windows", "x86", false).is_none());

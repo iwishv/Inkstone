@@ -89,7 +89,7 @@ fn resources() -> io::Result<(PathBuf, PathBuf)> {
 fn resources() -> io::Result<(PathBuf, PathBuf)> {
     let bin = std::env::current_exe()?;
     let dir = bin.parent().ok_or(io::ErrorKind::NotFound)?;
-    let engine = std::env::var_os("INKSTONE_TECTONIC")
+    let engine = crate::platform::runtime_var("TECTONIC")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             dir.join(if cfg!(windows) {
@@ -98,7 +98,7 @@ fn resources() -> io::Result<(PathBuf, PathBuf)> {
                 "tectonic"
             })
         });
-    let cache = std::env::var_os("INKSTONE_TEX_CACHE")
+    let cache = crate::platform::runtime_var("TEX_CACHE")
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join("tex-cache"));
     if !engine.is_absolute() || !cache.is_absolute() {
@@ -140,9 +140,7 @@ pub fn render(tex: &str, display: bool) -> io::Result<Picture> {
     let (bin, cache) = resources()?;
     let bin = bin.canonicalize()?;
     let cache = cache.canonicalize()?;
-    let dir = tempfile::Builder::new()
-        .prefix("inkstone-math-")
-        .tempdir()?;
+    let dir = tempfile::Builder::new().prefix("moyink-math-").tempdir()?;
     let work = dir.path().canonicalize()?;
     fs::write(work.join("math.tex"), source(tex, display))?;
     #[cfg(target_os = "macos")]

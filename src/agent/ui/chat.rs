@@ -545,7 +545,7 @@ impl Editor {
         });
         #[cfg(feature = "layout-test")]
         let panel = panel.on_children_prepainted(|items, _, _| {
-            if std::env::var_os("INKSTONE_AGENT_TEST").is_some()
+            if std::env::var_os("MOYINK_AGENT_TEST").is_some()
                 && items[items.len() - 2].size.height < px(70.)
             {
                 eprintln!("prompt collapsed: {:?}", items[items.len() - 2].size);

@@ -78,7 +78,7 @@ jobs:
             cargo test --locked --release portable_pdf_roundtrip -- --ignored
           fi
       - if: runner.os == 'macOS'
-        run: INKSTONE_PREBUILT=1 make dmg
+        run: MOYINK_PREBUILT=1 make dmg
       - if: runner.os == 'Linux'
         run: bash packaging/linux/build.sh "$VERSION"
       - if: runner.os == 'Windows'
@@ -106,7 +106,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          files=(Inkstone-"$VERSION"-{macOS-{arm64,x64}.dmg,Windows-x64-Setup.exe,Linux-x64.{deb,AppImage}})
+          files=(Moyink-"$VERSION"-{macOS-{arm64,x64}.dmg,Windows-x64-Setup.exe,Linux-x64.{deb,AppImage}})
           for file in "${files[@]}"; do test -s "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS
       - uses: actions/upload-artifact@v4

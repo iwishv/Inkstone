@@ -431,7 +431,7 @@ impl Editor {
                     .bg(v.page_color())
                     .text_size(px(v.size()))
                     .line_height(px(v.height(0)))
-                    .child(v.text("墨页 · Inkstone".into(), vec![], false, false))
+                    .child(v.text("墨页 · Moyink".into(), vec![], false, false))
                     .child(
                         div()
                             .text_sm()

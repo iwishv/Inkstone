@@ -42,10 +42,10 @@ fn binary() -> Result<PathBuf, String> {
             && p.metadata()
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     };
-    if let Some(path) = std::env::var_os("INKSTONE_CODEX") {
+    if let Some(path) = crate::platform::runtime_var("CODEX") {
         return Some(PathBuf::from(path))
             .filter(executable)
-            .ok_or_else(|| "INKSTONE_CODEX 需指向可执行的 Codex CLI 绝对路径".into());
+            .ok_or_else(|| "MOYINK_CODEX 需指向可执行的 Codex CLI 绝对路径".into());
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     [
@@ -65,7 +65,7 @@ fn binary() -> Result<PathBuf, String> {
         .map(|name| home.join(name))
     }))
     .find(executable)
-    .ok_or_else(|| "未找到 Codex CLI，请安装后重试，或设置 INKSTONE_CODEX 绝对路径".into())
+    .ok_or_else(|| "未找到 Codex CLI，请安装后重试，或设置 MOYINK_CODEX 绝对路径".into())
 }
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn binary() -> Result<PathBuf, String> {
@@ -159,7 +159,7 @@ impl Server {
             deadline: Instant::now() + Duration::from_secs(300),
             _work: work,
         };
-        s.call(0,"initialize",json!({"clientInfo":{"name":"inkstone","title":"墨页","version":env!("CARGO_PKG_VERSION")}}))?;
+        s.call(0,"initialize",json!({"clientInfo":{"name":"moyink","title":"墨页","version":env!("CARGO_PKG_VERSION")}}))?;
         s.write(json!({"method":"initialized","params":{}}))?;
         Ok(s)
     }
@@ -242,7 +242,7 @@ impl Server {
         }
         let model = body["model"].as_str().filter(|m| *m != "自动");
         let t=self.call(3,"thread/start",json!({"model":model,"ephemeral":true,"sandbox":"read-only","approvalPolicy":"never",
-        "baseInstructions":"You are a writing assistant in Inkstone. Answer only in text. Never use tools, access files or run commands.",
+        "baseInstructions":"You are a writing assistant in Moyink. Answer only in text. Never use tools, access files or run commands.",
         "developerInstructions":body["messages"][0]["content"]}))?;
         let id = t["thread"]["id"].as_str().ok_or(LOST)?;
         self.call(
@@ -386,7 +386,7 @@ mod tests {
     }
     #[test]
     #[cfg(not(feature = "layout-test"))]
-    #[ignore = "requires a signed-in Inkstone account; lists models only"]
+    #[ignore = "requires a signed-in Moyink account; lists models only"]
     fn browser_catalog() {
         let list = super::models().unwrap();
         assert_eq!(list[0], "自动");

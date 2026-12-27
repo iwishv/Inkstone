@@ -1,4 +1,4 @@
-# 墨页 Inkstone 贡献者手册
+# 墨页 Moyink 贡献者手册
 
 欢迎贡献代码、测试、文档和问题复现。第一次参与，可以先看[开发流程](#开发流程)，提交前对照 [Commit 规范](#commit-规范)和 [PR 模板](#pr-模板)自查。
 
@@ -6,15 +6,15 @@
 
 ## 开发流程
 
-1. **描述问题。** 先查已有 Issue 和 PR。报告缺陷时提供系统版本、Inkstone 版本或提交号、最短复现步骤、预期和实际结果。使用可公开的最小样例。小修正可以直接提 PR。
+1. **描述问题。** 先查已有 Issue 和 PR。报告缺陷时提供系统版本、Moyink 版本或提交号、最短复现步骤、预期和实际结果。使用可公开的最小样例。小修正可以直接提 PR。
 2. **确定范围。** 改动笔记格式、存储路径、授权方式或引入大型依赖前，先在 Issue 里说明使用场景、兼容性和备选方案。
 3. **从最新的 `main` 建分支。** 示例假设你有仓库写权限。使用 Fork 时，将自己的仓库设为 `origin`，从上游同步 `main`，推送到自己的分支。
 4. **实现并验证。** 一个 PR 解决一个问题。将无关重构、格式化和依赖升级拆开。修复缺陷时，优先写出修复前失败、修复后通过的测试。
 5. **提交并发起 PR。** 目标分支选择 `main`，说明如何验证。按评审反馈修改后，重新运行受影响的检查。
 
 ```sh
-git clone https://github.com/iwishv/Inkstone.git
-cd Inkstone
+git clone https://github.com/iwishv/Moyink.git
+cd Moyink
 git switch main
 git pull --ff-only origin main
 git switch -c fix/editor-scroll
@@ -112,14 +112,14 @@ cargo +stable test --locked
 以下命令按改动选择。先按 [运行环境说明](README.md#windows--linux-运行环境)准备 PDFium、Tectonic 和离线缓存。常规测试会跳过标为 `ignored` 的用例。
 
 ```sh
-# PDF 批注往返与原文件保护，先设置 INKSTONE_PDFIUM
+# PDF 批注往返与原文件保护，先设置 MOYINK_PDFIUM
 cargo test --locked portable_pdf_roundtrip -- --ignored
 
 # 离线公式渲染
 cargo test --locked offline_math -- --ignored
 
 # 窗口布局检查，需要图形桌面。此处使用 POSIX shell 语法
-INKSTONE_LAYOUT_TEST=README.md cargo run --locked --features layout-test
+MOYINK_LAYOUT_TEST=README.md cargo run --locked --features layout-test
 ```
 
 [Desktop checks](.github/workflows/desktop.yml) 在 macOS、Windows 和 Ubuntu 上执行内核测试、应用检查、构建、应用测试及 PDFium 专项测试。编译 `layout-test` 只验证代码能编译。涉及窗口、输入法、剪贴板或滚动的修改，还需在可用平台上实测，在 PR 中列出未验证的平台和原因。
@@ -144,7 +144,7 @@ INKSTONE_LAYOUT_TEST=README.md cargo run --locked --features layout-test
 - **模块边界。** 保持 `src/document/` 可独立测试。平台差异尽量收在 `src/platform/` 或对应平台实现中。沿用周边 Rust 风格，只格式化本次改动涉及的代码。
 - **编辑可靠性。** 涉及文本偏移或选择区时，覆盖中文、组合字符、表情和多行粘贴。涉及写盘时，用临时副本验证保存、重开、撤销和失败恢复，检查原文件是否完整。
 - **界面响应。** 避免在渲染和输入路径中同步执行网络请求、外部程序或大文件读写。增加缓存时交代容量上限、失效条件和内存影响。
-- **依赖与许可。** 说明新增依赖的用途、许可和平台影响。依赖解析发生变化时提交对应的 `Cargo.lock` 或 `core/Cargo.lock`。修改 `compat/` 下的第三方代码时保留许可，记录上游版本、补丁理由和验证方式，参见 [cosmic-text 补丁说明](compat/cosmic-text/INKSTONE.md)。
+- **依赖与许可。** 说明新增依赖的用途、许可和平台影响。依赖解析发生变化时提交对应的 `Cargo.lock` 或 `core/Cargo.lock`。修改 `compat/` 下的第三方代码时保留许可，记录上游版本、补丁理由和验证方式，参见 [cosmic-text 补丁说明](compat/cosmic-text/MOYINK.md)。
 - **授权与隐私。** 不在代码、日志、截图或测试样例中放入 API Key、授权码、会话令牌或真实用户数据。沿用系统凭据存储。AI 测试优先使用模拟服务，例如 [视觉接口测试样例](tests/fixtures/mock-vision.py)。涉及外发内容时，说明发送了哪些数据、发往哪里、由哪个用户操作触发。
 - **敏感问题。** 发现凭据泄露时先撤销或轮换凭据，再私下联系维护者处理历史记录。安全问题请通过私密渠道报告，公开 Issue 和 PR 中不要附带可利用细节或敏感样本。
 

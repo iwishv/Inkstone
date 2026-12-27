@@ -130,7 +130,7 @@ impl Editor {
                 }
                 #[cfg(feature = "layout-test")]
                 let row = row.on_children_prepainted(|bounds, _, _| {
-                    if std::env::var_os("INKSTONE_FIGURE_TEST").is_some() {
+                    if std::env::var_os("MOYINK_FIGURE_TEST").is_some() {
                         let size = bounds[0].size;
                         assert!(size.width > px(20.) && size.height > px(20.), "{size:?}");
                         DRAWN.store(true, std::sync::atomic::Ordering::Relaxed);

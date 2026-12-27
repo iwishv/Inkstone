@@ -386,7 +386,7 @@ mod tests {
     #[ignore = "requires an isolated mock app-server binary"]
     fn mock_browser_formula() {
         assert_eq!(
-            std::env::var("INKSTONE_CODEX").unwrap(),
+            std::env::var("MOYINK_CODEX").unwrap(),
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mock-vision.py")
         );
         assert_eq!(

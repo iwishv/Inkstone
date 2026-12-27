@@ -32,7 +32,7 @@ impl Session {
         ));
         let name = format!("{:x}.json", hash.finalize());
         let file = if cfg!(feature = "layout-test") {
-            path.parent().map(|p| p.join(".inkstone-test").join(name))
+            path.parent().map(|p| p.join(".moyink-test").join(name))
         } else {
             platform::data_path("papers").map(|p| p.join(name))
         };

@@ -461,7 +461,7 @@ mod tests {
 pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("prefs.json");
-    let sample = "# 墨页 Inkstone\n\n中文 **bold** 和 `inline`。\n\n$$E=mc^2$$\n\n~~~rust\nlet x=1;\n~~~\n\n| Name | 日期 |\n|---|---|\n| A | 周一 |";
+    let sample = "# 墨页 Moyink\n\n中文 **bold** 和 `inline`。\n\n$$E=mc^2$$\n\n~~~rust\nlet x=1;\n~~~\n\n| Name | 日期 |\n|---|---|\n| A | 周一 |";
     editor.update(cx, |s, cx| {
         s.settings.file = Some(file.clone());
         assert!(s.settings.names.is_empty());

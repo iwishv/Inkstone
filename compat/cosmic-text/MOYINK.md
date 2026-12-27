@@ -1,10 +1,10 @@
-# Inkstone Linux text rendering
+# Moyink Linux text rendering
 
 Based on cosmic-text 0.14.2 from crates.io, under MIT OR Apache-2.0.
 The local Cargo manifest omits upstream test and benchmark targets and their
 development dependencies. Cargo selects this copy via the root patch table.
 
-Inkstone changes in src/shape.rs and src/font/system.rs
+Moyink changes in src/shape.rs and src/font/system.rs
 
 - Each font system reuses up to 32 Rustybuzz OpenType plans. Keys cover the
   face, direction, script, language, and features passed to the planner.

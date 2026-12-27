@@ -75,7 +75,7 @@ impl Shaping {
     }
 }
 
-// Inkstone: reuse OpenType plans across runs with identical shaping inputs.
+// Moyink: reuse OpenType plans across runs with identical shaping inputs.
 // Each FontSystem owns its ShapeBuffer and font ID namespace.
 #[derive(PartialEq)]
 struct PlanKey {

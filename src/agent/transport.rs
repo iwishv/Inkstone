@@ -6,6 +6,7 @@ use security_framework::passwords::{
 use serde_json::{Value, json};
 use std::time::Duration;
 
+// Stable keychain identifier used before the Moyink rename.
 const SERVICE: &str = "Inkstone.AI";
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
@@ -288,7 +289,7 @@ pub(super) fn start(request: Request) -> Result<(Sender<()>, Receiver<Event>), S
     let (tx, rx) = async_channel::bounded(128);
     let (stop, cancel) = async_channel::bounded(1);
     std::thread::Builder::new()
-        .name("inkstone-ai".into())
+        .name("moyink-ai".into())
         .spawn(move || {
             let result = tokio::runtime::Builder::new_current_thread()
                 .enable_all()

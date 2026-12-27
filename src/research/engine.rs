@@ -10,7 +10,7 @@ fn engine() -> Result<&'static Pdfium> {
     static INSTANCE: OnceLock<Result<Pdfium>> = OnceLock::new();
     INSTANCE
         .get_or_init(|| {
-            let lib = if let Some(p) = std::env::var_os("INKSTONE_PDFIUM") {
+            let lib = if let Some(p) = crate::platform::runtime_var("PDFIUM") {
                 PathBuf::from(p)
             } else {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -329,7 +329,7 @@ mod tests {
                 .create_text_object(
                     PdfPoints::new(24.),
                     PdfPoints::new(500.),
-                    "Inkstone PDF",
+                    "Moyink PDF",
                     font,
                     PdfPoints::new(18.),
                 )

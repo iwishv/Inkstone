@@ -588,7 +588,7 @@ pub fn save_checked(
         path.to_owned()
     };
     let tmp = target.with_file_name(format!(
-        ".inkstone-{}-{}.tmp",
+        ".moyink-{}-{}.tmp",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -686,7 +686,7 @@ mod tests {
     }
     #[test]
     fn save_roundtrip() {
-        let p = std::env::temp_dir().join(format!("inkstone-test-{}.md", std::process::id()));
+        let p = std::env::temp_dir().join(format!("moyink-test-{}.md", std::process::id()));
         let initial = std::fs::File::create_new(&p).unwrap();
         drop(initial);
         let text = "# 测试\r\n\r\n**文字** $x^2$\n";
