@@ -151,7 +151,18 @@ pub(crate) fn continuous_test(editor: Entity<Editor>, w: &mut Window, cx: &mut A
                     s.replace_and_mark_text_in_range(None, "ren", None, w, cx);
                     s.replace_text_in_range(None, "人", w, cx);
                     assert_eq!(s.snapshot(cx), "人😀人");
+                    let doc = "甲😀甲\n\n甲";
+                    s.restore_doc(doc.into(), doc.len(), w, cx);
+                    s.live.as_mut().unwrap().select(0..3);
+                    for _ in 0..2 {
+                        s.multi_key(&Keystroke::parse("cmd-d").unwrap(), w, cx);
+                    }
+                    assert_eq!(s.multi.ranges.len(), 3);
+                    s.format_selection("**", w, cx);
+                    assert_eq!(s.snapshot(cx), "**甲**😀**甲**\n\n**甲**");
                 });
+                w.dispatch_keystroke(Keystroke::parse("cmd-z").unwrap(), cx);
+                assert_eq!(editor.read(cx).snapshot(cx), "甲😀甲\n\n甲");
             })
             .unwrap();
             std::process::exit(0);

@@ -3,7 +3,7 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct Multi {
     pub ranges: Vec<Range<usize>>,
-    original: String,
+    pub(crate) original: String,
 }
 fn replace(doc: &str, ranges: &[Range<usize>], value: &str) -> Option<(String, Vec<Range<usize>>)> {
     let mut result = String::new();
@@ -59,18 +59,28 @@ impl Editor {
             let end = self.multi.ranges.last().unwrap().end;
             let needle = &doc[first];
             let parsed = blocks(&doc);
-            let hit = doc[end..].match_indices(needle).find_map(|(n, _)| {
-                let a = end + n;
-                let i = parsed.partition_point(|b| b.source.end < a);
-                parsed
-                    .get(i)
-                    .filter(|b| {
-                        b.inline.is_some()
-                            && b.source.start <= a
-                            && a + needle.len() <= b.source.end
-                    })
-                    .map(|_| (i, a))
-            });
+            let limit = self.multi.ranges[0].start;
+            let wrap = end > limit;
+            let stop = if wrap { doc.len() } else { limit };
+            let hit = doc[end..stop]
+                .match_indices(needle)
+                .map(|(n, _)| end + n)
+                .chain(
+                    doc[..if wrap { limit } else { 0 }]
+                        .match_indices(needle)
+                        .map(|(n, _)| n),
+                )
+                .find_map(|a| {
+                    let i = parsed.partition_point(|b| b.source.end < a);
+                    parsed
+                        .get(i)
+                        .filter(|b| {
+                            b.inline.is_some()
+                                && b.source.start <= a
+                                && a + needle.len() <= b.source.end
+                        })
+                        .map(|_| (i, a))
+                });
             if let Some((i, a)) = hit {
                 self.multi.ranges.push(a..a + needle.len());
                 self.message = format!("{} 个选区 · Esc 退出", self.multi.ranges.len());
@@ -124,6 +134,7 @@ impl Editor {
         if self.live.as_ref().is_none_or(|l| l.marked.is_none()) && self.snapshot(cx) != original {
             return false;
         }
+        ranges.sort_unstable_by_key(|r| r.start);
         if let Some(back) = delete {
             for r in &mut ranges {
                 if r.start != r.end {

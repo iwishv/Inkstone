@@ -491,6 +491,37 @@ impl Editor {
             return;
         };
         let text = self.snapshot(cx);
+        if self.multi.ranges.len() > 1 {
+            if self.multi.original != text || self.multi.ranges[0] != r {
+                return;
+            }
+            let mut ranges = self.multi.ranges.clone();
+            ranges.sort_by_key(|r| r.start);
+            let mut next = String::new();
+            let mut prev = 0;
+            let mut caret = 0;
+            for range in ranges {
+                if range.is_empty() || text[range.clone()].contains('\n') {
+                    return;
+                }
+                let (span, value, _) = formatted(&text, range, mark);
+                if span.start < prev {
+                    self.message = "格式范围重叠，未修改".into();
+                    cx.notify();
+                    return;
+                }
+                next.push_str(&text[prev..span.start]);
+                next.push_str(&value);
+                if prev == 0 {
+                    caret = next.len();
+                }
+                prev = span.end;
+            }
+            next.push_str(&text[prev..]);
+            self.history.observe(&text, &next);
+            self.restore_doc(next, caret, w, cx);
+            return;
+        }
         if text[r.clone()].contains('\n') {
             if mark == "$" {
                 self.message = "行内公式需要单行选区".into();
@@ -531,7 +562,8 @@ impl Editor {
         if anchor.y < bounds.top() || anchor.y > bounds.bottom() {
             return None;
         }
-        let compact = bounds.size.width < px(410.);
+        let multiple = self.multi.ranges.len() > 1;
+        let compact = bounds.size.width < px(440.);
         let x = (anchor.x - px(90.))
             .min(bounds.right() - px(if compact { 325. } else { 410. }))
             .max(bounds.left() + px(6.));
@@ -554,6 +586,15 @@ impl Editor {
             .shadow_md()
             .bg(rgb(0x183c34))
             .occlude();
+        if multiple {
+            bar = bar.child(
+                div()
+                    .text_xs()
+                    .py_1()
+                    .text_color(rgb(0xf2f9f6))
+                    .child(format!("×{}", self.multi.ranges.len())),
+            );
+        }
         for (name, mark) in [
             ("B", "**"),
             ("I", "*"),
@@ -588,6 +629,9 @@ impl Editor {
                     .hover(|d| d.bg(rgb(0x386256)))
                     .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
             );
+        }
+        if multiple {
+            return Some(bar);
         }
         Some(
             bar.child(
