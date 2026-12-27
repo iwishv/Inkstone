@@ -39,12 +39,19 @@ mod scroll_tests {
     }
 }
 
-pub(super) fn style(flags: u8) -> HighlightStyle {
+pub(super) fn style(flags: u16) -> HighlightStyle {
     HighlightStyle {
         font_weight: (flags & BOLD != 0).then_some(FontWeight::BOLD),
         font_style: (flags & ITALIC != 0).then_some(FontStyle::Italic),
         color: if flags & MARK != 0 {
             Some(ink::muted().into())
+        } else if flags >> 8 != 0 {
+            let palette = if ink::dark() {
+                [0xff918c, 0x87bdff, 0x5edabb]
+            } else {
+                [0xd64b48, 0x2572cf, 0x12846c]
+            };
+            Some(rgb(palette[(flags >> 8) as usize - 1]).into())
         } else if flags & (CODE | LINK) != 0 {
             Some(ink::accent().into())
         } else {
@@ -70,7 +77,12 @@ pub(super) fn style(flags: u8) -> HighlightStyle {
 }
 impl Editor {
     pub(crate) fn page_bottom_padding(&self) -> Pixels {
-        px(self.layout_cache.pad().max(BOTTOM_CLEARANCE))
+        let base = px(self.layout_cache.pad().max(BOTTOM_CLEARANCE));
+        if self.raw || self.tools.writing.typewriter {
+            return base;
+        }
+        let prefs = &self.settings.values;
+        base.max(self.sheet.bounds().size.height * 0.5 - px(prefs.spacing() + 8.))
     }
 
     pub(crate) fn inline_view(&self, i: usize, cx: &mut Context<Self>) -> Div {

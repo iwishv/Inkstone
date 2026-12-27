@@ -17,7 +17,7 @@ pub(super) fn highlights(
     };
     static TOKEN: OnceLock<Regex> = OnceLock::new();
     let token=TOKEN.get_or_init(||Regex::new(r"\\(?:[a-zA-Z]+|.)|%[^\n]*|[0-9]+(?:\.[0-9]+)?|[a-zA-Z]+|[{}()\[\]]|[_^]|[$]+|[-+=<>*/]").unwrap());
-    let mut attrs = vec![(0u8, 0u32); view.text.len()];
+    let mut attrs = vec![(0u16, 0u32); view.text.len()];
     for (r, f) in &view.runs {
         attrs[r.clone()].fill((*f, 0));
     }

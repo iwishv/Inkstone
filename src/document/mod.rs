@@ -545,7 +545,14 @@ pub fn blocks(doc: &str) -> Vec<Block> {
             && block.rows.is_empty()
             && !block.code
             && !block.centered
-            && !s.contains('<')
+            && (!s.contains('<')
+                || (s.contains("<span style=\"color:")
+                    && s.split('<').skip(1).all(|part| {
+                        part.starts_with("/span>")
+                            || inline::COLORS
+                                .iter()
+                                .any(|color| part.starts_with(&inline::color_tag(color)[1..]))
+                    })))
             && !s.starts_with('>')
             && (s.is_empty()
                 || matches!(

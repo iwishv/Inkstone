@@ -22,9 +22,16 @@ struct Tab {
     dirty: bool,
     cursor: Option<usize>,
     scroll: f32,
+    reading: Option<viewport::Reading>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Location(PathBuf, Option<usize>, f32, #[serde(default)] bool);
+struct Location(
+    PathBuf,
+    Option<usize>,
+    f32,
+    #[serde(default)] bool,
+    #[serde(default)] Option<viewport::Reading>,
+);
 type Session = (Vec<Location>, Option<PathBuf>, Vec<PathBuf>, bool, bool);
 
 fn settings() -> Option<PathBuf> {
@@ -163,6 +170,7 @@ impl Editor {
     }
     fn park(&mut self, cx: &mut Context<Self>) -> bool {
         let cursor = self.caret(cx);
+        let reading = self.reading();
         if self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
             self.message = "请先完成输入法选词".into();
             cx.notify();
@@ -197,6 +205,7 @@ impl Editor {
             dirty: self.dirty,
             cursor,
             scroll: self.sheet.offset().y.into(),
+            reading,
         };
         self.tabs.parked.insert(self.tabs.index, tab);
         true
@@ -257,6 +266,7 @@ impl Editor {
             }
         }
         self.follow = false;
+        self.layout_cache.resume = t.reading;
         self.sheet.set_offset(point(px(0.), px(t.scroll.min(0.))));
         self.tabs.strip.scroll_to_item(i);
         self.message = if self.dirty { "尚未保存" } else { "就绪" }.into();
@@ -403,6 +413,7 @@ impl Editor {
                         self.caret(cx),
                         self.sheet.offset().y.into(),
                         i < self.tabs.pinned,
+                        self.reading(),
                     ));
                 }
             } else {
@@ -413,6 +424,7 @@ impl Editor {
                         t.cursor,
                         t.scroll,
                         i < self.tabs.pinned,
+                        t.reading,
                     ));
                 }
             }
@@ -451,7 +463,7 @@ impl Editor {
         self.visible = visible;
         self.tools.outline = outline;
         let mut index = 0;
-        for Location(p, cursor, scroll, pinned) in files {
+        for Location(p, cursor, scroll, pinned, reading) in files {
             if !workspace::note(&p) || self.tabs.parked.iter().any(|t| t.path.as_ref() == Some(&p))
             {
                 continue;
@@ -465,6 +477,7 @@ impl Editor {
                 }
                 t.cursor = cursor;
                 t.scroll = scroll;
+                t.reading = reading;
                 self.tabs.parked.push(t);
             }
         }
@@ -597,6 +610,7 @@ mod tests {
         let s: super::Session =
             serde_json::from_str(r#"[[["a.md",3,-7.0]],"a.md",[],true,false]"#).unwrap();
         assert!(!s.0[0].3);
+        assert!(s.0[0].4.is_none());
     }
     #[test]
     fn mixed_counts() {

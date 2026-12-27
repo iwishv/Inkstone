@@ -429,6 +429,10 @@ impl Editor {
     ) {
         self.media.centers = items.iter().map(|r| r.top() + r.size.height / 2.).collect();
         let top = self.sheet.bounds().top();
+        if self.layout_cache.pane_height != self.sheet.bounds().size.height {
+            self.layout_cache.pane_height = self.sheet.bounds().size.height;
+            cx.notify();
+        }
         let rows = self.layout_cache.rows();
         let y = -f32::from(self.sheet.offset().y) - self.layout_cache.pad();
         let delta = self.layout_cache.measure(&rows, items, y);
@@ -527,19 +531,20 @@ impl Editor {
         if anchor.y < bounds.top() || anchor.y > bounds.bottom() {
             return None;
         }
-        let compact = bounds.size.width < px(300.);
+        let compact = bounds.size.width < px(410.);
         let x = (anchor.x - px(90.))
-            .min(bounds.right() - px(if compact { 210. } else { 294. }))
+            .min(bounds.right() - px(if compact { 325. } else { 410. }))
             .max(bounds.left() + px(6.));
-        let y = if anchor.y < bounds.top() + px(46.) {
+        let bar_height = px(if compact { 84. } else { 46. });
+        let y = if anchor.y < bounds.top() + bar_height {
             anchor.y + px(44.)
         } else {
-            anchor.y - px(44.)
+            anchor.y - bar_height
         };
         let mut bar = div()
             .absolute()
             .left(x)
-            .top(y.min(bounds.bottom() - px(42.)).max(bounds.top()))
+            .top(y.min(bounds.bottom() - bar_height).max(bounds.top()))
             .max_w((bounds.size.width - px(12.)).max(px(50.)))
             .flex()
             .flex_wrap()
@@ -571,6 +576,22 @@ impl Editor {
                     .when(name == "S", |d| d.line_through())
                     .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
             );
+        }
+        if !multi {
+            for (name, mark, tint) in [
+                ("红", document::inline::COLORS[0], 0xff918c),
+                ("蓝", document::inline::COLORS[1], 0x87bdff),
+                ("绿", document::inline::COLORS[2], 0x5edabb),
+            ] {
+                bar = bar.child(
+                    button_base(name)
+                        .px_1()
+                        .bg(rgb(0x183c34))
+                        .text_color(rgb(tint))
+                        .hover(|d| d.bg(rgb(0x386256)))
+                        .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
+                );
+            }
         }
         Some(
             bar.child(
@@ -612,6 +633,33 @@ fn format_lines(text: &str, mark: &str) -> String {
 fn formatted(text: &str, r: Range<usize>, mark: &str) -> (Range<usize>, String, Range<usize>) {
     let body = &text[r.clone()];
     let start = r.start;
+    if document::inline::COLORS.contains(&mark) {
+        let end = "</span>";
+        let mut replace = r.clone();
+        let mut content = body;
+        for color in document::inline::COLORS {
+            let tag = document::inline::color_tag(color);
+            if text[..start].ends_with(&tag) && text[r.end..].starts_with(end) {
+                replace = start - tag.len()..r.end + end.len();
+            } else if let Some(inner) = body.strip_prefix(&tag).and_then(|s| s.strip_suffix(end)) {
+                content = inner;
+            } else {
+                continue;
+            }
+            if color == mark {
+                let pos = replace.start;
+                return (replace, content.into(), pos..pos + content.len());
+            }
+            break;
+        }
+        let tag = document::inline::color_tag(mark);
+        let pos = replace.start + tag.len();
+        return (
+            replace,
+            format!("{tag}{content}{end}"),
+            pos..pos + content.len(),
+        );
+    }
     if mark == "[" {
         let label = if body.is_empty() {
             "链接文字"
@@ -645,6 +693,14 @@ fn formatted(text: &str, r: Range<usize>, mark: &str) -> (Range<usize>, String, 
 #[cfg(test)]
 mod tests {
     use super::{formatted, pattern};
+    #[test]
+    fn color_toggle_and_projection() {
+        let (.., value, sel) = formatted("标题", 0..6, "#d64b48");
+        assert_eq!(value, "<span style=\"color:#d64b48\">标题</span>");
+        assert_eq!(formatted(&value, sel, "#d64b48").1, "标题");
+        let doc = crate::document::blocks(&value);
+        assert_eq!(doc[0].inline.as_ref().unwrap().text, "标题");
+    }
     #[test]
     fn format_chinese_and_unicode() {
         let (_, value, sel) = formatted("🌱甲", 4..7, "**");

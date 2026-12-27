@@ -25,6 +25,12 @@ fn estimated_lines(text: &str, width: f32, size: f32) -> usize {
         .sum()
 }
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Reading {
+    End,
+    Paragraph(usize, f32),
+}
+
 // Prefix sums include the inter-block gap. Until a row is measured use a
 // conservative estimate; only changed measurements invalidate the suffix.
 #[derive(Default)]
@@ -36,6 +42,8 @@ pub(crate) struct Layout {
     shown: Vec<usize>,
     pad: f32,
     viewport_height: f32,
+    pub(crate) pane_height: Pixels,
+    pub(crate) resume: Option<Reading>,
     pub(crate) anchor_bottom: bool,
     starts: Vec<f32>,
     gap: f32,
@@ -134,16 +142,43 @@ impl Layout {
     }
 }
 impl Editor {
+    pub(crate) fn reading(&self) -> Option<Reading> {
+        let cache = &self.layout_cache;
+        if self.raw || cache.heights.is_empty() {
+            return cache.resume;
+        }
+        let scroll = -self.sheet.offset().y;
+        if scroll > px(0.) && scroll >= self.sheet.max_offset().height - px(0.5) {
+            return Some(Reading::End);
+        }
+        let y = f32::from(scroll) - cache.pad;
+        if y < 0. {
+            return None;
+        }
+        let i = cache.index(y);
+        Some(Reading::Paragraph(
+            i,
+            ((y - cache.starts[i]) / cache.heights[i].max(1.)).clamp(0., 1.),
+        ))
+    }
+
     pub(crate) fn prepare_layout(&mut self, w: &Window) {
         // The scroll handle still describes the previous frame. Newly mounted
         // paragraphs may wrap taller than their virtual spacers this frame.
         let limit = self.sheet.max_offset().height;
         let offset = self.sheet.offset().y;
-        self.layout_cache.anchor_bottom = limit > px(0.)
-            && offset <= -limit + px(0.5)
-            && self.tools.jump.is_none()
-            && !self.follow
-            && self.smooth.is_none_or(|(_, goal)| goal <= offset);
+        let resume = self
+            .layout_cache
+            .resume
+            .take()
+            .filter(|_| !self.follow && self.tools.jump.is_none());
+        self.layout_cache.anchor_bottom = matches!(resume, Some(Reading::End))
+            || (self.layout_cache.key.is_some()
+                && limit > px(0.)
+                && offset <= -limit + px(0.5)
+                && self.tools.jump.is_none()
+                && !self.follow
+                && self.smooth.is_none_or(|(_, goal)| goal <= offset));
         if self.layout_cache.anchor_bottom {
             self.sheet.scroll_to_bottom();
         }
@@ -238,6 +273,15 @@ impl Editor {
         // The refresh check in prepaint must use this same split-pane height.
         cache.viewport_height = h;
         let mut y = -f32::from(self.sheet.offset().y) - pad;
+        if let Some(Reading::Paragraph(i, fraction)) = resume
+            && i < n
+            && !cache.hidden(i)
+        {
+            y = cache.starts[i] + fraction.clamp(0., 1.) * cache.heights[i];
+            self.sheet.set_offset(point(px(0.), px(-y - pad)));
+        } else if matches!(resume, Some(Reading::End)) {
+            y = (cache.starts[n] - h + pad).max(0.);
+        }
         let mut range = cache.visible(y, h);
         let target = self
             .tools

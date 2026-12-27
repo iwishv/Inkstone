@@ -3,6 +3,17 @@ use super::*;
 mod tests {
     use super::{continuation, moved, reorder};
     #[test]
+    fn move_numbered_branch() {
+        let before = "1. 甲\n2. 乙\n   - [x] 子项\n3. 丙";
+        let at = before.find('乙').unwrap();
+        let (nested, pos) = super::shift_branch(before, at, false).unwrap();
+        assert_eq!(nested, "1. 甲\n   1. 乙\n      - [x] 子项\n2. 丙");
+        assert_eq!(
+            super::shift_branch(&nested, pos, true).unwrap(),
+            (before.into(), at)
+        );
+    }
+    #[test]
     fn move_section_and_rich_blocks() {
         let doc = "# A\n\n![图](p)\n\n## 子标题\n\n- 一\n- 二\n\n# B\n\n正文";
         let (after, at) = reorder(doc, 0, 4, 5, "\n").unwrap();
@@ -23,6 +34,17 @@ mod tests {
             assert_eq!(next, format!("{rich}\n\n正文\n"));
             assert_eq!(moved(&next, 0, 1, "\n").unwrap().0, original);
         }
+    }
+    #[test]
+    fn continue_numbered_tasks() {
+        let s = "9. [x] 甲\r\n10. [ ] \r\n10. [x] 乙\r\n\r\n7. 单独一组";
+        let pos = s.find("\r\n10. [x]").unwrap();
+        let (result, next) = super::renumber(s.into(), pos, false);
+        assert_eq!(next, pos);
+        assert_eq!(
+            result,
+            "9. [x] 甲\r\n10. [ ] \r\n11. [x] 乙\r\n\r\n7. 单独一组"
+        );
     }
     #[test]
     fn increment_and_reset() {
@@ -56,6 +78,98 @@ fn continuation(line: &str) -> Option<(usize, String)> {
     let task = if c.get(4).is_some() { "[ ] " } else { "" };
     Some((c[0].len(), format!("{}{}{}{task}", &c[1], next, &c[3])))
 }
+fn shift_branch(doc: &str, at: usize, back: bool) -> Option<(String, usize)> {
+    let start = doc[..at].rfind('\n').map_or(0, |i| i + 1);
+    let depth = ITEM.captures(&doc[start..])?[1].len();
+    let prev = doc[..start]
+        .lines()
+        .rev()
+        .map_while(|s| ITEM.captures(s))
+        .find(|c| {
+            if back {
+                c[1].len() < depth
+            } else {
+                c[1].len() <= depth
+            }
+        })?;
+    let target = if back {
+        prev[1].len()
+    } else {
+        if prev[1].len() != depth {
+            return None;
+        }
+        depth + prev[2].len() + prev[3].len()
+    };
+    let mut after = doc[..start].to_string();
+    let mut end = start;
+    for line in doc[start..].split_inclusive('\n') {
+        if end != start && line.len() - line.trim_start_matches([' ', '\t']).len() <= depth {
+            break;
+        }
+        after.push_str(&" ".repeat(target));
+        after.push_str(&line[depth..]);
+        end += line.len();
+    }
+    after.push_str(&doc[end..]);
+    Some(renumber(
+        after,
+        start + target + at.saturating_sub(start + depth),
+        true,
+    ))
+}
+
+// Only rewrite numbering from the changed item to the end of this list.
+fn renumber(doc: String, mut at: usize, moved: bool) -> (String, usize) {
+    let start = doc[..at].rfind('\n').map_or(0, |i| i + 1);
+    let mut first = start;
+    for line in doc[..start].split_inclusive('\n').rev() {
+        if !ITEM.is_match(line) {
+            break;
+        }
+        first -= line.len();
+    }
+    let mut levels = std::collections::BTreeMap::new();
+    let mut result = doc[..first].to_owned();
+    let mut offset = first;
+    for line in doc[first..].split_inclusive('\n') {
+        let Some(c) = ITEM.captures(line) else { break };
+        let depth = c[1].len();
+        levels.retain(|&k, _| k <= depth);
+        let mark = c.get(2).unwrap().as_str();
+        if mark.len() == 1 {
+            levels.remove(&depth);
+            result.push_str(line);
+        } else {
+            let (digits, sep) = mark.split_at(mark.len() - 1);
+            let old = digits.parse::<usize>().unwrap();
+            let number = if offset < start {
+                old
+            } else {
+                levels
+                    .get(&depth)
+                    .filter(|(_, s)| *s == sep)
+                    .map_or(if moved && offset == start { 1 } else { old }, |(n, _)| {
+                        n + 1
+                    })
+            };
+            levels.insert(depth, (number, sep));
+            let value = if number == old {
+                digits.to_owned()
+            } else {
+                number.to_string()
+            };
+            if offset == start && at >= offset + depth + digits.len() {
+                at = at - digits.len() + value.len();
+            }
+            result.push_str(&c[1]);
+            result.push_str(&value);
+            result.push_str(&line[depth + digits.len()..]);
+        }
+        offset += line.len();
+    }
+    result.push_str(&doc[offset..]);
+    (result, at)
+}
 impl Editor {
     pub(crate) fn list_key(
         &mut self,
@@ -74,44 +188,25 @@ impl Editor {
         let Some((prefix, next)) = continuation(line) else {
             return false;
         };
-        if let Some(back) = indent {
-            let mut after = doc.clone();
-            let pos = if back {
-                let count = if line.starts_with('\t') {
-                    1
-                } else {
-                    line.bytes().take(2).take_while(|b| *b == b' ').count()
-                };
-                if count == 0 {
-                    return true;
-                }
-                after.replace_range(start..start + count, "");
-                at.saturating_sub(count).max(start)
-            } else {
-                let Some(prev) = doc[..start]
-                    .trim_end()
-                    .lines()
-                    .next_back()
-                    .and_then(|s| ITEM.captures(s))
-                else {
-                    return true;
-                };
-                let depth = line.len() - line.trim_start().len();
-                let target = prev[1].len() + prev[2].len() + prev[3].len();
-                if target <= depth {
-                    return true;
-                }
-                after.insert_str(start, &" ".repeat(target - depth));
-                at + target - depth
-            };
-            self.history.observe(&doc, &after);
-            self.restore_doc(after, pos, w, cx);
+        let change = if let Some(back) = indent {
+            shift_branch(&doc, at, back)
         } else if line[prefix..].trim().is_empty() {
-            self.splice_doc(start..start + line.len(), "", w, cx);
+            if !line.starts_with([' ', '\t']) {
+                self.splice_doc(start..start + line.len(), "", w, cx);
+                return true;
+            }
+            shift_branch(&doc, at, true)
         } else if at >= start + prefix {
-            self.splice_doc(at..at, &format!("{}{next}", self.newline), w, cx);
+            let mut after = doc.clone();
+            let insert = format!("{}{next}", self.newline);
+            after.insert_str(at, &insert);
+            Some(renumber(after, at + insert.len(), false))
         } else {
             return false;
+        };
+        if let Some((after, pos)) = change {
+            self.history.observe(&doc, &after);
+            self.restore_doc(after, pos, w, cx);
         }
         true
     }

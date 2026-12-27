@@ -139,6 +139,27 @@ fn walk(node: &Handle, depth: usize) -> Option<String> {
             })
             .unwrap_or_default()
     };
+    if matches!(tag, "ol" | "ul") {
+        let mut n = attr("start").parse::<u32>().unwrap_or(1);
+        let mut lines = Vec::new();
+        for child in node.children.borrow().iter() {
+            if !matches!(&child.data,NodeData::Element{name,..} if name.local.as_ref()=="li") {
+                continue;
+            }
+            let item = walk(child, depth + 1)?;
+            let prefix = if tag == "ol" {
+                format!("{n}. ")
+            } else {
+                "- ".to_owned()
+            };
+            let indent = " ".repeat(prefix.len());
+            let mut content = item.trim().lines().filter(|s| !s.trim().is_empty());
+            lines.push(format!("{prefix}{}", content.next().unwrap_or_default()));
+            lines.extend(content.map(|s| format!("{indent}{s}")));
+            n = n.saturating_add(1);
+        }
+        return Some(format!("\n\n{}\n\n", lines.join("\n")));
+    }
     let mut inner = String::new();
     for c in node.children.borrow().iter() {
         let value = walk(c, depth + 1)?;
@@ -160,6 +181,35 @@ fn walk(node: &Handle, depth: usize) -> Option<String> {
     };
     Some(match tag {
         "br" => "  \n".into(),
+        "p" if attr("class").starts_with("MsoHeading") => {
+            let level = attr("class")
+                .trim_start_matches("MsoHeading")
+                .parse::<usize>()
+                .unwrap_or(1)
+                .clamp(1, 6);
+            format!("\n\n{} {t}\n\n", "#".repeat(level))
+        }
+        "p" if attr("style").contains("mso-list:") || attr("class").starts_with("MsoList") => {
+            let level = attr("style")
+                .split_once("level")
+                .and_then(|(_, s)| {
+                    s.split_whitespace()
+                        .next()?
+                        .trim_end_matches(';')
+                        .parse::<usize>()
+                        .ok()
+                })
+                .unwrap_or(1)
+                .clamp(1, 9);
+            let indent = "    ".repeat(level - 1);
+            let marker = t.split_whitespace().next().unwrap_or_default();
+            if marker.ends_with(['.', ')']) && marker[..marker.len() - 1].parse::<u32>().is_ok() {
+                format!("\n{indent}{marker} {}", t[marker.len()..].trim_start())
+            } else {
+                let body = t.trim_start_matches(['•', '·', '▪', '◦', '-']).trim_start();
+                format!("\n{indent}- {body}")
+            }
+        }
         "p" | "div" => format!("\n\n{t}\n\n"),
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => format!(
             "\n\n{} {t}\n\n",
@@ -179,15 +229,7 @@ fn walk(node: &Handle, depth: usize) -> Option<String> {
         "strong" | "b" => format!("**{t}**"),
         "em" | "i" => format!("*{t}*"),
         "s" | "del" => format!("~~{t}~~"),
-        "li" => format!("\n- {t}"),
-        "ul" => format!("\n\n{t}\n\n"),
-        "ol" => format!(
-            "\n\n{}\n\n",
-            t.lines()
-                .map(|line| line.replacen("- ", "1. ", 1))
-                .collect::<Vec<_>>()
-                .join("\n")
-        ),
+        "li" => t.to_owned(),
         "blockquote" => format!("\n\n> {}\n\n", t.replace('\n', "\n> ")),
         "code" => format!("`{t}`"),
         "a" | "img" => {
@@ -272,7 +314,12 @@ impl Editor {
         let doc = self.snapshot(cx);
         let range = self.selection_range().unwrap_or(doc.len()..doc.len());
         let mut insert = md.replace('\n', self.newline);
-        if data.is_some() || md.contains("\n\n") || md.starts_with("| ") {
+        if data.is_some()
+            || md.contains('\n')
+            || md.starts_with(['#', '>'])
+            || md.starts_with("- ")
+            || md.starts_with("| ")
+        {
             let gap = self.newline.repeat(2);
             if range.start > 0 && !doc[..range.start].ends_with(&gap) {
                 insert.insert_str(0, &gap);
@@ -288,6 +335,14 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::{convert, table, tsv};
+    #[test]
+    fn paste_word_and_nested_web_list() {
+        assert_eq!(convert(r#"<p class="MsoHeading2">标题</p><p style="mso-list:l0 level1 lfo1"><span style="mso-list:Ignore">1.&nbsp;</span>甲</p><p style="mso-list:l0 level1 lfo1">2. 乙</p>"#).unwrap(), "## 标题\n\n1. 甲\n2. 乙");
+        assert_eq!(
+            convert("<ol start='3'><li>甲<ul><li>子项</li></ul></li><li>乙</li></ol>").unwrap(),
+            "3. 甲\n   - 子项\n4. 乙"
+        );
+    }
     #[test]
     fn excel() {
         let rows = tsv("姓名\t值\r\n甲\t\"a|b\nc\"\r\n").unwrap();

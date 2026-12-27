@@ -1,19 +1,26 @@
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use std::ops::Range;
-pub const BOLD: u8 = 1;
-pub const ITALIC: u8 = 2;
-pub const CODE: u8 = 4;
-pub const LINK: u8 = 8;
-pub const MARK: u8 = 16;
-pub const STRIKE: u8 = 32;
-pub const SELECT: u8 = 64;
-pub const IME: u8 = 128;
+pub const COLORS: [&str; 3] = ["#d64b48", "#2572cf", "#12846c"];
+pub fn color_tag(color: &str) -> String {
+    format!("<span style=\"color:{color}\">")
+}
+pub fn color_index(tag: &str) -> Option<usize> {
+    COLORS.iter().position(|color| color_tag(color) == tag)
+}
+pub const BOLD: u16 = 1;
+pub const ITALIC: u16 = 2;
+pub const CODE: u16 = 4;
+pub const LINK: u16 = 8;
+pub const MARK: u16 = 16;
+pub const STRIKE: u16 = 32;
+pub const SELECT: u16 = 64;
+pub const IME: u16 = 128;
 
 // Only edit the original Markdown. Map displayed byte offsets back to its slices.
 #[derive(Debug, Default)]
 pub struct Projection {
     pub text: String,
-    pub runs: Vec<(Range<usize>, u8)>,
+    pub runs: Vec<(Range<usize>, u16)>,
     pub heading: u8,
     segments: Vec<(Range<usize>, usize)>,
 }
@@ -43,9 +50,9 @@ pub fn project(
     marked: Option<Range<usize>>,
 ) -> Projection {
     let mut view = Projection::default();
-    let mut styles = vec![0u8; src.len()];
+    let mut styles = vec![0u16; src.len()];
     let mut hide = vec![false; src.len()];
-    let mut delimit = |whole: Range<usize>, body: Range<usize>, style: u8, heading: bool| {
+    let mut delimit = |whole: Range<usize>, body: Range<usize>, style: u16, heading: bool| {
         if body.start > body.end || body.end > whole.end || body.start < whole.start {
             return;
         }
@@ -69,16 +76,36 @@ pub fn project(
             }
         }
     };
+    let mut spans = Vec::new();
     for (event, r) in Parser::new_ext(src, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH)
         .into_offset_iter()
     {
         let token = &src[r.clone()];
         let (n, style) = match event {
+            Event::InlineHtml(_) => {
+                if let Some(index) = color_index(token) {
+                    spans.push((r, index));
+                } else if token == "</span>"
+                    && let Some((open, index)) = spans.pop()
+                {
+                    delimit(
+                        open.start..r.end,
+                        open.end..r.start,
+                        ((index + 1) as u16) << 8,
+                        false,
+                    );
+                }
+                continue;
+            }
             Event::Start(Tag::Strong) => (2, BOLD),
             // A half-typed closing pair otherwise turns "**x*" into "*" + italic x.
             Event::Start(Tag::Emphasis)
-                if caret == Some(r.end) && r.start > 0
-                    && src.as_bytes()[r.start - 1] == src.as_bytes()[r.start] => continue,
+                if caret == Some(r.end)
+                    && r.start > 0
+                    && src.as_bytes()[r.start - 1] == src.as_bytes()[r.start] =>
+            {
+                continue;
+            }
             Event::Start(Tag::Emphasis) => (1, ITALIC),
             Event::Start(Tag::Strikethrough) => {
                 (if token.starts_with("~~") { 2 } else { 1 }, STRIKE)

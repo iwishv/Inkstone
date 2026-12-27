@@ -32,7 +32,7 @@ pub(crate) fn bottom_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) 
                             bounds.bottom()
                         );
                         assert!((limit + y).abs() < px(1.));
-                        assert!(last <= bounds.bottom() - px(40.) && last > bounds.top());
+                        assert!((last - bounds.center().y).abs() < px(45.));
                         assert!(bounds.bottom() < w.viewport_size().height);
                         if step == 3 || step == 9 {
                             w.zoom_window();
