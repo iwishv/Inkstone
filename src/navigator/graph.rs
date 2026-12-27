@@ -1,9 +1,17 @@
 use super::*;
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Scope {
+    #[default]
+    All,
+    Local,
+    Incoming,
+    Outgoing,
+}
 #[derive(Default)]
 pub(super) struct Graph {
     edges: Vec<(usize, usize)>,
     center: Option<usize>,
-    local: bool,
+    scope: Scope,
     zoom: f32,
     offsets: HashMap<usize, Point<Pixels>>,
     drag: Option<(Option<usize>, Point<Pixels>, Point<Pixels>)>,
@@ -50,7 +58,7 @@ impl Graph {
                 if let [j] = idx.candidates(&name)
                     && i != *j
                 {
-                    pairs.insert((i.min(*j), i.max(*j)));
+                    pairs.insert((i, *j));
                 }
             }
         }
@@ -70,12 +78,14 @@ impl Graph {
         if let Some(c) = self.center {
             near.insert(c);
             for &(a, b) in &self.edges {
-                if a == c || b == c {
+                if (a == c && self.scope != Scope::Incoming)
+                    || (b == c && self.scope != Scope::Outgoing)
+                {
                     near.insert(a);
                     near.insert(b);
                 }
             }
-            if self.local {
+            if self.scope != Scope::All {
                 ranked.retain(|(_, i)| near.contains(i));
             }
             ranked.sort_by_key(|&(rank, i)| (rank, i != c, !near.contains(&i)));
@@ -229,15 +239,22 @@ impl Editor {
             })));
         }
         if g.center.is_some() {
-            bar = bar.child(
-                button(if g.local { "全部" } else { "局部" }).on_click(cx.listener(
-                    |s, _, _, cx| {
-                        s.nav.graph.local = !s.nav.graph.local;
-                        s.nav.filter(cx);
-                        cx.notify();
-                    },
-                )),
-            );
+            for (label, scope) in [
+                ("全部", Scope::All),
+                ("局部", Scope::Local),
+                ("反链", Scope::Incoming),
+                ("出链", Scope::Outgoing),
+            ] {
+                bar = bar.child(
+                    button(label)
+                        .when(g.scope == scope, |d| d.bg(ink::active()))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.nav.graph.scope = scope;
+                            s.nav.filter(cx);
+                            cx.notify();
+                        })),
+                );
+            }
         }
         div()
             .absolute()
@@ -253,7 +270,7 @@ impl Editor {
             )
             .child(surface)
             .child(div().text_xs().text_color(ink::muted()).child(format!(
-                "显示 {} / {} 篇 · 最多 100 个节点 · 点击打开，拖动节点或空白处平移   {}",
+                "显示 {} / {} 篇 · 最多 100 个节点 · 反链：引用本篇 · 出链：本篇引用 · 点击打开   {}",
                 n.shown.len(),
                 n.items.len(),
                 n.status
@@ -271,9 +288,18 @@ mod tests {
         }
         let (_, _, mut g) =
             super::Graph::build(root.clone(), Some((root.join("a.md"), "[[b]]".into())));
-        g.local = true;
+        g.scope = super::Scope::Local;
         let mut all = vec![(0, 0), (0, 1), (0, 2)];
         g.filter(&mut all);
         assert_eq!(all, [(0, 0), (0, 1)]);
+        std::fs::write(root.join("c.md"), "[[a]]").unwrap();
+        let (_, _, mut g) =
+            super::Graph::build(root.clone(), Some((root.join("a.md"), "[[b]]".into())));
+        assert!(g.edges.contains(&(2, 0)));
+        assert!(g.edges.contains(&(0, 1)));
+        g.scope = super::Scope::Incoming;
+        let mut all = vec![(0, 0), (0, 1), (0, 2)];
+        g.filter(&mut all);
+        assert_eq!(all, [(0, 0), (0, 2)]);
     }
 }

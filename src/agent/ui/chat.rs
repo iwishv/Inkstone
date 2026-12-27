@@ -690,7 +690,7 @@ impl Editor {
             } else if a.scope == Scope::Agent {
                 "默认修改当前标签，点名其他文件可切换目标"
             } else if a.scope == Scope::Knowledge {
-                "本地关键词检索 · 最多附 6 段及相对路径，另附对话历史"
+                "本地关键词与语义检索 · 最多附 6 段及相对路径，另附对话历史"
             } else if a.scope == Scope::Folder {
                 "提问时发送文件名和笔记正文，超限时选取片段"
             } else {

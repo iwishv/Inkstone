@@ -319,8 +319,14 @@ impl Editor {
         true
     }
     pub(super) fn new_tab(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.new_draft("", w, cx);
+    }
+    pub(super) fn new_draft(&mut self, content: &str, w: &mut Window, cx: &mut Context<Self>) {
         if !self.pending && self.append(Tab::default(), w, cx) {
             self.edit(0, false, w, cx);
+            if !content.is_empty() {
+                self.splice_doc(0..0, content, w, cx);
+            }
         }
     }
     pub(super) fn load(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {

@@ -165,6 +165,8 @@ pub(crate) fn run() {
                     MenuItem::action("快速打开", QuickOpen),
                     MenuItem::action("双向链接", NoteLinks),
                     MenuItem::action("知识关系图谱", Graph),
+                    MenuItem::action("笔记标签", NoteTags),
+                    MenuItem::action("从模板新建", NoteTemplates),
                     MenuItem::action("查找与替换", Replace),
                     MenuItem::action("下一处", FindNext),
                     MenuItem::action("上一处", FindPrev),

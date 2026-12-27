@@ -57,6 +57,10 @@ const COMMANDS: &[Command] = &[
     }),
     ("双向链接", "backlinks", "⇧K", || Box::new(NoteLinks)),
     ("知识关系图谱", "graph", "", || Box::new(Graph)),
+    ("笔记标签", "tags", "", || Box::new(NoteTags)),
+    ("从模板新建", "templates new", "", || {
+        Box::new(NoteTemplates)
+    }),
     ("插入文献引用", "cite", "", || Box::new(Citations)),
     ("通过 DOI 导入文献", "doi", "", || Box::new(ImportDoi)),
     ("加粗", "bold", "", || Box::new(Bold)),

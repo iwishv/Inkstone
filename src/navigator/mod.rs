@@ -2,6 +2,8 @@ use super::*;
 mod commands;
 mod graph;
 mod index;
+mod tags;
+mod templates;
 use index::{Index, catalog, links, score};
 #[cfg(feature = "layout-test")]
 pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
@@ -16,7 +18,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..23 {
+            for i in 0..31 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(400))
                     .await;
@@ -85,6 +87,34 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             }
                             21 => assert!(s.nav.mode == Some(Mode::Open)),
                             17 => assert_eq!(s.path.as_ref(), Some(&base.join("乙.md"))),
+                            23 => s.navigate(Mode::Graph, None, w, cx),
+                            25 => {
+                                let i = s
+                                    .nav
+                                    .shown
+                                    .iter()
+                                    .position(|id| s.nav.items[*id].caption == "甲.md")
+                                    .unwrap();
+                                s.choose_nav(i, w, cx);
+                                assert_eq!(s.path.as_ref(), Some(&base.join("甲.md")));
+                                fs::write(base.join("丙.md"), "#研究").unwrap();
+                                s.navigate(Mode::Tags, None, w, cx);
+                            }
+                            27 => {
+                                s.choose_nav(0, w, cx);
+                                s.choose_nav(0, w, cx);
+                                assert_eq!(s.path.as_ref(), Some(&base.join("丙.md")));
+                                s.restore_doc("手写草稿".into(), 0, w, cx);
+                                s.navigate(Mode::Templates, None, w, cx);
+                            }
+                            28 => {
+                                s.choose_nav(0, w, cx);
+                                assert!(s.path.is_none());
+                                assert!(s.snapshot(cx).contains("论文阅读"));
+                                s.load(base.join("丙.md"), w, cx);
+                                assert_eq!(s.snapshot(cx), "手写草稿");
+                                eprintln!("Graph, tags and template draft passed");
+                            }
                             _ => {}
                         }
                     });
@@ -102,6 +132,8 @@ use std::{collections::HashMap, fs, path::Path};
 pub(super) enum Mode {
     Commands,
     Graph,
+    Tags,
+    Templates,
     Cite,
     Doi,
     Open,
@@ -118,6 +150,7 @@ struct Choice {
 }
 pub(super) struct Navigator {
     graph: graph::Graph,
+    tags: tags::Catalog,
     pub mode: Option<Mode>,
     input: Entity<InputState>,
     items: Vec<Choice>,
@@ -177,6 +210,7 @@ impl Navigator {
         .detach();
         Self {
             graph: Default::default(),
+            tags: Default::default(),
             mode: None,
             input,
             items: vec![],
@@ -241,6 +275,7 @@ impl Editor {
         self.cancel_ai_hint();
         self.nav.mode = Some(mode);
         self.nav.graph = Default::default();
+        self.nav.tags = Default::default();
         self.nav.origin = self.path.clone();
         self.nav.root = self.tree.as_ref().map(|t| t.root.clone());
         self.nav.items.clear();
@@ -255,6 +290,12 @@ impl Editor {
         cx.notify();
         if mode == Mode::Commands {
             self.nav.items = commands::items();
+            self.nav.filter(cx);
+            return;
+        }
+        if mode == Mode::Templates {
+            self.nav.items = templates::items(self.nav.root.as_deref());
+            self.nav.status = "在新标签创建草稿 · 可将自定义 .md 放在工作区的「模板」目录".into();
             self.nav.filter(cx);
             return;
         }
@@ -331,13 +372,29 @@ impl Editor {
             self.nav.status = "打开目录后可搜索全部笔记".into();
             return;
         };
-        let active = if matches!(mode, Mode::Relations | Mode::Graph) {
+        let active = if matches!(mode, Mode::Relations | Mode::Graph | Mode::Tags) {
             self.path.clone().map(|p| (p, self.snapshot(cx)))
         } else {
             None
         };
         let follow = jump.is_some();
         self.nav.status = "正在读取目录…".into();
+        if mode == Mode::Tags {
+            let task = cx
+                .background_executor()
+                .spawn(async move { tags::collect(&root, active) });
+            self.nav.task = Some(cx.spawn(async move |editor, cx| {
+                let tags = task.await;
+                let _ = editor.update(cx, |s, cx| {
+                    if s.nav.mode == Some(Mode::Tags) {
+                        s.nav.tags = tags;
+                        s.nav.list_tags(None, cx);
+                        cx.notify();
+                    }
+                });
+            }));
+            return;
+        }
         let task = cx.background_executor().spawn(async move {
             if mode == Mode::Graph {
                 return graph::Graph::build(root, active);
@@ -394,6 +451,25 @@ impl Editor {
         let same = self.nav.root.as_ref() == self.tree.as_ref().map(|t| &t.root);
         if !same || self.path != self.nav.origin {
             self.close_nav(w, cx);
+            return;
+        }
+        if mode == Mode::Templates {
+            match templates::content(&item, self.nav.root.as_deref()) {
+                Ok(text) => {
+                    self.close_nav(w, cx);
+                    self.new_draft(&text, w, cx);
+                }
+                Err(msg) => {
+                    self.nav.status = msg;
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        if mode == Mode::Tags && item.path.is_none() {
+            self.nav.input.update(cx, |v, cx| v.set_value("", w, cx));
+            self.nav.list_tags(Some(item.caption), cx);
+            cx.notify();
             return;
         }
         if mode == Mode::Doi {
@@ -491,6 +567,8 @@ impl Editor {
         let n = &self.nav;
         let title = match n.mode.unwrap() {
             Mode::Graph => return self.graph_view(w, cx),
+            Mode::Tags => "笔记标签 · 输入标签名或选择已有标签",
+            Mode::Templates => "从模板新建",
             Mode::Commands => "命令面板",
             Mode::Open => "快速打开",
             Mode::Cite => "插入文献引用",
@@ -580,6 +658,9 @@ impl Editor {
                             ),
                     )
                     .child(Input::new(&n.input))
+                    .when(n.mode == Some(Mode::Tags) && n.root.is_some(), |d| {
+                        d.child(self.tag_controls(cx))
+                    })
                     .child(list)
                     .child(div().pt_2().text_xs().text_color(ink::muted()).child(
                         if !n.status.is_empty() {

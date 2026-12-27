@@ -124,6 +124,12 @@ pub(super) fn search(
         refreshed.insert(name, note);
     }
     let mut hits = vec![];
+    let related = super::related::Related::build(
+        &query,
+        refreshed
+            .values()
+            .flat_map(|n| n.parts.iter().map(|p| p.2.as_str())),
+    );
     for (name, note) in &refreshed {
         if cancel.is_closed() || !cancel.is_empty() {
             return String::new();
@@ -132,6 +138,7 @@ pub(super) fn search(
         let named = query.contains(&title);
         for (line, part, lower) in &note.parts {
             let mut score = if named { 1000 } else { 0 };
+            score += related.score(lower);
             for term in &terms {
                 let weight = term.chars().count().min(12);
                 if title.contains(term) {
@@ -189,6 +196,22 @@ pub(super) fn search(
 mod tests {
     use super::{Cache, search};
     use std::fs;
+    #[test]
+    fn offline_semantics() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a.md"), "减少显存占用，提升推理速度").unwrap();
+        fs::write(root.join("b.md"), "咖啡与茶").unwrap();
+        fs::write(root.join("c.md"), "orchid zephyr").unwrap();
+        fs::write(root.join("d.md"), "zephyr botanical").unwrap();
+        let (_tx, rx) = async_channel::bounded(1);
+        let cache = Cache::default();
+        let run = |q| search(&cache, &root, q, None, 12000, &rx);
+        let hit = run("GPU memory");
+        assert!(hit.contains("显存") && !hit.contains("咖啡"));
+        assert!(run("orchid").contains("botanical"));
+        assert!(run("不存在的主题").is_empty());
+    }
     #[test]
     fn incremental_scope_and_drafts() {
         let tmp = tempfile::tempdir().unwrap();

@@ -15,6 +15,8 @@ mod tests {
         let mut q = Query {
             root: root.clone(),
             find: "任务([0-9]+)".into(),
+            paths: String::new(),
+            semantic: false,
             replace: Some("第$1".into()),
             regex: true,
             case: false,
@@ -25,6 +27,24 @@ mod tests {
         assert_eq!(r.batch.files.len(), 2);
         assert!(r.batch.files.iter().any(|f| f.new == "开头\r\n第42 第3"));
         assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "任务1");
+        q.paths = "子/ -草稿".into();
+        let scoped = scan(q.clone()).unwrap();
+        assert_eq!(scoped.hits.len(), 2);
+        assert_eq!(scoped.batch.files.len(), 1);
+        q.paths = "-子/".into();
+        assert_eq!(scan(q.clone()).unwrap().hits.len(), 1);
+        q.paths.clear();
+        q.semantic = true;
+        assert!(scan(q.clone()).is_err());
+        q.replace = None;
+        q.regex = false;
+        q.find = "todo".into();
+        let related = scan(q.clone()).unwrap();
+        assert_eq!(related.hits.len(), 2);
+        assert!(related.batch.files.is_empty());
+        q.replace = Some("第$1".into());
+        q.semantic = false;
+        q.regex = true;
         q.find = "[".into();
         assert!(scan(q.clone()).is_err());
         q.find = "任务".into();
@@ -55,14 +75,14 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..10 {
+            for i in 0..14 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(500))
                     .await;
                 cx.update(|w, cx| {
                     if let Some(key) = match i {
                         0 => Some("cmd-shift-f"),
-                        2 => Some("enter"),
+                        2 | 11 => Some("enter"),
                         5 => Some("cmd-shift-h"),
                         _ => None,
                     } {
@@ -109,6 +129,26 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 assert!(s.library.status.contains("已变更"));
                                 assert_eq!(fs::read_to_string(&second).unwrap(), "修改乙");
                             }
+                            9 => {
+                                fs::write(file.with_file_name("资源.md"), "显存占用").unwrap();
+                                s.library.replace = false;
+                                s.library.semantic = true;
+                                s.library
+                                    .paths
+                                    .update(cx, |v, cx| v.set_value(".md", w, cx));
+                                s.library.query.update(cx, |v, cx| {
+                                    v.set_value("GPU memory", w, cx);
+                                    v.focus(w, cx);
+                                });
+                            }
+                            13 => {
+                                let r = s.library.results.as_ref().unwrap();
+                                assert_eq!(r.hits[0].name, "资源.md");
+                                assert!(r.batch.files.is_empty());
+                                assert_eq!(fs::read_to_string(&file).unwrap(), "测试甲");
+                                assert_eq!(fs::read_to_string(&second).unwrap(), "修改乙");
+                                eprintln!("Read-only semantic search passed");
+                            }
                             _ => {}
                         }
                     })
@@ -129,6 +169,8 @@ use std::{fs, path::Path};
 
 #[derive(Clone, PartialEq)]
 struct Query {
+    semantic: bool,
+    paths: String,
     root: PathBuf,
     find: String,
     replace: Option<String>,
@@ -149,11 +191,20 @@ struct Results {
     limited: bool,
 }
 fn scan(q: Query) -> Result<Results, String> {
+    if q.semantic && (q.replace.is_some() || q.regex || q.case || q.find.trim().is_empty()) {
+        return Err("语义检索只支持非空文本，不支持替换".into());
+    }
+    let mut passages = vec![];
     if q.find.is_empty() {
         return Err("请输入要搜索的内容".into());
     }
     let re = editing::pattern(&q.find, q.regex, q.case).map_err(|_| "正则表达式有误")?;
     let mut dirs = vec![q.root.clone()];
+    let paths = q.paths.to_lowercase().replace('\\', "/");
+    let filters: Vec<_> = paths.split_whitespace().collect();
+    if filters.contains(&"-") {
+        return Err("请在减号后输入要排除的路径".into());
+    }
     let mut out = Results {
         query: q.clone(),
         hits: vec![],
@@ -201,11 +252,49 @@ fn scan(q: Query) -> Result<Results, String> {
             let Some(name) = path.strip_prefix(&q.root).ok().and_then(Path::to_str) else {
                 continue;
             };
+            let key = platform::relative_name(name).to_lowercase();
+            if !filters.iter().all(|term| match term.strip_prefix('-') {
+                Some(exclude) => !key.contains(exclude),
+                None => key.contains(*term),
+            }) {
+                continue;
+            }
             let Ok(text) = work::resolve(&q.root, name).and_then(|p| work::read(&p)) else {
                 out.skipped += 1;
                 continue;
             };
             budget = budget.saturating_sub(text.len());
+            if q.semantic {
+                let mut at = 0;
+                for (line, raw) in text.split_inclusive('\n').enumerate() {
+                    let mut rest = raw.trim_end_matches(['\r', '\n']);
+                    let mut pos = at;
+                    while !rest.is_empty() {
+                        let end = rest.floor_char_boundary(rest.len().min(1800));
+                        let excerpt = &rest[..end];
+                        if !excerpt.trim().is_empty() {
+                            if passages.len() >= 50000 || budget < name.len() + 128 {
+                                out.limited = true;
+                                break 'walk;
+                            }
+                            budget -= name.len() + 128;
+                            passages.push((
+                                Hit {
+                                    name: name.into(),
+                                    line: line + 1,
+                                    at: pos,
+                                    excerpt: excerpt.into(),
+                                },
+                                excerpt.to_lowercase(),
+                            ));
+                        }
+                        rest = &rest[end..];
+                        pos += end;
+                    }
+                    at += raw.len();
+                }
+                continue;
+            }
             let first = out.hits.len();
             let mut prev = 0;
             let mut line = 1;
@@ -241,6 +330,22 @@ fn scan(q: Query) -> Result<Results, String> {
             }
         }
     }
+    if q.semantic {
+        let query = q.find.trim().to_lowercase();
+        let related =
+            crate::agent::related::Related::build(&query, passages.iter().map(|(_, p)| p.as_str()));
+        let mut ranked: Vec<_> = passages
+            .into_iter()
+            .filter_map(|(hit, p)| {
+                let score = related.score(&p) + 100 * usize::from(p.contains(&query));
+                (score > 0).then_some((score, hit))
+            })
+            .collect();
+        ranked.sort_by(|(x, a), (y, b)| y.cmp(x).then(a.name.cmp(&b.name)).then(a.at.cmp(&b.at)));
+        out.limited |= ranked.len() > 1000;
+        out.hits = ranked.into_iter().take(1000).map(|(_, h)| h).collect();
+        return Ok(out);
+    }
     out.hits
         .sort_by(|a, b| a.name.cmp(&b.name).then(a.at.cmp(&b.at)));
     Ok(out)
@@ -271,7 +376,9 @@ fn substitute(re: &Regex, text: &str, value: &str, regex: bool) -> Result<String
 pub(crate) struct Panel {
     pub open: bool,
     history: bool,
+    semantic: bool,
     query: Entity<InputState>,
+    paths: Entity<InputState>,
     replacement: Entity<InputState>,
     regex: bool,
     case: bool,
@@ -291,7 +398,10 @@ impl Panel {
         let query = cx.new(|cx| InputState::new(w, cx).placeholder("搜索目录内的笔记"));
         let replacement =
             cx.new(|cx| InputState::new(w, cx).placeholder("替换为（留空删除匹配内容）"));
-        for input in [&query, &replacement] {
+        let paths = cx.new(|cx| {
+            InputState::new(w, cx).placeholder("路径筛选（可选）  例如：论文/ .md -草稿")
+        });
+        for input in [&query, &replacement, &paths] {
             cx.subscribe(input, |s, _, event: &InputEvent, cx| {
                 if s.library.open && !s.library.history {
                     match event {
@@ -305,7 +415,9 @@ impl Panel {
         Self {
             open: false,
             history: false,
+            semantic: false,
             query,
+            paths,
             replacement,
             regex: false,
             case: false,
@@ -373,8 +485,10 @@ impl Editor {
     fn directory_query(&self, cx: &App) -> Option<Query> {
         let p = &self.library;
         Some(Query {
+            semantic: p.semantic,
             root: self.tree.as_ref()?.root.clone(),
             find: p.query.read(cx).value().to_string(),
+            paths: p.paths.read(cx).value().to_string(),
             replace: p
                 .replace
                 .then(|| p.replacement.read(cx).value().to_string()),
@@ -398,7 +512,12 @@ impl Editor {
                 match result {
                     Ok(r) => {
                         p.status = format!(
-                            "{} 处匹配 · 跳过 {} 篇{}",
+                            "{} 篇 · {} 处匹配 · 跳过 {} 篇{}",
+                            r.hits
+                                .iter()
+                                .map(|h| &h.name)
+                                .collect::<std::collections::HashSet<_>>()
+                                .len(),
                             r.hits.len(),
                             r.skipped,
                             if r.limited {
@@ -496,6 +615,8 @@ impl Editor {
                     }
                     let input = if s.library.query.read(cx).focus_handle(cx).is_focused(w) {
                         &s.library.query
+                    } else if s.library.paths.read(cx).focus_handle(cx).is_focused(w) {
+                        &s.library.paths
                     } else {
                         &s.library.replacement
                     };
@@ -579,28 +700,44 @@ impl Editor {
                 }
             }
         } else {
-            panel = panel.child(Input::new(&p.query)).child(
-                row()
-                    .child(switch("Aa", p.case).on_click(cx.listener(|s, _, _, cx| {
-                        s.library.case ^= true;
-                        s.library.invalidate(cx);
-                    })))
-                    .child(switch(".*", p.regex).on_click(cx.listener(|s, _, _, cx| {
-                        s.library.regex ^= true;
-                        s.library.invalidate(cx);
-                    })))
-                    .child(
-                        switch("批量替换", p.replace).on_click(cx.listener(|s, _, _, cx| {
-                            s.library.replace ^= true;
+            panel = panel
+                .child(Input::new(&p.query))
+                .child(Input::new(&p.paths))
+                .child(
+                    row()
+                        .child(switch("Aa", p.case).on_click(cx.listener(|s, _, _, cx| {
+                            s.library.semantic = false;
+                            s.library.case ^= true;
                             s.library.invalidate(cx);
-                        })),
-                    )
-                    .child(
-                        button("搜索")
-                            .bg(ink::active())
-                            .on_click(cx.listener(|s, _, _, cx| s.search_directory(cx))),
-                    ),
-            );
+                        })))
+                        .child(switch(".*", p.regex).on_click(cx.listener(|s, _, _, cx| {
+                            s.library.semantic = false;
+                            s.library.regex ^= true;
+                            s.library.invalidate(cx);
+                        })))
+                        .child(
+                            switch("语义", p.semantic).on_click(cx.listener(|s, _, _, cx| {
+                                let p = &mut s.library;
+                                p.semantic ^= true;
+                                p.replace = false;
+                                p.regex = false;
+                                p.case = false;
+                                p.invalidate(cx);
+                            })),
+                        )
+                        .child(switch("批量替换", p.replace).on_click(cx.listener(
+                            |s, _, _, cx| {
+                                s.library.semantic = false;
+                                s.library.replace ^= true;
+                                s.library.invalidate(cx);
+                            },
+                        )))
+                        .child(
+                            button("搜索")
+                                .bg(ink::active())
+                                .on_click(cx.listener(|s, _, _, cx| s.search_directory(cx))),
+                        ),
+                );
             if p.replace {
                 panel = panel.child(Input::new(&p.replacement));
             }
@@ -639,7 +776,11 @@ impl Editor {
                                         return;
                                     };
                                     let Some(h) = r.hits.get(i) else { return };
-                                    let q = r.query.clone();
+                                    let mut q = r.query.clone();
+                                    if q.semantic {
+                                        q.find = h.excerpt.chars().take(80).collect();
+                                        q.case = true;
+                                    }
                                     let at = h.at;
                                     if s.tree.as_ref().is_none_or(|t| t.root != q.root) {
                                         return;

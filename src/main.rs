@@ -68,6 +68,8 @@ actions!(
         SplitBelow,
         Detach,
         Graph,
+        NoteTags,
+        NoteTemplates,
         Versions,
         Replace,
         FindNext,

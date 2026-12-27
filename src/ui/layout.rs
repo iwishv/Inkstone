@@ -371,6 +371,14 @@ impl Render for Editor {
                 cx.listener(|s, _: &Graph, w, cx| s.navigate(navigator::Mode::Graph, None, w, cx)),
             )
             .on_action(cx.listener(|s, _: &Citations, w, cx| s.cite(w, cx)))
+            .on_action(cx.listener(|s, _: &NoteTemplates, w, cx| {
+                s.navigate(navigator::Mode::Templates, None, w, cx)
+            }))
+            .on_action(
+                cx.listener(|s, _: &NoteTags, w, cx| {
+                    s.navigate(navigator::Mode::Tags, None, w, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|s, _: &ImportDoi, w, cx| {
                     s.navigate(navigator::Mode::Doi, None, w, cx)

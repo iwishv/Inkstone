@@ -17,6 +17,7 @@ mod diff;
 mod folder;
 mod journal;
 mod knowledge;
+pub(crate) mod related;
 #[cfg(feature = "layout-test")]
 mod test_window;
 mod transport;
