@@ -73,6 +73,16 @@ fn archive() -> Option<PathBuf> {
     Config::file().map(|p| p.with_file_name("conversations.json"))
 }
 impl Work {
+    pub(super) fn toggle_history(&mut self, w: &mut Window, cx: &mut Context<Editor>) {
+        self.drawer = !(self.drawer && self.history_input.is_some());
+        self.pending = None;
+        self.filter.clear();
+        self.history_rows.take();
+        self.history_input = self.drawer.then(|| {
+            cx.new(|cx| InputState::new(w, cx).placeholder("标题、模型、对话内容或新名称"))
+        });
+    }
+
     fn matching_sessions(&self) -> Vec<usize> {
         let key = self.filter.trim().to_lowercase();
         let matches = |text: &str| text.to_lowercase().contains(&key);
@@ -307,7 +317,6 @@ impl Editor {
     pub(super) fn work_panel(&self, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();
         let work = &a.work;
-        let query = work.query.as_ref().unwrap();
         let mut list = div().w_full().flex().flex_col().gap_2().text_sm();
         if let Some(p) = &work.pending {
             list = list
@@ -347,16 +356,8 @@ impl Editor {
                     },
                 )));
         } else if work.history_input.is_none() {
+            let query = work.query.as_ref().unwrap();
             list = list
-                .child(button("会话历史").on_click(cx.listener(|s, _, w, cx| {
-                    let work = &mut s.ai().work;
-                    work.filter.clear();
-                    work.history_rows.take();
-                    work.history_input = Some(cx.new(|cx| {
-                        InputState::new(w, cx).placeholder("标题、模型、对话内容或新名称")
-                    }));
-                    cx.notify();
-                })))
                 .child("笔记工具 · 搜索后点文件引用")
                 .child(Input::new(query).w_full())
                 .child(
@@ -509,8 +510,8 @@ impl Editor {
                             }
                             cx.notify();
                         })))
-                        .child(button("返回工具").on_click(cx.listener(|s, _, _, cx| {
-                            s.ai().work.history_input = None;
+                        .child(button("返回对话").on_click(cx.listener(|s, _, w, cx| {
+                            s.ai().work.toggle_history(w, cx);
                             cx.notify();
                         }))),
                 )

@@ -58,7 +58,11 @@ impl Editor {
     pub(crate) fn ai_panel(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();
         let busy = a.running.is_some();
+        let history = a.work.drawer && a.work.history_input.is_some();
+        let tools = a.work.drawer && !history;
+        let action = |label, active| pill(label, active).when(width < 330., |d| d.px_1());
         let head = line()
+            .flex_shrink_0()
             .child(
                 div()
                     .flex_1()
@@ -69,9 +73,9 @@ impl Editor {
                 !a.setup && !busy && a.change.is_none() && a.plan.is_none(),
                 |d| {
                     d.child(
-                        pill("工具", a.work.drawer).on_click(cx.listener(|s, _, w, cx| {
+                        action("工具", tools).on_click(cx.listener(move |s, _, w, cx| {
                             let a = s.ai();
-                            a.work.drawer = !a.work.drawer;
+                            a.work.drawer = !tools;
                             a.work.history_input = None;
                             a.menu = None;
                             a.work.pending = None;
@@ -83,11 +87,17 @@ impl Editor {
                             cx.notify();
                         })),
                     )
-                    .child(pill("新对话", false).on_click(cx.listener(|s, _, w, cx| {
+                    .child(action("历史", history).on_click(cx.listener(|s, _, w, cx| {
+                        let a = s.ai();
+                        a.menu = None;
+                        a.work.toggle_history(w, cx);
+                        cx.notify();
+                    })))
+                    .child(action("新对话", false).on_click(cx.listener(|s, _, w, cx| {
                         s.ai().new_chat(w, cx);
                         cx.notify();
                     })))
-                    .child(pill("配置", false).on_click(cx.listener(|s, _, w, cx| {
+                    .child(action("配置", false).on_click(cx.listener(|s, _, w, cx| {
                         let i = s.ai().config.provider;
                         s.ai().menu = None;
                         s.ai().configure(i, w, cx);
@@ -96,7 +106,7 @@ impl Editor {
                 },
             )
             .child(
-                pill("×", false)
+                action("×", false)
                     .text_lg()
                     .on_click(cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx))),
             );

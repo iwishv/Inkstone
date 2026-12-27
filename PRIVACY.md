@@ -24,7 +24,7 @@
 ## 本机留下什么
 
 - 笔记、附件和历史版本保存在本机。版本快照为纯文本，删除原文件不会自动清除快照。会话、最近打开记录、诊断信息和恢复数据可能包含路径或原文。
-- 普通问答以明文保存于 `conversations.json`。新建对话或切换模型不会删除旧记录。可在助手「工具」中删除已保存的会话。知识库内存索引可在模式菜单清除。
+- 普通问答以明文保存于 `conversations.json`。新建对话或切换模型不会删除旧记录。可在 AI 助手顶部的「历史」中删除已保存的会话。知识库内存索引可在模式菜单清除。
 - API Key 由系统凭据服务管理。模型及服务地址保存在 `ai.json`，不要把密钥放入 URL。ChatGPT 浏览器登录状态由 Codex 管理，保存在 `codex/`，请通过配置界面退出。
 - 本机数据目录：macOS 为 `~/Library/Application Support/Inkstone`；Windows 为 `%APPDATA%\Inkstone`；Linux 为 `$XDG_DATA_HOME/inkstone`，未设置时使用 `~/.local/share/inkstone`。不要将整个目录提交到 Git 或发送给他人。
 
