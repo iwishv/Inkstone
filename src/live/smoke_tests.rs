@@ -163,6 +163,29 @@ pub(crate) fn continuous_test(editor: Entity<Editor>, w: &mut Window, cx: &mut A
                 });
                 w.dispatch_keystroke(Keystroke::parse("cmd-z").unwrap(), cx);
                 assert_eq!(editor.read(cx).snapshot(cx), "甲😀甲\n\n甲");
+                let doc = "e\u{301}😀\n\ne\u{301}";
+                for (mark, expected) in [
+                    ("$", "$e\u{301}$"),
+                    ("[", "[e\u{301}](https://)"),
+                    ("#d64b48", "<span style=\"color:#d64b48\">e\u{301}</span>"),
+                    ("", "首\n尾"),
+                ] {
+                    editor.update(cx, |s, cx| {
+                        s.restore_doc(doc.into(), doc.len(), w, cx);
+                        s.live.as_mut().unwrap().select(0..3);
+                        s.multi_key(&Keystroke::parse("cmd-d").unwrap(), w, cx);
+                        assert!(s.multi.ranges[0].start > s.multi.ranges[1].start);
+                        if mark.is_empty() {
+                            assert!(s.multi_input(expected, None, w, cx));
+                        } else {
+                            s.format_selection(mark, w, cx);
+                        }
+                        assert_eq!(s.snapshot(cx), format!("{expected}😀\n\n{expected}"));
+                    });
+                    w.dispatch_keystroke(Keystroke::parse("cmd-z").unwrap(), cx);
+                    assert_eq!(editor.read(cx).snapshot(cx), doc);
+                }
+                eprintln!("Wrapped selections, combining marks, multiline edits and undo passed");
             })
             .unwrap();
             std::process::exit(0);

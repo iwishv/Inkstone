@@ -561,9 +561,18 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                     marker,
                                     start: px(0.),
                                     original: 512.,
-                                    width: 256,
+                                    width: 512,
                                     before: text,
                                 });
+                                s.resize_move(
+                                    &MouseMoveEvent {
+                                        pressed_button: Some(MouseButton::Left),
+                                        position: point(px(-128.), px(0.)),
+                                        ..Default::default()
+                                    },
+                                    w,
+                                    cx,
+                                );
                                 s.resize_end(w, cx);
                             }
                             1 => {

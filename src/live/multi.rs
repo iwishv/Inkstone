@@ -60,13 +60,13 @@ impl Editor {
             let needle = &doc[first];
             let parsed = blocks(&doc);
             let limit = self.multi.ranges[0].start;
-            let wrap = end > limit;
-            let stop = if wrap { doc.len() } else { limit };
+            let can_wrap = end > limit;
+            let stop = if can_wrap { doc.len() } else { limit };
             let hit = doc[end..stop]
                 .match_indices(needle)
                 .map(|(n, _)| end + n)
                 .chain(
-                    doc[..if wrap { limit } else { 0 }]
+                    doc[..if can_wrap { limit } else { 0 }]
                         .match_indices(needle)
                         .map(|(n, _)| n),
                 )

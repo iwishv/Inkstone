@@ -72,6 +72,14 @@ mod tests {
     #[test]
     fn filters_and_places_caret() {
         assert_eq!(options("/ta", 3).unwrap().1, ["待办", "表格"]);
+        for (q, label, expected) in [
+            ("/table", "表格", "|  | 列二 |\n| --- | --- |\n|  |  |"),
+            ("/code", "代码块", "~~~\n\n~~~"),
+            ("/latex", "公式", "$$\n\n$$"),
+        ] {
+            assert_eq!(options(q, q.len()).unwrap().1, [label]);
+            assert_eq!(snippet(label, "\n").unwrap().0, expected);
+        }
         assert_eq!(options("/公式", "/公式".len()).unwrap().1, ["公式"]);
         let (text, at) = snippet("公式", "\r\n").unwrap();
         assert_eq!(&text[..at], "$$\r\n");
