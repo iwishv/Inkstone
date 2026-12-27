@@ -18,7 +18,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..31 {
+            for i in 0..37 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(400))
                     .await;
@@ -28,6 +28,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         18 => Some("cmd-shift-p"),
                         20 => Some("enter"),
                         22 => Some("escape"),
+                        32 => Some("cmd-z"),
                         2 => Some("down"),
                         3 => Some("escape"),
                         6 | 9 => Some("enter"),
@@ -114,6 +115,31 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 s.load(base.join("丙.md"), w, cx);
                                 assert_eq!(s.snapshot(cx), "手写草稿");
                                 eprintln!("Graph, tags and template draft passed");
+                                s.navigate(Mode::Tags, None, w, cx);
+                            }
+                            30 => {
+                                s.nav
+                                    .input
+                                    .update(cx, |v, cx| v.set_value("测试标签", w, cx));
+                                s.change_tag(tags::TagAction::Add, w, cx);
+                                assert_eq!(s.snapshot(cx), "手写草稿\n\n#测试标签");
+                            }
+                            33 => {
+                                assert_eq!(s.snapshot(cx), "手写草稿");
+                                fs::create_dir(base.join("模板")).unwrap();
+                                fs::write(base.join("模板/示例.md"), "# 原模板").unwrap();
+                                s.navigate(Mode::Templates, None, w, cx);
+                            }
+                            35 => {
+                                s.choose_nav(4, w, cx);
+                                assert!(s.path.is_none());
+                                assert_eq!(s.snapshot(cx), "# 原模板");
+                                s.splice_doc(0..0, "编辑副本", w, cx);
+                                assert_eq!(
+                                    fs::read_to_string(base.join("模板/示例.md")).unwrap(),
+                                    "# 原模板"
+                                );
+                                eprintln!("Tag undo and custom template isolation passed");
                             }
                             _ => {}
                         }

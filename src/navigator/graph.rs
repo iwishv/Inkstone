@@ -301,5 +301,9 @@ mod tests {
         let mut all = vec![(0, 0), (0, 1), (0, 2)];
         g.filter(&mut all);
         assert_eq!(all, [(0, 0), (0, 2)]);
+        g.scope = super::Scope::Outgoing;
+        let mut all = vec![(0, 0), (0, 1), (0, 2)];
+        g.filter(&mut all);
+        assert_eq!(all, [(0, 0), (0, 1)]);
     }
 }

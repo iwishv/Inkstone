@@ -7,6 +7,12 @@ pub(super) struct Catalog {
     partial: bool,
 }
 fn parse(text: &str) -> BTreeSet<String> {
+    ranges(text)
+        .into_iter()
+        .map(|r| text[r].to_lowercase())
+        .collect()
+}
+fn ranges(text: &str) -> Vec<Range<usize>> {
     use pulldown_cmark::{Event, Parser, Tag};
     static TAG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?:^|[\s，。、（(])(#[\pL\pN_][\pL\pN_/-]{0,63})\b").unwrap()
@@ -24,17 +30,51 @@ fn parse(text: &str) -> BTreeSet<String> {
             .then_some(r)
         })
         .peekable();
-    let mut tags = BTreeSet::new();
+    let mut tags = Vec::new();
     for m in TAG.captures_iter(text) {
         let t = m.get(1).unwrap();
         while ignored.peek().is_some_and(|r| r.end <= t.start()) {
             ignored.next();
         }
         if !ignored.peek().is_some_and(|r| r.start < t.end()) {
-            tags.insert(t.as_str().to_lowercase());
+            tags.push(t.range());
         }
     }
     tags
+}
+fn edit(text: &str, old: Option<&str>, new: &str, nl: &str) -> Result<String, &'static str> {
+    if (!new.is_empty() || old.is_none()) && !parse(new).contains(new) {
+        return Err("请输入单个标签，例如 #论文/实验");
+    }
+    if !new.is_empty() && parse(text).contains(new) {
+        return Err("当前笔记已有该标签");
+    }
+    let mut next = String::with_capacity(text.len() + new.len());
+    if let Some(old) = old {
+        let mut start = 0;
+        for r in ranges(text) {
+            if text[r.clone()].to_lowercase() == old {
+                next.push_str(&text[start..r.start]);
+                next.push_str(new);
+                start = r.end;
+            }
+        }
+        if start == 0 {
+            return Err("当前笔记没有该标签");
+        }
+        next.push_str(&text[start..]);
+    } else {
+        next.push_str(text);
+        if !text.is_empty() {
+            next.push_str(nl);
+            next.push_str(nl);
+        }
+        next.push_str(new);
+    }
+    if !new.is_empty() && !parse(&next).contains(new) {
+        return Err("标签会落在代码或隐藏区域，未修改笔记");
+    }
+    Ok(next)
 }
 pub(super) fn collect(root: &Path, active: Option<(PathBuf, String)>) -> Catalog {
     let idx = Index::build(root);
@@ -123,42 +163,76 @@ impl Editor {
                 })))
                 .child(t.clone());
         }
-        row.child(
-            button("添加至当前笔记").on_click(cx.listener(|s, _, w, cx| {
-                if s.pending || s.path != s.nav.origin || s.nav.root.is_none() {
-                    return;
-                }
-                let tag = s.nav.tags.active.clone().unwrap_or_else(|| {
-                    format!(
-                        "#{}",
-                        s.nav
-                            .input
-                            .read(cx)
-                            .value()
-                            .trim()
-                            .trim_start_matches('#')
-                            .to_lowercase()
-                    )
-                });
-                let text = s.snapshot(cx);
-                if !parse(&tag).contains(&tag) {
-                    s.nav.status = "请输入单个标签，例如 #论文/实验".into();
-                } else if parse(&text).contains(&tag) {
-                    s.nav.status = "当前笔记已有该标签".into();
-                } else {
-                    let suffix = if text.is_empty() {
-                        tag
-                    } else {
-                        format!("{}{0}{tag}", s.newline)
-                    };
-                    let at = text.len();
-                    s.close_nav(w, cx);
-                    s.splice_doc(at..at, &suffix, w, cx);
-                }
-                cx.notify();
-            })),
-        )
+        let mut tools = div().flex().gap_1().child(
+            button("添加到本篇")
+                .on_click(cx.listener(|s, _, w, cx| s.change_tag(TagAction::Add, w, cx))),
+        );
+        if self.nav.tags.active.is_some() {
+            tools =
+                tools
+                    .child(button("本篇改名").on_click(
+                        cx.listener(|s, _, w, cx| s.change_tag(TagAction::Rename, w, cx)),
+                    ))
+                    .child(button("从本篇移除").on_click(
+                        cx.listener(|s, _, w, cx| s.change_tag(TagAction::Remove, w, cx)),
+                    ));
+        }
+        div().child(row).child(tools)
     }
+    pub(super) fn change_tag(&mut self, action: TagAction, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pending
+            || self.path != self.nav.origin
+            || self.nav.root.as_ref() != self.tree.as_ref().map(|t| &t.root)
+            || self.nav.root.is_none()
+        {
+            return;
+        }
+        let typed = format!(
+            "#{}",
+            self.nav
+                .input
+                .read(cx)
+                .value()
+                .trim()
+                .trim_start_matches('#')
+                .to_lowercase()
+        );
+        let selected = self.nav.tags.active.as_deref();
+        let (old, new) = match action {
+            TagAction::Add => (None, selected.unwrap_or(&typed)),
+            TagAction::Rename => (selected, typed.as_str()),
+            TagAction::Remove => (selected, ""),
+        };
+        let text = self.snapshot(cx);
+        match edit(&text, old, new, self.newline) {
+            Err(msg) => {
+                self.nav.status = msg.into();
+                cx.notify();
+            }
+            Ok(next) => {
+                self.close_nav(w, cx);
+                self.splice_doc(0..text.len(), &next, w, cx);
+            }
+        }
+    }
+}
+pub(super) enum TagAction {
+    Add,
+    Rename,
+    Remove,
+}
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn safe_tag_changes() {
+    assert!(edit("```rust\ncode", None, "#新", "\n").is_err());
+    let added = edit("草稿", None, "#新", "\r\n").unwrap();
+    assert_eq!(added, "草稿\r\n\r\n#新");
+    let renamed = edit("前言 #新 #新年 \n`#新`", Some("#新"), "#旧", "\n").unwrap();
+    assert_eq!(renamed, "前言 #旧 #新年 \n`#新`");
+    assert_eq!(
+        edit(&renamed, Some("#旧"), "", "\n").unwrap(),
+        "前言  #新年 \n`#新`"
+    );
 }
 #[cfg(test)]
 #[::core::prelude::v1::test]
