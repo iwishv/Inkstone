@@ -21,6 +21,26 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     w.to_async(cx)
         .spawn(async move |cx| {
             for i in 0..19 {
+                if i == 10 {
+                    for _ in 0..100 {
+                        if !cx
+                            .update(|_, cx| {
+                                editor
+                                    .read(cx)
+                                    .reader
+                                    .as_ref()
+                                    .unwrap()
+                                    .translating_sample()
+                            })
+                            .unwrap()
+                        {
+                            break;
+                        }
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(100))
+                            .await;
+                    }
+                }
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(480))
                     .await;
@@ -84,6 +104,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             s.pdf_action(17, w, cx);
                         }
                         10 => {
+                            s.reader.as_ref().unwrap().sample(true);
                             s.pdf_action(17, w, cx);
                             s.reader
                                 .as_ref()
@@ -91,7 +112,9 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 .check_annotations(&root.join("批注.pdf"));
                             s.pdf_action(8, w, cx);
                             let note = s.snapshot(cx);
+                            assert!(note.contains("#page=1&ink=kit:"));
                             assert!(s.follow_pdf(&note, note.find("#page=1").unwrap(), w, cx));
+                            s.reader.as_ref().unwrap().check_jump();
                             assert_eq!(
                                 std::fs::read(&paper).unwrap(),
                                 std::fs::read("target/smoke.pdf").unwrap()

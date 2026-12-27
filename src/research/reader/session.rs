@@ -107,12 +107,13 @@ impl Reader {
         }
         #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
         {
-            let _ = (&mut range, jump);
+            let _ = &mut range;
             if !self.action(20, &range[0].to_string()) || self.view.page.borrow().number != range[0]
             {
                 return false;
             }
             self.view.selection.set(Some((range[1], range[3])));
+            self.view.reveal.set(jump);
             !self.selection().1.is_empty()
         }
     }

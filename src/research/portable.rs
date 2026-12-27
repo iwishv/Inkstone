@@ -15,6 +15,8 @@ pub(super) struct View {
     origin: Cell<Point<Pixels>>,
     drag: Cell<bool>,
     pub(super) selection: Cell<Option<(usize, usize)>>,
+    pub(super) reveal: Cell<bool>,
+    scroll: gpui::ScrollHandle,
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +97,8 @@ impl View {
             origin: Default::default(),
             drag: Cell::new(false),
             selection: Cell::new(None),
+            reveal: Cell::new(false),
+            scroll: Default::default(),
         })
     }
     pub(super) fn selection(&self) -> (usize, String) {
@@ -120,6 +124,7 @@ impl View {
                     return false;
                 };
                 *p = next;
+                self.scroll.set_offset(point(px(0.), px(0.)));
                 self.region.set(None);
                 self.selection.set(None);
                 self.drag.set(false);
@@ -232,6 +237,14 @@ impl View {
             );
         }
         if let Some(range) = self.selection.get() {
+            if self.reveal.replace(false)
+                && let Some(r) = p.lines(range).first()
+            {
+                self.scroll.set_offset(point(
+                    px((16. - r.x * scale).min(0.)),
+                    px((32. - r.y * scale).min(0.)),
+                ));
+            }
             for r in p.lines(range) {
                 layer = layer.child(
                     div()
@@ -284,6 +297,7 @@ impl View {
                     .flex_1()
                     .min_h_0()
                     .overflow_scroll()
+                    .track_scroll(&self.scroll)
                     .bg(ink::sidebar())
                     .child(content),
             )

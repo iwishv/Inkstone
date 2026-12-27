@@ -45,6 +45,11 @@ impl Drop for Reader {
         }
     }
 }
+const PDF_ENGINE: &str = if cfg!(all(target_os = "macos", not(feature = "portable-pdf"))) {
+    "kit"
+} else {
+    "ium"
+};
 pub(crate) fn is_pdf(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
@@ -72,6 +77,14 @@ impl Reader {
         } else {
             assert!(self.action(99, ""));
         }
+    }
+    #[cfg(feature = "layout-test")]
+    pub(crate) fn check_jump(&self) {
+        assert_eq!(self.selection().1, self.session.borrow().marks[0].excerpt);
+    }
+    #[cfg(feature = "layout-test")]
+    pub(crate) fn translating_sample(&self) -> bool {
+        self.translating.get()
     }
     #[cfg(feature = "layout-test")]
     pub(crate) fn check_annotations(&self, path: &Path) {
@@ -186,7 +199,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> bool {
         static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(r"\[[^\]\n]*\]\(file://(/[^)\n]+)#page=([0-9]+)\)").unwrap()
+            regex::Regex::new(r"\[[^\]\n]*\]\(file://(/[^)\n]+)#page=([0-9]+)(?:&ink=(kit|ium):(\d+):(\d+):(\d+):(\d+))?\)").unwrap()
         });
         let Some(m) = LINK
             .captures_iter(text)
@@ -206,7 +219,17 @@ impl Editor {
             cx.notify();
             return true;
         }
-        self.open_pdf(path, m[2].parse().unwrap_or(1), w, cx);
+        let page = m[2].parse().unwrap_or(1);
+        self.open_pdf(path.clone(), page, w, cx);
+        if let Some(pdf) = &self.reader
+            && pdf.path == path
+            && m.get(3).is_some_and(|t| t.as_str() == PDF_ENGINE)
+            && let [Ok(a), Ok(b), Ok(c), Ok(d)] = [4, 5, 6, 7].map(|i: usize| m[i].parse::<usize>())
+            && a == page
+            && (PDF_ENGINE == "kit" || a == c)
+        {
+            pdf.select_mark([a, b, c, d], true);
+        }
         true
     }
     fn translate_pdf(&mut self, pdf: &Rc<Reader>, cx: &mut Context<Self>) -> Result<(), String> {
@@ -380,9 +403,13 @@ impl Editor {
                         cx.notify();
                         return;
                     };
-                    let title = workspace::label(&pdf.path).replace(['[', ']'], "");
+                    let title = workspace::label(&pdf.path).replace(['[', ']', '\n', '\r'], "");
+                    let anchor = pdf
+                        .location()
+                        .map(|[a, b, c, d]| format!("&ink={PDF_ENGINE}:{a}:{b}:{c}:{d}"))
+                        .unwrap_or_default();
                     let quote = format!(
-                        "\n\n> {}\n\n[{} · 第 {} 页]({}#page={})\n\n",
+                        "\n\n> {}\n\n[{} · 第 {} 页]({}#page={}{anchor})\n\n",
                         text.lines().collect::<Vec<_>>().join("\n> "),
                         title,
                         page,
@@ -470,7 +497,14 @@ impl Editor {
         bar = bar
             .child(btn(15, "绿标"))
             .child(btn(16, "蓝标"))
-            .child(btn(17, "翻译选区"))
+            .child(btn(
+                17,
+                if pdf.translating.get() {
+                    "翻译中…"
+                } else {
+                    "翻译选区"
+                },
+            ))
             .child(btn(18, "批注列表"))
             .child(btn(19, "栏宽"));
         #[cfg(not(all(target_os = "macos", not(feature = "portable-pdf"))))]
