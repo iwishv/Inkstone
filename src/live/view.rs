@@ -45,13 +45,8 @@ pub(super) fn style(flags: u16) -> HighlightStyle {
         font_style: (flags & ITALIC != 0).then_some(FontStyle::Italic),
         color: if flags & MARK != 0 {
             Some(ink::muted().into())
-        } else if flags >> 8 != 0 {
-            let palette = if ink::dark() {
-                [0xff918c, 0x87bdff, 0x5edabb]
-            } else {
-                [0xd64b48, 0x2572cf, 0x12846c]
-            };
-            Some(rgb(palette[(flags >> 8) as usize - 1]).into())
+        } else if let Some(color) = text_color(flags, ink::dark()) {
+            Some(rgb(color).into())
         } else if flags & (CODE | LINK) != 0 {
             Some(ink::accent().into())
         } else {

@@ -1,6 +1,15 @@
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use std::ops::Range;
 pub const COLORS: [&str; 3] = ["#d64b48", "#2572cf", "#12846c"];
+pub const DARK_COLORS: [u32; 3] = [0xff918c, 0x87bdff, 0x5edabb];
+pub fn text_color(flags: u16, dark: bool) -> Option<u32> {
+    let i = ((flags >> 8) as usize).checked_sub(1)?;
+    if dark {
+        DARK_COLORS.get(i).copied()
+    } else {
+        u32::from_str_radix(&COLORS.get(i)?[1..], 16).ok()
+    }
+}
 pub fn color_tag(color: &str) -> String {
     format!("<span style=\"color:{color}\">")
 }
@@ -66,7 +75,10 @@ pub fn project(
             && selected.start < whole.end
             && selected.end > whole.start);
         for b in &mut styles[body.clone()] {
-            *b |= style;
+            // Inner spans close first. Keep their color when the outer span closes.
+            if style <= 255 || *b <= 255 {
+                *b |= style;
+            }
         }
         for part in [whole.start..body.start, body.end..whole.end] {
             if show {

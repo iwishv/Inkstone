@@ -492,8 +492,8 @@ impl Editor {
         };
         let text = self.snapshot(cx);
         if text[r.clone()].contains('\n') {
-            if matches!(mark, "[" | "$") {
-                self.message = "链接和行内公式需要单行选区".into();
+            if mark == "$" {
+                self.message = "行内公式需要单行选区".into();
                 cx.notify();
                 return;
             }
@@ -562,7 +562,7 @@ impl Editor {
             ("公式", "$"),
             ("链接", "["),
         ] {
-            if multi && matches!(mark, "[" | "$") {
+            if multi && mark == "$" {
                 continue;
             }
             bar = bar.child(
@@ -577,21 +577,17 @@ impl Editor {
                     .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
             );
         }
-        if !multi {
-            for (name, mark, tint) in [
-                ("红", document::inline::COLORS[0], 0xff918c),
-                ("蓝", document::inline::COLORS[1], 0x87bdff),
-                ("绿", document::inline::COLORS[2], 0x5edabb),
-            ] {
-                bar = bar.child(
-                    button_base(name)
-                        .px_1()
-                        .bg(rgb(0x183c34))
-                        .text_color(rgb(tint))
-                        .hover(|d| d.bg(rgb(0x386256)))
-                        .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
-                );
-            }
+        for (i, name) in ["红", "蓝", "绿"].into_iter().enumerate() {
+            let mark = document::inline::COLORS[i];
+            let tint = document::inline::DARK_COLORS[i];
+            bar = bar.child(
+                button_base(name)
+                    .px_1()
+                    .bg(rgb(0x183c34))
+                    .text_color(rgb(tint))
+                    .hover(|d| d.bg(rgb(0x386256)))
+                    .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
+            );
         }
         Some(
             bar.child(
@@ -700,6 +696,10 @@ mod tests {
         assert_eq!(formatted(&value, sel, "#d64b48").1, "标题");
         let doc = crate::document::blocks(&value);
         assert_eq!(doc[0].inline.as_ref().unwrap().text, "标题");
+        let mixed = formatted(&format!("前{value}后"), 0..value.len() + 6, "#2572cf").1;
+        let p = crate::document::inline::project(&mixed, None, 0..0, None);
+        let red = doc[0].inline.as_ref().unwrap().runs[0].1;
+        assert_eq!(p.runs[1].1, red);
     }
     #[test]
     fn format_chinese_and_unicode() {
