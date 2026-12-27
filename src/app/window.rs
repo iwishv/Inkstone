@@ -60,6 +60,10 @@ pub(super) fn open_editor(cx: &mut App) {
                 agent::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
+            if std::env::var_os("INKSTONE_BOTTOM_TEST").is_some() {
+                live::bottom_test(editor.clone(), window, cx);
+            }
+            #[cfg(feature = "layout-test")]
             if std::env::var_os("INKSTONE_VIEWPORT_TEST").is_some() {
                 viewport::smoke(editor.clone(), window, cx);
             }

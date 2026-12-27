@@ -16,6 +16,8 @@ enum Cmd {
     Latex,
     Image,
     ResetImage,
+    Width(u32),
+    AlignImage(pulldown_cmark::Alignment),
 }
 use Cmd::*;
 
@@ -58,12 +60,20 @@ fn options(
             Image,
         ));
         if b.images.len() == 1
-            && b.sizes
-                .first()
-                .and_then(Option::as_ref)
-                .is_some_and(|s| s.width.is_some())
+            && let Some(Some(meta)) = b.sizes.first()
         {
-            v.push(("恢复图片默认尺寸", ResetImage));
+            use pulldown_cmark::Alignment::{Center, Left, Right};
+            v.extend([
+                ("图片左对齐", AlignImage(Left)),
+                ("图片居中", AlignImage(Center)),
+                ("图片右对齐", AlignImage(Right)),
+                ("图片宽度 · 240 px", Width(240)),
+                ("图片宽度 · 480 px", Width(480)),
+                ("图片宽度 · 720 px", Width(720)),
+            ]);
+            if meta.width.is_some() {
+                v.push(("恢复图片默认尺寸", ResetImage));
+            }
         }
     }
     if !b.maths.is_empty() {
@@ -272,7 +282,7 @@ impl Target {
                 let end = r.start + text.trim_end_matches(['\r', '\n']).len();
                 s.splice_doc(end..end, &insert, w, cx);
             }
-            Code | Image | Latex | ResetImage => {
+            Code | Image | Latex | ResetImage | Width(_) | AlignImage(_) => {
                 let parsed = blocks(text);
                 let Some(b) = parsed.first() else {
                     return;
@@ -288,17 +298,25 @@ impl Target {
                             .join("\n"),
                         cx,
                     ),
-                    ResetImage => {
+                    ResetImage | Width(_) | AlignImage(_) => {
                         if let Some(Some(meta)) = b.sizes.first()
-                            && meta.width.is_some()
                             && b.images.len() == 1
                         {
+                            let (width, align) = match cmd {
+                                Width(n) => (Some(n), meta.align),
+                                AlignImage(side) => (meta.width, side),
+                                _ => (None, meta.align),
+                            };
+                            let suffix =
+                                document::ImageSize::suffix(width, align, !b.align.is_empty());
                             s.splice_doc(
                                 r.start + meta.marker.start..r.start + meta.marker.end,
-                                "",
+                                &suffix,
                                 w,
                                 cx,
                             );
+                            s.finish(cx);
+                            w.focus(&s.focus);
                         }
                     }
                     _ => {}

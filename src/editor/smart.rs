@@ -126,7 +126,7 @@ impl Render for DragBlock {
             .rounded_md()
             .bg(ink::active())
             .text_color(ink::accent())
-            .child("移动内容块")
+            .child("移动内容块 · 拖到标签可移至文末")
     }
 }
 #[cfg(test)]

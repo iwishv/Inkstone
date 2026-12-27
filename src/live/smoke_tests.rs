@@ -1,5 +1,62 @@
 use super::*;
 
+thread_local! {pub(super) static LAST:std::cell::RefCell<Option<Frame>>=Default::default();}
+
+pub(crate) fn bottom_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
+    editor.update(cx, |s, cx| {
+        let tail =
+            "我们提出 **HexPlane**，通过采样和融合计算时空点特征。 WIDE MODEL ".repeat(12) + "\n\n";
+        s.doc = format!("{}{}文末标记", "第一段\n\n".repeat(300), tail.repeat(10));
+        s.saved = s.doc.clone();
+        s.blocks = blocks(&s.doc);
+        assert_eq!(s.blocks.len(), 311);
+        cx.notify();
+    });
+    w.to_async(cx)
+        .spawn(async move |cx| {
+            for step in 0..12 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(600))
+                    .await;
+                cx.update(|w, cx| {
+                    let s = editor.read(cx);
+                    let bounds = s.sheet.bounds();
+                    let limit = s.sheet.max_offset().height;
+                    let y = s.sheet.offset().y;
+                    if matches!(step, 3 | 5 | 9 | 11) {
+                        let last =
+                            LAST.with(|f| f.borrow().as_ref().unwrap().layout.bounds().bottom());
+                        eprintln!(
+                            "step={step} window={:?} sheet={bounds:?} bottom={:?} max={limit:?} scroll={y:?} end={last:?}",
+                            w.viewport_size(),
+                            bounds.bottom()
+                        );
+                        assert!((limit + y).abs() < px(1.));
+                        assert!(last <= bounds.bottom() - px(40.) && last > bounds.top());
+                        assert!(bounds.bottom() < w.viewport_size().height);
+                        if step == 3 || step == 9 {
+                            w.zoom_window();
+                        } else if step == 5 {
+                            s.sheet.set_offset(point(px(0.), y + px(180.)));
+                            editor.update(cx, |_, cx| cx.notify());
+                        }
+                    } else if step == 7 {
+                        assert!(limit + y > px(100.));
+                        s.sheet.set_offset(point(px(0.), -limit));
+                        editor.update(cx, |_, cx| cx.notify());
+                    } else if step == 1 {
+                        s.sheet
+                            .set_offset(point(px(0.), -s.sheet.max_offset().height));
+                        editor.update(cx, |_, cx| cx.notify());
+                    }
+                })
+                .unwrap();
+            }
+            std::process::exit(0);
+        })
+        .detach();
+}
+
 #[cfg(feature = "layout-test")]
 pub(crate) fn continuous_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     editor.update(cx, |s, cx| {

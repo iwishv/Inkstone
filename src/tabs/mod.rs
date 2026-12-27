@@ -2,6 +2,7 @@ use super::*;
 mod actions;
 pub(super) mod split;
 mod strip;
+mod transfer;
 use actions::Closed;
 use std::mem::take;
 use std::{fs, path::Path};

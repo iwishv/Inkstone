@@ -25,13 +25,15 @@ impl Render for Editor {
         let prefs = &self.settings.values;
         let entity = cx.entity();
         let mut page = div()
-            .w_full()
+            // Measure wrapped text at the paper width, not the wider scroll pane.
+            .w(px(g.page_width.min(prefs.width())))
+            .max_w_full()
             .min_h_full()
             .bg(prefs.page_color())
-            .max_w(px(prefs.width()))
             .flex_shrink_0()
             .px_8()
-            .py(px(self.layout_cache.pad()))
+            .pt(px(self.layout_cache.pad()))
+            .pb(self.page_bottom_padding())
             .font_family(prefs.fonts[1].clone())
             .text_size(px(prefs.size()))
             .line_height(px(prefs.height(0)))
@@ -219,7 +221,7 @@ impl Render for Editor {
                 }),
             )
             .when(
-                self.hint().is_some() && self.focus.is_focused(window),
+                !self.proposing() && self.hint().is_some() && self.focus.is_focused(window),
                 |d| {
                     d.key_context("GhostSuggestion")
                         .on_action(
@@ -427,6 +429,10 @@ impl Render for Editor {
                     s.close_library(w, cx);
                     return;
                 }
+                if s.focus.is_focused(w) && s.cancel_choices() {
+                    cx.notify();
+                    return;
+                }
                 if s.cancel_ai_hint() && s.focus.is_focused(w) {
                     cx.notify();
                     return;
@@ -573,6 +579,7 @@ impl Render for Editor {
                 d.child(
                     div()
                         .w_full()
+                        .flex_shrink_0()
                         .bg(ink::paper())
                         .when(focused, |bar| bar.absolute().left_0().bottom_0().occlude())
                         .text_xs()

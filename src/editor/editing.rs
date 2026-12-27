@@ -440,7 +440,9 @@ impl Editor {
             cx.notify();
             return;
         }
-        if delta.abs() > 0.25 {
+        // At the bottom GPUI has already aligned the newly measured page.
+        // Applying the top paragraph correction here would undo that alignment.
+        if delta.abs() > 0.25 && !self.layout_cache.anchor_bottom {
             if let Some((prior, goal)) = &mut self.smooth {
                 *prior -= px(delta);
                 *goal -= px(delta);
@@ -448,11 +450,16 @@ impl Editor {
             self.sheet
                 .set_offset(self.sheet.offset() - point(px(0.), px(delta)));
         }
-        if delta.abs() > 0.25 || self.layout_cache.needs_refresh(y + delta) {
+        let anchored_y = if self.layout_cache.anchor_bottom {
+            y
+        } else {
+            y + delta
+        };
+        if delta.abs() > 0.25 || self.layout_cache.needs_refresh(anchored_y) {
             cx.notify();
         }
         if self.visible && self.tools.outline && !self.raw {
-            let at = self.layout_cache.index(y + delta + 48.);
+            let at = self.layout_cache.index(anchored_y + 48.);
             let current = self.blocks[..=at].iter().rposition(|b| b.heading > 0);
             if self.tools.section != current {
                 self.tools.section = current;

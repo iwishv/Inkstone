@@ -36,6 +36,7 @@ pub(crate) struct Layout {
     shown: Vec<usize>,
     pad: f32,
     viewport_height: f32,
+    pub(crate) anchor_bottom: bool,
     starts: Vec<f32>,
     gap: f32,
     text: RefCell<HashMap<usize, CachedText>>,
@@ -134,6 +135,18 @@ impl Layout {
 }
 impl Editor {
     pub(crate) fn prepare_layout(&mut self, w: &Window) {
+        // The scroll handle still describes the previous frame. Newly mounted
+        // paragraphs may wrap taller than their virtual spacers this frame.
+        let limit = self.sheet.max_offset().height;
+        let offset = self.sheet.offset().y;
+        self.layout_cache.anchor_bottom = limit > px(0.)
+            && offset <= -limit + px(0.5)
+            && self.tools.jump.is_none()
+            && !self.follow
+            && self.smooth.is_none_or(|(_, goal)| goal <= offset);
+        if self.layout_cache.anchor_bottom {
+            self.sheet.scroll_to_bottom();
+        }
         let prefs = &self.settings.values;
         let geometry = self.geometry(w);
         let width = px(geometry.page_width);

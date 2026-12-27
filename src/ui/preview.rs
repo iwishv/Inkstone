@@ -257,7 +257,22 @@ pub(super) fn table(
                     })
                     .id(("table-cell", p))
                     .relative()
-                    .drag_over::<grid::Handle>(|d, _, _, _| d.bg(ink::active()))
+                    .drag_over::<grid::Handle>(move |d, drag, _, _| {
+                        if drag.1 != index {
+                            return d;
+                        }
+                        let to = if drag.2 { i } else { n };
+                        if to == drag.3 {
+                            return d;
+                        }
+                        let d = d.bg(ink::active()).border_color(ink::accent());
+                        match (drag.2, to < drag.3) {
+                            (true, true) => d.border_l_2(),
+                            (true, false) => d.border_r_2(),
+                            (false, true) => d.border_t_2(),
+                            (false, false) => d.border_b_2(),
+                        }
+                    })
                     .on_drop(cx.listener(move |s, t: &grid::Handle, w, cx| {
                         s.grid_drag(t, index, n, i, w, cx)
                     }))
@@ -338,5 +353,5 @@ fn paragraph(block: &Block, index: usize, prefs: &settings::Values) -> Div {
         .when(block.formula, |d| {
             d.text_center().text_size(px(24.)).text_color(ink::accent())
         })
-        .child(text)
+        .child(crate::live::WholeLines(text))
 }

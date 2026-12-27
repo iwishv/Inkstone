@@ -74,7 +74,25 @@ pub struct Block {
 #[derive(Debug)]
 pub struct ImageSize {
     pub width: Option<u32>,
+    pub align: pulldown_cmark::Alignment,
     pub marker: Range<usize>,
+}
+
+impl ImageSize {
+    pub fn suffix(width: Option<u32>, align: pulldown_cmark::Alignment, table: bool) -> String {
+        use pulldown_cmark::Alignment::*;
+        let side = match align {
+            Left => ":left",
+            Right => ":right",
+            _ => "",
+        };
+        if width.is_none() && side.is_empty() {
+            return String::new();
+        }
+        let pipe = if table { "\\|" } else { "|" };
+        let value = width.map_or_else(|| "auto".to_owned(), |n| n.to_string());
+        format!("{pipe}{value}{side}")
+    }
 }
 
 // Markdown image labels can end in |320. Keep the destination and title untouched.
@@ -90,14 +108,25 @@ fn image_size(doc: &str, range: Range<usize>) -> Option<ImageSize> {
                     let end = start + i;
                     let mut size = ImageSize {
                         width: None,
+                        align: pulldown_cmark::Alignment::Center,
                         marker: end..end,
                     };
-                    if let Some((name, value)) = doc[start..end].rsplit_once('|')
-                        && let Ok(n) = value.parse::<u32>()
-                        && (1..=10000).contains(&n)
-                    {
-                        size.width = Some(n);
-                        size.marker.start = start + name.trim_end_matches('\\').len();
+                    if let Some((name, value)) = doc[start..end].rsplit_once('|') {
+                        use pulldown_cmark::Alignment::*;
+                        let (value, align) = match value.split_once(':') {
+                            Some((n, "left")) => (n, Left),
+                            Some((n, "right")) => (n, Right),
+                            _ => (value, Center),
+                        };
+                        let width = value
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|n| (1..=10000).contains(n));
+                        if width.is_some() || (value == "auto" && align != Center) {
+                            size.width = width;
+                            size.align = align;
+                            size.marker.start = start + name.trim_end_matches('\\').len();
+                        }
                     }
                     return Some(size);
                 }
@@ -459,7 +488,7 @@ pub fn blocks(doc: &str) -> Vec<Block> {
             _ => {}
         }
         if let Some(Some(size)) = block.sizes.last()
-            && size.width.is_some()
+            && !size.marker.is_empty()
             && range.start < size.marker.end
             && range.end > size.marker.start
             && !piece.is_empty()

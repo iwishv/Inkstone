@@ -57,6 +57,16 @@ impl Editor {
                         gpui_component::tooltip::Tooltip::new(full_name.clone()).build(w, cx)
                     })
                     .drag_over::<DragTab>(|d, _, _, _| d.bg(ink::active()))
+                    .when(!current, |d| {
+                        d.drag_over::<editor::smart::DragBlock>(|d, _, _, _| {
+                            d.bg(ink::active()).border_b_2().border_color(ink::accent())
+                        })
+                        .on_drop(cx.listener(
+                            move |s, block: &editor::smart::DragBlock, w, cx| {
+                                s.drop_block_on_tab(block, i, w, cx)
+                            },
+                        ))
+                    })
                     .on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone()))
                     .on_drag_move(cx.listener(move |s, e: &DragMoveEvent<DragTab>, w, cx| {
                         if e.drag(cx).0 != i {

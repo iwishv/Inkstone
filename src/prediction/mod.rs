@@ -72,6 +72,10 @@ impl Editor {
         if self.prediction.model.is_none() {
             return;
         }
+        if self.proposing() {
+            self.cancel_ai_hint();
+            return;
+        }
         if self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
             // Hide while composing. Keep the last stable suggestion for IME commit.
             self.prediction.stop_request();

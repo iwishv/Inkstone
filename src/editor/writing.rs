@@ -11,7 +11,7 @@ pub(crate) struct Writing {
 
 pub(crate) type Folds = BTreeMap<usize, String>;
 
-pub(super) fn section_end(blocks: &[Block], i: usize) -> usize {
+pub(crate) fn section_end(blocks: &[Block], i: usize) -> usize {
     let level = blocks[i].heading;
     if level == 0 {
         return i + 1;

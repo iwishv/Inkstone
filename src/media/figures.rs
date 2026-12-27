@@ -101,7 +101,14 @@ impl Editor {
     pub(crate) fn clear_figures(&mut self) {
         self.media.figures = Default::default();
     }
-    pub(crate) fn remote_figure(&self, url: &str, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn remote_figure(
+        &self,
+        url: &str,
+        meta: Option<&document::ImageSize>,
+        base: usize,
+        source: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mut map = self.media.figures.0.borrow_mut();
         let row = div()
             .w_full()
@@ -112,6 +119,15 @@ impl Editor {
         match map.get_mut(url) {
             Some(State::Ready(image, last)) => {
                 *last = std::time::Instant::now();
+                if meta.is_some() {
+                    return self.picture(
+                        img(image.clone()).object_fit(ObjectFit::Contain),
+                        meta,
+                        base,
+                        source,
+                        cx,
+                    );
+                }
                 #[cfg(feature = "layout-test")]
                 let row = row.on_children_prepainted(|bounds, _, _| {
                     if std::env::var_os("INKSTONE_FIGURE_TEST").is_some() {

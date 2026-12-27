@@ -1,5 +1,5 @@
-use super::*;
 use super::view::style;
+use super::*;
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -75,6 +75,7 @@ pub(super) fn highlights(
 
 const COMMANDS: &str = "frac{}{} dfrac{}{} tfrac{}{} sqrt{} sum_{}^{} prod_{}^{} int_{}^{} iint oint lim_{} infty partial nabla cdot circ times div pm mp leq geq neq approx equiv sim propto subset subseteq supset in notin forall exists emptyset cup cap to rightarrow leftarrow Rightarrow Leftrightarrow mapsto vec{} hat{} bar{} tilde{} dot{} ddot{} overline{} underline{} overbrace{} underbrace{} mathbf{} mathbb{} mathcal{} mathrm{} mathit{} boldsymbol{} bm{} text{} operatorname{} left(\\right) bigl( bigr) sin cos tan log ln exp max min arg det dim alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi rho sigma tau phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega quad qquad ldots cdots vdots ddots begin{} end{} label{} eqref{}";
 pub(super) struct Choices {
+    block: bool,
     start: usize,
     items: Vec<String>,
     selected: usize,
@@ -85,6 +86,17 @@ impl Live {
             return None;
         }
         let at = self.cursor();
+        if self.part.is_none()
+            && !self.cell
+            && let Some((start, items)) = super::insert_menu::options(self.text(), at)
+        {
+            return Some(Choices {
+                block: true,
+                start,
+                items,
+                selected: 0,
+            });
+        }
         let before = &self.text()[..at];
         let slash = before.rfind('\\')?;
         if before[..slash]
@@ -124,15 +136,21 @@ impl Live {
             }
             let items = COMMANDS
                 .split_whitespace()
+                .chain(r"binom{}{} dbinom{}{} overset{}{} underset{}{} mathsf{} mathtt{} mathfrak{} mathscr{} widehat{} widetilde{} textbf{} boxed{} cancel{} phantom{} displaystyle limits substack{} bigcup bigcap bigoplus bigotimes otimes oplus odot ast star perp parallel implies iff subsetneq supseteq setminus coloneqq because therefore pmatrix bmatrix cases aligned".split_whitespace())
                 .filter(|cmd| {
-                    cmd.starts_with(part) && (inside || cmd.starts_with("eqref")) && *cmd != part
+                    cmd.starts_with(part) && (inside || cmd.starts_with("eqref")) &&
+                        (*cmd != part || matches!(*cmd,"pmatrix"|"bmatrix"|"cases"|"aligned"))
                 })
                 .take(5)
-                .map(|cmd| format!("\\{cmd}"))
+                .map(|cmd| match cmd {
+                    "pmatrix" | "bmatrix" | "cases" | "aligned" => format!("\\begin{{{cmd}}}  \\end{{{cmd}}}"),
+                    _ => format!("\\{cmd}"),
+                })
                 .collect::<Vec<_>>();
             (slash, items)
         };
         (!items.is_empty()).then_some(Choices {
+            block: false,
             start,
             items,
             selected: 0,
@@ -159,11 +177,24 @@ impl Editor {
             return;
         };
         let at = l.cursor();
+        if menu.block {
+            if let Some((text, pos)) = super::insert_menu::snippet(value, self.newline) {
+                l.select(menu.start..at);
+                l.insert(None, &text, false, None);
+                l.place(menu.start + pos, false);
+                self.changed(cx);
+            }
+            return;
+        }
         let mut insert = value.to_owned();
         if !insert.starts_with('\\') && !l.text()[at..].starts_with('}') {
             insert.push('}');
         }
-        let p = menu.start + insert.find("{}").map_or(insert.len(), |i| i + 1);
+        let p = menu.start
+            + insert
+                .find("{}")
+                .or_else(|| insert.find("  \\end"))
+                .map_or(insert.len(), |i| i + 1);
         l.select(menu.start..at);
         l.insert(None, &insert, false, None);
         l.place(p, false);
@@ -226,7 +257,11 @@ impl Editor {
                 div()
                     .text_xs()
                     .text_color(ink::muted())
-                    .child("↑↓ 选择 · Tab 补全"),
+                    .child(if menu.block {
+                        "↑↓ 选择 · Enter 插入 · Esc 关闭"
+                    } else {
+                        "↑↓ 选择 · Tab 补全"
+                    }),
             ),
         )
     }

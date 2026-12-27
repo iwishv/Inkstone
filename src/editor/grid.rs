@@ -5,6 +5,8 @@ use pulldown_cmark::Alignment::{Center, Left, Right};
 
 #[derive(Clone, Copy)]
 enum Edit<'a> {
+    DuplicateRow,
+    DuplicateColumn,
     Move(bool, usize),
     Paste(&'a [Vec<String>]),
     Row(usize),
@@ -27,9 +29,11 @@ pub(crate) fn menu(
     for (label, action, disabled) in [
         ("上方插入行", Row(0), false),
         ("下方插入行", Row(1), false),
+        ("在下方复制整行", DuplicateRow, false),
         ("删除当前行", RemoveRow, shape.0 == 1),
         ("左侧插入列", Column(0), false),
         ("右侧插入列", Column(1), false),
+        ("在右侧复制整列", DuplicateColumn, false),
         ("删除当前列", RemoveColumn, shape.1 == 1),
         ("本列左对齐", Align(Left), false),
         ("本列居中", Align(Center), false),
@@ -163,6 +167,13 @@ fn rewrite(
                 }
             }
         }
+        Edit::DuplicateRow => rows.insert(row + 1, rows[row].clone()),
+        Edit::DuplicateColumn => {
+            align.insert(col + 1, align[col]);
+            for r in &mut rows {
+                r.insert(col + 1, r[col]);
+            }
+        }
         Edit::Row(offset) => rows.insert(row + offset, vec![""; width]),
         Edit::Column(offset) => {
             align.insert(col + offset, Alignment::None);
@@ -222,6 +233,10 @@ mod tests {
         let text = "| a | b |\n| :--- | ---: |\n| c | d |\n| e | f |";
         let apply = |s: &str, edit| rewrite(s, &blocks(s)[0], 1, 0, edit, "\n").unwrap();
         let data = vec![vec!["甲".into(), "**乙**".into(), "丙".into()]];
+        assert!(apply(text, Edit::DuplicateRow).contains("| c | d |\n| c | d |"));
+        assert!(
+            apply(text, Edit::DuplicateColumn).contains("| a | a | b |\n| :--- | :--- | ---: |")
+        );
         let t = apply(text, Edit::Move(true, 1));
         assert!(t.starts_with("| b | a |\n| ---: | :--- |"));
         let t = apply(&t, Edit::Move(false, 2));

@@ -16,6 +16,7 @@ pub(super) struct Media {
     resize: Option<Resize>,
 }
 struct Resize {
+    align: pulldown_cmark::Alignment,
     marker: Range<usize>,
     start: Pixels,
     original: f32,
@@ -164,12 +165,16 @@ impl Editor {
             .min_w_0()
             .when(paired, |d| d.flex().items_center().gap_3());
         for (n, url) in b.images.iter().enumerate() {
+            let meta = b.sizes.get(n).and_then(Option::as_ref);
             let figure = if figures::trusted(url) {
-                self.remote_figure(url, cx)
+                self.remote_figure(url, meta, base, b.source.start, cx)
             } else if let Some(path) = image_path(self.path.as_deref(), url) {
+                let label = format!("图片无法加载：{}", path.display());
                 self.picture(
-                    path,
-                    b.sizes.get(n).and_then(Option::as_ref),
+                    img(path)
+                        .object_fit(ObjectFit::Contain)
+                        .with_fallback(move || div().child(label.clone()).into_any_element()),
+                    meta,
                     base,
                     b.source.start,
                     cx,
@@ -305,20 +310,23 @@ impl Editor {
 
     pub(super) fn picture(
         &self,
-        path: PathBuf,
+        image: impl IntoElement + Styled,
         meta: Option<&document::ImageSize>,
         base: usize,
         source: usize,
         cx: &mut Context<Self>,
     ) -> Div {
-        let row = div().w_full().flex().justify_center();
-        let label = format!("图片无法加载：{}", path.display());
-        let image = img(path)
-            .max_w_full()
-            .object_fit(ObjectFit::Contain)
-            .with_fallback(move || div().child(label.clone()).into_any_element());
+        use pulldown_cmark::Alignment::{Center, Left, Right};
+        let align = meta.map_or(Center, |m| m.align);
+        let row = div().w_full().flex();
+        let row = match align {
+            Left => row,
+            Right => row.justify_end(),
+            _ => row.justify_center(),
+        };
+        let image = image.max_w_full();
         let Some(meta) = meta else {
-            return row.child(image);
+            return row.child(image.max_h(px(560.)));
         };
         let marker = base + (meta.marker.start - source)..base + (meta.marker.end - source);
         let width = self
@@ -338,7 +346,8 @@ impl Editor {
         let handle = div()
             .absolute()
             .bottom_0()
-            .right_0()
+            .when(align == Right, |d| d.left_0())
+            .when(align != Right, |d| d.right_0())
             .size(px(18.))
             .rounded_sm()
             .bg(rgb(0x206c5b))
@@ -347,7 +356,7 @@ impl Editor {
             .text_xs()
             .text_center()
             .line_height(px(18.))
-            .child("↘")
+            .child(if align == Right { "↙" } else { "↘" })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
@@ -357,6 +366,7 @@ impl Editor {
                         return;
                     }
                     s.media.resize = Some(Resize {
+                        align,
                         marker: marker.clone(),
                         start: e.position.x,
                         original,
@@ -391,7 +401,12 @@ impl Editor {
         {
             let limit =
                 f32::from(self.sheet.bounds().size.width).min(self.settings.values.width()) - 64.;
-            r.width = (r.original + 2. * f32::from(e.position.x - r.start))
+            let scale = match r.align {
+                pulldown_cmark::Alignment::Left => 1.,
+                pulldown_cmark::Alignment::Right => -1.,
+                _ => 2.,
+            };
+            r.width = (r.original + scale * f32::from(e.position.x - r.start))
                 .round()
                 .clamp(32., limit.max(32.)) as u32;
             self.message = format!("图片宽度：{} px", r.width);
@@ -414,8 +429,8 @@ impl Editor {
             cx.notify();
             return;
         };
-        let pipe = if block.align.is_empty() { "|" } else { "\\|" };
-        self.splice_doc(r.marker, &format!("{pipe}{}", r.width), w, cx);
+        let suffix = document::ImageSize::suffix(Some(r.width), r.align, !block.align.is_empty());
+        self.splice_doc(r.marker, &suffix, w, cx);
         self.finish(cx);
         self.follow = false;
         w.focus(&self.focus);
@@ -465,6 +480,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 let marker =
                                     blocks(&text)[0].sizes[0].as_ref().unwrap().marker.clone();
                                 s.media.resize = Some(Resize {
+                                    align: pulldown_cmark::Alignment::Center,
                                     marker,
                                     start: px(0.),
                                     original: 512.,
@@ -522,6 +538,24 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), images[0]);
         assert!(attachments(&note, &[vec![1, 2]]).is_err());
         assert_eq!(fs::read_dir(root.path().join("assets")).unwrap().count(), 2);
+    }
+    #[test]
+    fn alignment_survives_width_change() {
+        use pulldown_cmark::Alignment::{Center, Left, Right};
+        for (align, width) in [
+            (Left, None),
+            (Right, Some(480)),
+            (Center, Some(240)),
+            (Center, None),
+        ] {
+            let suffix = crate::document::ImageSize::suffix(width, align, false);
+            let doc = format!("![示意图{suffix}](assets/a.png \"标题\")");
+            let b = blocks(&doc);
+            let m = b[0].sizes[0].as_ref().unwrap();
+            assert_eq!((m.align, m.width), (align, width));
+            assert_eq!(&doc[m.marker.clone()], suffix);
+            assert_eq!(b[0].text, "示意图");
+        }
     }
     #[test]
     fn resize_keeps_caption_and_url() {

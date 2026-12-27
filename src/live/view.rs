@@ -1,5 +1,44 @@
 use super::*;
 
+const BOTTOM_CLEARANCE: f32 = 56.;
+
+fn follow_delta(bounds: Bounds<Pixels>, y: Pixels, height: Pixels) -> Pixels {
+    let spare = (bounds.size.height - height).max(px(0.));
+    let bottom = bounds.bottom() - px(BOTTOM_CLEARANCE).min(spare * 0.6);
+    if y < bounds.top() {
+        bounds.top() - y + px(12.).min(spare * 0.4)
+    } else if y + height > bottom {
+        bottom - y - height
+    } else {
+        px(0.)
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::follow_delta;
+    use gpui::{Bounds, point, px, size};
+    #[test]
+    fn last_line_clears_bottom_bar() {
+        let bounds = Bounds::new(point(px(0.), px(40.)), size(px(800.), px(600.)));
+        let height = px(30.);
+        for y in [px(608.), px(610.), px(640.)] {
+            let dy = follow_delta(bounds, y, height);
+            assert_eq!(y + height + dy, bounds.bottom() - px(56.));
+        }
+        assert_eq!(follow_delta(bounds, px(300.), height), px(0.));
+    }
+    #[test]
+    fn tiny_pane_keeps_whole_line_visible() {
+        let bounds = Bounds::new(point(px(0.), px(40.)), size(px(800.), px(38.)));
+        for y in [px(20.), px(76.)] {
+            let top = y + follow_delta(bounds, y, px(30.));
+            assert!(top >= bounds.top() && top + px(30.) <= bounds.bottom());
+            assert_eq!(follow_delta(bounds, top, px(30.)), px(0.));
+        }
+    }
+}
+
 pub(super) fn style(flags: u8) -> HighlightStyle {
     HighlightStyle {
         font_weight: (flags & BOLD != 0).then_some(FontWeight::BOLD),
@@ -30,6 +69,10 @@ pub(super) fn style(flags: u8) -> HighlightStyle {
     }
 }
 impl Editor {
+    pub(crate) fn page_bottom_padding(&self) -> Pixels {
+        px(self.layout_cache.pad().max(BOTTOM_CLEARANCE))
+    }
+
     pub(crate) fn inline_view(&self, i: usize, cx: &mut Context<Self>) -> Div {
         self.field_view(i, None, cx)
     }
@@ -177,6 +220,10 @@ impl Editor {
         if i == 1 && part.is_none() {
             SECOND.with(|target| *target.borrow_mut() = Some(frame.clone()));
         }
+        #[cfg(feature = "layout-test")]
+        if i + 1 == self.blocks.len() && part.is_none() {
+            smoke_tests::LAST.with(|target| *target.borrow_mut() = Some(frame.clone()));
+        }
         let mut row = div()
             .w_full()
             .min_w_0()
@@ -190,7 +237,7 @@ impl Editor {
                 d.font_weight(FontWeight::BOLD)
                     .text_size(px(prefs.heading(view.heading)))
             })
-            .child(text)
+            .child(WholeLines(text))
             .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
                 if e.pressed_button != Some(MouseButton::Left) || part.is_some() {
                     return;
@@ -307,8 +354,12 @@ impl Editor {
                 }))
                 .on_mouse_up(
                     MouseButton::Left,
-                    cx.listener(|s, _, _, _| {
+                    cx.listener(|s, _, _, cx| {
                         if let Some(l) = s.live.as_mut() {
+                            if l.drag && l.state.selection().is_empty() {
+                                s.follow = true;
+                                cx.notify();
+                            }
                             l.drag = false;
                         }
                     }),
@@ -341,12 +392,8 @@ impl Editor {
                                             + (bounds.size.height - height)
                                                 * (s.settings.values.line_position as f32 / 100.)
                                             - y
-                                    } else if y < bounds.top() {
-                                        bounds.top() - y + px(12.)
-                                    } else if y + height > bounds.bottom() {
-                                        bounds.bottom() - y - height - px(12.)
                                     } else {
-                                        px(0.)
+                                        follow_delta(bounds, y, height)
                                     };
                                     if dy.abs() > px(0.75)
                                         && bounds.size.height > height
@@ -377,6 +424,14 @@ impl Editor {
         }
         if let Some(l) = live {
             row = row.children(self.completion_bar(cx));
+            if let Some(issue) = l.formula_warning() {
+                row = row.child(
+                    div()
+                        .text_xs()
+                        .text_color(ink::danger())
+                        .child(format!("LaTeX · {issue}")),
+                );
+            }
             for b in &l.preview {
                 if !b.maths.is_empty()
                     || !b.images.is_empty()

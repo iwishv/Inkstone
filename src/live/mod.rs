@@ -1,18 +1,22 @@
 pub(crate) mod multi;
 mod rich;
 use super::*;
+mod insert_menu;
 mod math_input;
 mod math_paste;
+mod tex_check;
 use document::inline::*;
 use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 mod input;
 mod keys;
+mod line_clip;
+pub(crate) use line_clip::WholeLines;
 #[cfg(feature = "layout-test")]
 mod smoke_tests;
 mod view;
 #[cfg(feature = "layout-test")]
-pub(crate) use smoke_tests::{block_test, continuous_test, smoke};
+pub(crate) use smoke_tests::{block_test, bottom_test, continuous_test, smoke};
 
 #[derive(Clone, Default)]
 struct State {
