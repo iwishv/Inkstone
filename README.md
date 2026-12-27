@@ -20,6 +20,15 @@
   <a href="./CONTRIBUTING.md">贡献者手册</a>
 </p>
 
+<p align="center">
+  <a href="./CHANGELOG.md">版本记录</a> ·
+  <a href="./PRIVACY.md">AI 与数据隐私</a> ·
+  <a href="./SECURITY.md">安全反馈</a> ·
+  <a href="./LICENSE">MIT 许可证</a>
+</p>
+
+![墨页 macOS 实机截图：阅读计划、待办列表与实验记录表](./assets/inkstone-editor.png)
+
 ## 下载安装
 
 **墨页 v0.1.0** · [发布说明](https://github.com/iwishv/Inkstone/releases/tag/v0.1.0) · [SHA-256 校验清单](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/SHA256SUMS)
@@ -34,6 +43,8 @@
 不确定 Mac 该选哪个版本？打开苹果菜单 →「关于本机」，查看「芯片」或「处理器」一栏。
 
 macOS 版仅作临时签名，未经 Apple 公证；Windows 安装程序未签名。Windows 和 Linux 版仍处于试验阶段。
+
+**版本说明**：仓库目前为私有，安装包需要有仓库访问权限的 GitHub 账号。v0.2.0 的变更见 [更新记录](./CHANGELOG.md)。
 
 **下载版与开发版有什么区别？** 上方安装包对应 `v0.1.0`。本文标有「开发版」的功能来自 `main` 分支，包括 Linux 上的 OpenAI 浏览器授权、PDF 框选、截图转公式、粘贴 LaTeX 自动转换和编辑区滚动条。要体验这些功能，请[从源码构建](#从源码构建)。
 
@@ -347,6 +358,8 @@ $$
 </details>
 
 ## AI 助手
+
+> **首次使用前**：Agent 可能发送当前未保存的正文、目录文件名，并自动补读其他笔记。处理敏感材料前，请先阅读 [AI 与数据隐私](./PRIVACY.md)。
 
 按 **Ctrl+J**（macOS 用 **⌘J**）打开 AI 面板，进入「配置」选择服务商。保存后，点击输入框下方的模型名选择模型，点击模式名切换任务。
 
