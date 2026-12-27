@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) const LANGUAGES: &[&str] = &[
-    "",
+    "text",
     "rust",
     "python",
     "javascript",
@@ -38,6 +38,9 @@ fn marks(line: &str, lang: &str) -> Vec<(Range<usize>, HighlightStyle)> {
         regex::Regex::new(r#"("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(//|#|--)|(\b[0-9]+(?:\.[0-9]+)?\b)|[a-zA-Z_]\w*"#).unwrap()
     });
     let lang = lang.to_ascii_lowercase();
+    if matches!(lang.as_str(), "" | "text" | "txt" | "plaintext") {
+        return vec![];
+    }
     let comment = match lang.as_str() {
         "py" | "python" | "yaml" | "toml" | "shell" | "bash" | "sh" => "#",
         "sql" => "--",
@@ -153,7 +156,11 @@ impl Editor {
                     .text_xs()
                     .child(format!(
                         " · {} ▾",
-                        if lang.is_empty() { "纯文本" } else { lang }
+                        if matches!(lang, "" | "text" | "txt" | "plaintext") {
+                            "纯文本"
+                        } else {
+                            lang
+                        }
                     ))
                     .on_click(
                         cx.listener(move |s, _, w, cx| s.choose_language(i, range.clone(), w, cx)),
@@ -227,6 +234,8 @@ mod tests {
         assert!(super::language("    缩进代码").is_none());
         assert!(super::language("~~~\ncode\n~~~").unwrap().1.is_empty());
         let line = "let x = \"甲\"; // 注";
+        assert!(super::marks(line, "text").is_empty());
+        assert!(super::marks(line, "").is_empty());
         let highlights = super::marks(line, "rust");
         let tokens: Vec<_> = highlights.iter().map(|(r, _)| &line[r.clone()]).collect();
         assert_eq!(tokens, ["let", "\"甲\"", "// 注"]);

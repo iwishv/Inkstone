@@ -367,7 +367,7 @@ impl Editor {
             self.nav.items = ui::code::LANGUAGES
                 .iter()
                 .map(|&name| Choice {
-                    caption: if name.is_empty() {
+                    caption: if name == "text" {
                         "纯文本".into()
                     } else {
                         name.into()
