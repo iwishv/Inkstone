@@ -31,6 +31,10 @@
 
 ## 下载安装
 
+> [!IMPORTANT]
+> **GitHub Release 的安装包仍为 v0.1.0，落后于 `main` 分支。** `v0.2.0` 目前只有源码标签，尚未在 GitHub Releases 发布安装包。
+> 本文截图和部分功能说明以开发版为准。想体验沉浸写作、命令面板、标签固定等新功能，请[从源码构建](#从源码构建)。完整变更见[更新记录](./CHANGELOG.md)。
+
 **墨页 v0.1.0** · [发布说明](https://github.com/iwishv/Inkstone/releases/tag/v0.1.0) · [SHA-256 校验清单](https://github.com/iwishv/Inkstone/releases/download/v0.1.0/SHA256SUMS)
 
 | 系统 | 下载安装包 | 安装方式 |
@@ -44,9 +48,7 @@
 
 macOS 版仅作临时签名，未经 Apple 公证；Windows 安装程序未签名。Windows 和 Linux 版仍处于试验阶段。
 
-**版本说明**：仓库目前为私有，安装包需要有仓库访问权限的 GitHub 账号。v0.2.0 的变更见 [更新记录](./CHANGELOG.md)。
-
-**下载版与开发版有什么区别？** 上方安装包对应 `v0.1.0`。本文标有「开发版」的功能来自 `main` 分支，包括 Linux 上的 OpenAI 浏览器授权、PDF 框选、截图转公式、粘贴 LaTeX 自动转换和编辑区滚动条。要体验这些功能，请[从源码构建](#从源码构建)。
+仓库目前为私有，下载安装包需要登录有仓库访问权限的 GitHub 账号。
 
 <details>
 <summary>Linux 如何运行 AppImage？</summary>
