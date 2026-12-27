@@ -1,6 +1,6 @@
 use super::*;
 
-fn marked_line(text: &str, range: Range<usize>, added: bool) -> StyledText {
+pub(super) fn marked_line(text: &str, range: Range<usize>, added: bool) -> StyledText {
     let prefix = if added { "+ " } else { "− " };
     let style = HighlightStyle {
         background_color: Some(rgba(if added { 0x23975a40 } else { 0xe0525238 }).into()),
@@ -205,6 +205,13 @@ impl Editor {
         }
         let replacement = reply.replace("\r\n", "\n").replace('\n', self.newline);
         self.splice_doc(change.target.range, &replacement, w, cx);
+        let action = journal::Action::Inline {
+            id: self.buffer_id.clone(),
+            path: self.path.clone(),
+            before: change.target.text,
+            after: self.snapshot(cx),
+        };
+        self.ai().journal.record(action);
         self.ai().end_inline();
         self.ai().status = platform::hint("已应用 · ⌘Z 可撤销");
     }

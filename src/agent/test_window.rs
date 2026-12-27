@@ -28,6 +28,18 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     if i == 7 {
                         assert!(v.to_string().contains("文件编辑 Agent"));
                     }
+                    if i >= 7 {
+                        let parts = v["messages"].as_array().unwrap().last().unwrap()["content"]
+                            .as_array()
+                            .unwrap();
+                        assert!(parts[0]["text"].as_str().unwrap().contains("测试附件正文"));
+                        assert!(
+                            parts[1]["image_url"]["url"]
+                                .as_str()
+                                .unwrap()
+                                .starts_with("data:image/png;base64,")
+                        );
+                    }
                     if i == 2 {
                         assert_eq!(v["messages"][2]["content"], "新内容");
                     }
@@ -49,16 +61,18 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
             .unwrap();
             if i == 7 {
                 let event = serde_json::json!({"choices":[{"delta":{"content":r#"{"read":["nested/fixture.md"]}"#}}]});
-                write!(conn, "data: {event}\n\ndata: [DONE]\n\n").unwrap();
+                let usage = serde_json::json!({"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":7}});
+                write!(conn, "data: {event}\n\ndata: {usage}\n\ndata: [DONE]\n\n").unwrap();
                 continue;
             }
             if i == 8 {
                 let plan = serde_json::json!({"summary":"修改并新建","edits":[
-                    {"path":"nested/fixture.md","old":"目录测试正文","new":"新版正文"},
+                    {"path":"nested/fixture.md","old":"目录测试正文","new":"新版正文\n\n不要的新增段落"},
                     {"path":"result.md","old":null,"new":"新笔记"}
                 ]});
                 let event = serde_json::json!({"choices":[{"delta":{"content":plan.to_string()}}]});
-                write!(conn, "data: {event}\n\ndata: [DONE]\n\n").unwrap();
+                let usage = serde_json::json!({"choices":[],"usage":{"prompt_tokens":72,"completion_tokens":20}});
+                write!(conn, "data: {event}\n\ndata: {usage}\n\ndata: [DONE]\n\n").unwrap();
                 continue;
             }
             let parts: &[&str] = match i {
@@ -330,6 +344,15 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     a.new_chat(w, cx);
                     a.open = true;
                     assert!(a.scope == Scope::Agent);
+                    let dir = tempfile::tempdir().unwrap();
+                    let note = dir.path().join("参考.txt");
+                    std::fs::write(&note, "测试附件正文").unwrap();
+                    let img = dir.path().join("图片.png");
+                    image::RgbaImage::new(2, 2).save(&img).unwrap();
+                    a.attachments = vec![
+                        attachments::Attachment::load(&note).unwrap(),
+                        attachments::Attachment::load(&img).unwrap(),
+                    ];
                     a.prompt
                         .update(cx, |v, cx| v.set_value("修改原文并新建笔记", w, cx));
                     s.submit_prompt(w, cx);
@@ -356,12 +379,26 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     let result = folder.path().join("result.md");
                     assert!(!result.exists());
                     assert_eq!(s.ai().plan.as_ref().unwrap().files.len(), 2);
+                    assert!(s.ai().attachments.is_empty());
+                    let stats = &s.ai().usage;
+                    assert_eq!((stats.context, stats.input, stats.output), (72, 114, 27));
+                    assert!(!stats.estimated);
+                    let parts = &mut s.ai().reviews[0];
+                    assert_eq!(parts[0].old.as_deref(), Some("目录测试正文"));
+                    assert_eq!(parts[0].new.as_deref(), Some("新版正文"));
+                    parts[1].keep = true;
                     s.apply_batch(false, w, cx);
                     assert!(!result.exists());
                     s.ai().selected.insert("nested/fixture.md".into());
                     s.apply_batch(false, w, cx);
                     assert_eq!(std::fs::read_to_string(&path).unwrap(), "新版正文");
                     assert!(!result.exists());
+                    let count = s.ai().journal.actions.len();
+                    std::fs::write(&path, "手动修改").unwrap();
+                    s.apply_batch(true, w, cx);
+                    assert_eq!(std::fs::read_to_string(&path).unwrap(), "手动修改");
+                    assert_eq!(s.ai().journal.actions.len(), count);
+                    std::fs::write(&path, "新版正文").unwrap();
                     s.apply_batch(true, w, cx);
                     assert_eq!(std::fs::read_to_string(path).unwrap(), "目录测试正文");
                     assert!(!result.exists());
@@ -387,6 +424,20 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     assert_eq!(s.snapshot(cx), "用户刚改过");
                     assert!(s.ai().change.is_some());
                     eprintln!("Inline draft, cancel and conflict protection passed");
+                    s.ai().change = None;
+                    s.ai().end_inline();
+                    s.mock_review(w, cx);
+                    s.accept_ai(w, cx);
+                    assert_eq!(s.snapshot(cx), "新句");
+                    let n = s.ai().journal.actions.len();
+                    s.restore_doc("尚未保存的手改".into(), 0, w, cx);
+                    s.rollback_ai(n - 1, w, cx);
+                    assert_eq!(s.snapshot(cx), "尚未保存的手改");
+                    assert_eq!(s.ai().journal.actions.len(), n);
+                    s.restore_doc("新句".into(), 0, w, cx);
+                    s.rollback_ai(n - 1, w, cx);
+                    assert_eq!(s.snapshot(cx), "原句");
+                    eprintln!("AI attachments, usage, partial review and rollback guards passed");
                 })
             })
             .unwrap();

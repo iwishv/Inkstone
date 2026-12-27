@@ -1,6 +1,60 @@
 use super::*;
 
 impl Editor {
+    fn review_cards(
+        &self,
+        file: Option<usize>,
+        pieces: &[diff::Piece],
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let mut list = stack().flex_shrink_0();
+        for (i, p) in pieces.iter().enumerate().filter(|(_, p)| p.changed()) {
+            let old = p.old.as_deref().unwrap_or("");
+            let new = p.new.as_deref().unwrap_or("");
+            let (left, right) = changed_ranges(old, new);
+            let mut row = line().child(div().text_xs().child(format!("第 {} 段", i + 1)));
+            for (label, keep) in [("接受", false), ("拒绝", true)] {
+                row = row.child(
+                    pill(label, p.keep == keep)
+                        .id((label, i))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            let a = s.ai();
+                            let parts = match file {
+                                Some(n) => a.reviews.get_mut(n),
+                                None => Some(&mut a.work.pieces),
+                            };
+                            if let Some(piece) = parts.and_then(|v| v.get_mut(i)) {
+                                piece.keep = keep;
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            list = list.child(
+                stack()
+                    .id(("review-card", i))
+                    .p_2()
+                    .rounded_md()
+                    .bg(ink::paper())
+                    .child(row)
+                    .when(p.old.is_some(), |d| {
+                        d.child(
+                            div()
+                                .text_color(ink::danger())
+                                .child(review::marked_line(old, left, false)),
+                        )
+                    })
+                    .when(p.new.is_some(), |d| {
+                        d.child(
+                            div()
+                                .text_color(ink::accent())
+                                .child(review::marked_line(new, right, true)),
+                        )
+                    }),
+            );
+        }
+        list.id(("review-file", file.unwrap_or(9999)))
+    }
     fn model_choices(&self, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();
         let mut models = stack().w_full().gap_1();
@@ -267,28 +321,18 @@ impl Editor {
                         })),
                     );
                 }
-                let (before, after) = delta(f.old.as_deref().unwrap_or(""), &f.new);
                 log = log.child(format!(
                     "{} · {}",
                     if f.old.is_some() { "修改" } else { "新建" },
                     f.name
                 ));
-                if !before.is_empty() {
-                    log = log.child(bubble("− 原文", before).text_color(ink::danger()));
-                }
-                if !after.is_empty() {
-                    log = log.child(bubble("+ 新内容", after).text_color(ink::accent()));
+                if let Some(pieces) = a.reviews.get(i) {
+                    log = log.child(self.review_cards(Some(i), pieces, cx));
                 }
             }
         }
-
-        if let Some(c) = &a.change {
-            let old = &c.target.text[c.target.range.clone()];
-            let (before, after) = delta(old, &c.reply);
-            log = log
-                .child(bubble("− 原文变化部分", before).text_color(ink::danger()))
-                .child(bubble("+ 建议变化部分", after).text_color(ink::accent()))
-                .child(bubble("替换后的完整内容", &c.reply));
+        if a.change.is_some() {
+            log = log.child(self.review_cards(None, &a.work.pieces, cx));
         }
         let panel = stack().w_full().min_h_0().flex_1().child(
             div()
@@ -355,8 +399,7 @@ impl Editor {
                             .on_click(cx.listener(|s, _, w, cx| s.apply_batch(false, w, cx))),
                         )
                         .child(pill("取消", false).on_click(cx.listener(|s, _, _, cx| {
-                            s.ai().selected.clear();
-                            s.ai().plan = None;
+                            s.ai().review_plan(None);
                             s.ai().status = "已取消，未修改文件".into();
                             cx.notify();
                         }))),
@@ -369,7 +412,7 @@ impl Editor {
             return panel.child(
                 line()
                     .child(
-                        pill("采用剩余建议", true).on_click(cx.listener(|s, _, w, cx| {
+                        pill("应用所选段落", true).on_click(cx.listener(|s, _, w, cx| {
                             s.accept_ai(w, cx);
                             cx.notify();
                         })),
@@ -383,17 +426,33 @@ impl Editor {
                     }))),
             );
         }
-        let panel = panel.when(
-            a.undo_batch
-                .as_ref()
-                .is_some_and(|b| self.tree.as_ref().is_some_and(|t| t.root == b.root)),
-            |p| {
-                p.child(
-                    pill("撤销上次 Agent 写入", false)
-                        .on_click(cx.listener(|s, _, w, cx| s.apply_batch(true, w, cx))),
-                )
-            },
-        );
+        let panel = panel.when(!a.journal.actions.is_empty(), |p| {
+            p.child(
+                pill("操作历史", a.journal.open).on_click(cx.listener(|s, _, _, cx| {
+                    let log = &mut s.ai().journal;
+                    log.open = !log.open;
+                    cx.notify();
+                })),
+            )
+            .when(a.journal.open, |p| {
+                let mut list = div()
+                    .id("ai-journal")
+                    .max_h(px(155.))
+                    .overflow_y_scroll()
+                    .child(div().text_xs().child("本次运行 · 最近操作优先"));
+                for (i, entry) in a.journal.actions.iter().enumerate().rev() {
+                    list =
+                        list.child(
+                            line()
+                                .child(div().min_w_0().flex_1().text_xs().child(entry.label()))
+                                .child(pill("回滚", false).id(("rollback", i)).on_click(
+                                    cx.listener(move |s, _, w, cx| s.rollback_ai(i, w, cx)),
+                                )),
+                        );
+                }
+                p.child(list)
+            })
+        });
         let scope = match a.scope {
             Scope::Agent
                 if self.path.as_ref().is_some_and(|p| {
@@ -516,7 +575,38 @@ impl Editor {
                 items[2].right() - items[0].left() <= px(owner.read(cx).geometry(w).right - 24.)
             );
         });
-        panel.child(Self::prompt_box(a, px(100.), cx)).child(footer)
+        panel
+            .on_drop(cx.listener(Self::drop_chat))
+            .drag_over::<ExternalPaths>(|d, _, _, _| d.bg(ink::active()))
+            .when(!a.attachments.is_empty(), |d| {
+                let mut list = div().id("chat-files").max_h(px(84.)).overflow_y_scroll();
+                for (i, file) in a.attachments.iter().enumerate() {
+                    list = list.child(
+                        line()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_xs()
+                                    .child(file.name.clone()),
+                            )
+                            .child(pill("移除", false).id(("remove-attachment", i)).on_click(
+                                cx.listener(move |s, _, _, cx| {
+                                    let a = s.ai();
+                                    if i < a.attachments.len() {
+                                        a.attachments.remove(i);
+                                    }
+                                    a.status.clear();
+                                    cx.notify();
+                                }),
+                            )),
+                    );
+                }
+                d.child(list)
+            })
+            .child(Self::prompt_box(a, px(100.), cx))
+            .child(footer)
     }
     fn chat_options(&self, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();

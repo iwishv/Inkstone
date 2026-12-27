@@ -9,16 +9,19 @@ use std::time::Duration;
 mod accounts;
 mod badge;
 pub(crate) use badge::ModelBadge;
+mod attachments;
 pub(crate) mod batch;
 mod codex;
 mod context;
 mod diff;
 mod folder;
+mod journal;
 mod knowledge;
 #[cfg(feature = "layout-test")]
 mod test_window;
 mod transport;
 mod ui;
+mod usage;
 pub(crate) mod work;
 #[cfg(feature = "layout-test")]
 pub(super) use test_window::smoke;
@@ -39,6 +42,7 @@ struct Target {
 }
 struct Change {
     target: Target,
+    #[cfg(feature = "layout-test")]
     reply: String,
 }
 struct Running {
@@ -60,7 +64,10 @@ pub(super) struct Agent {
     knowledge: knowledge::Cache,
     selected: std::collections::BTreeSet<String>,
     plan: Option<batch::Batch>,
-    undo_batch: Option<batch::Batch>,
+    journal: journal::Journal,
+    attachments: Vec<attachments::Attachment>,
+    usage: usage::Usage,
+    reviews: Vec<Vec<diff::Piece>>,
     menu: Option<ChatMenu>,
     catalog: Option<Task<()>>,
     catalog_loaded: bool,
@@ -183,7 +190,7 @@ impl Agent {
                 .multi_line(true)
                 .rows(3)
                 .soft_wrap(true)
-                .placeholder("输入你的需求…")
+                .placeholder("输入需求，或拖入文本文件和图片…")
         });
         let base = cx.new(|cx| {
             InputState::new(w, cx)
@@ -207,7 +214,10 @@ impl Agent {
             knowledge: Default::default(),
             selected: Default::default(),
             plan: None,
-            undo_batch: None,
+            journal: Default::default(),
+            attachments: vec![],
+            usage: Default::default(),
+            reviews: vec![],
             menu: None,
             catalog: None,
             catalog_loaded: false,
@@ -260,6 +270,10 @@ impl Agent {
         self.end_inline();
         self.selected.clear();
         self.plan = None;
+        self.reviews.clear();
+        self.journal.open = false;
+        self.attachments.clear();
+        self.usage = Default::default();
         self.menu = None;
         self.work.reset();
         self.stop();
@@ -385,8 +399,7 @@ impl Agent {
         if let Some(sources) = r.sources {
             match sources.plan(&r.reply) {
                 Ok((summary, plan)) => {
-                    self.selected.clear();
-                    self.plan = plan;
+                    self.review_plan(plan);
                     self.history.push((r.question, summary));
                     self.status = if self.plan.is_some() {
                         "待确认 · 尚未写入"
@@ -410,6 +423,7 @@ impl Agent {
                     .review(&target.text[target.range.clone()], &r.reply);
                 self.change = Some(Change {
                     target,
+                    #[cfg(feature = "layout-test")]
                     reply: r.reply,
                 });
             }

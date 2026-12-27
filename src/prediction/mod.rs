@@ -149,6 +149,7 @@ impl Editor {
             let mut output = String::new();
             while let Ok(event) = rx.recv().await {
                 let result = match event {
+                    PredictionEvent::Usage(..) => continue,
                     PredictionEvent::Text(chunk) => {
                         output.push_str(&chunk);
                         None

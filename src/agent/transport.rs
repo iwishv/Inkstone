@@ -90,6 +90,7 @@ pub(super) struct Request {
     pub use_key: bool,
 }
 pub(crate) enum Event {
+    Usage(usize, usize, Option<usize>),
     Text(String),
     Final(String),
     End(Result<(), String>),
@@ -134,6 +135,9 @@ pub(super) fn messages(
 
 #[derive(Default)]
 struct Stream {
+    input: Option<usize>,
+    output: Option<usize>,
+    stopped: bool,
     pending: Vec<u8>,
     data: String,
     done: bool,
@@ -168,6 +172,23 @@ impl Stream {
                     return Err("服务商返回错误，请检查模型权限与额度".into());
                 }
                 let choice = &v["choices"][0];
+                let usage = if v["message"]["usage"].is_object() {
+                    &v["message"]["usage"]
+                } else {
+                    &v["usage"]
+                };
+                if let Some(n) = usage["prompt_tokens"]
+                    .as_u64()
+                    .or(usage["input_tokens"].as_u64())
+                {
+                    self.input = Some(n as usize);
+                }
+                if let Some(n) = usage["completion_tokens"]
+                    .as_u64()
+                    .or(usage["output_tokens"].as_u64())
+                {
+                    self.output = Some(n as usize);
+                }
                 let reason = choice["finish_reason"]
                     .as_str()
                     .or(v["delta"]["stop_reason"].as_str());
@@ -183,7 +204,8 @@ impl Stream {
                 {
                     output.push_str(text);
                 }
-                if v["type"] == "message_stop" || reason == Some("stop") {
+                self.stopped |= reason == Some("stop");
+                if v["type"] == "message_stop" {
                     self.done = true;
                     break;
                 }
@@ -247,9 +269,17 @@ async fn stream(request: Request, tx: &Sender<Event>) -> Result<(), String> {
         if !text.is_empty() {
             tx.send(Event::Text(text)).await.map_err(|_| "已停止")?;
         }
+        if chunk.is_none() && parser.stopped {
+            break;
+        }
         if chunk.is_none() && !parser.done {
             return Err("未收到完整的流式回复，请检查接口是否支持 SSE".into());
         }
+    }
+    if let (Some(i), Some(o)) = (parser.input, parser.output) {
+        tx.send(Event::Usage(i, o, None))
+            .await
+            .map_err(|_| "已停止")?;
     }
     Ok(())
 }
@@ -282,6 +312,15 @@ pub(super) fn start(request: Request) -> Result<(Sender<()>, Receiver<Event>), S
 #[cfg(test)]
 mod tests {
     use super::{Stream, endpoint, messages};
+    #[test]
+    fn stream_usage_after_stop() {
+        let mut parser = Stream::default();
+        parser.feed(b"data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: {\"usage\":{\"prompt_tokens\":43,\"completion_tokens\":8}}\n\ndata: [DONE]\n\n").unwrap();
+        assert_eq!((parser.input, parser.output), (Some(43), Some(8)));
+        let mut parser = Stream::default();
+        parser.feed(b"data: {\"message\":{\"usage\":{\"input_tokens\":13}}}\n\ndata: {\"usage\":{\"output_tokens\":9}}\n\n").unwrap();
+        assert_eq!((parser.input, parser.output), (Some(13), Some(9)));
+    }
     #[test]
     fn fragmented_sse() {
         let mut s = Stream::default();

@@ -103,6 +103,11 @@ pub(super) fn turn_input(body: &Value) -> Result<Value, String> {
     if let Some(url) = body.get("formulaImage") {
         input.push(json!({"type":"image","url":url}));
     }
+    if let Some(images) = body["chatImages"].as_array() {
+        for url in images {
+            input.push(json!({"type":"image","url":url}));
+        }
+    }
     Ok(Value::Array(input))
 }
 
@@ -253,6 +258,20 @@ impl Server {
                 continue;
             }
             match v["method"].as_str() {
+                Some("thread/tokenUsage/updated") => {
+                    let metrics = &p["tokenUsage"];
+                    let last = &metrics["last"];
+                    if let (Some(i), Some(o)) =
+                        (last["inputTokens"].as_u64(), last["outputTokens"].as_u64())
+                    {
+                        tx.send_blocking(Event::Usage(
+                            i as usize,
+                            o as usize,
+                            metrics["modelContextWindow"].as_u64().map(|n| n as usize),
+                        ))
+                        .map_err(|_| LOST)?;
+                    }
+                }
                 Some("item/agentMessage/delta") => {
                     if let Some(s) = p["delta"].as_str() {
                         tx.send_blocking(Event::Text(s.into())).map_err(|_| LOST)?;

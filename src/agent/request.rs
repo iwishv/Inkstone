@@ -16,14 +16,15 @@ impl Editor {
             return Err("请先打开笔记目录".into());
         }
         if agent
+            && a.attachments.is_empty()
             && !question.contains('@')
             && let Some(plan) = self.title_plan(&question, cx)?
         {
             let a = self.ai();
+            a.usage = Default::default();
             a.history
                 .push((question, "已定位当前笔记的标题，请检查预览。".into()));
-            a.selected.clear();
-            a.plan = Some(plan);
+            a.review_plan(Some(plan));
             a.status = "仅修改标题 · 待确认".into();
             a.scroll.scroll_to_bottom();
             return Ok(());
@@ -53,7 +54,7 @@ impl Editor {
             Some(Target { text, range })
         };
         let context = target.as_ref().map_or("", |t| &t.text[t.range.clone()]);
-        let refs = if a.work.inline || !question.contains('@') {
+        let mut refs = if a.work.inline || !question.contains('@') {
             String::new()
         } else {
             let doc = (question.contains("@{选区}") || question.contains("@{#"))
@@ -65,6 +66,11 @@ impl Editor {
                 self.selection_range(),
             )?
         };
+        if !a.work.inline {
+            for file in &a.attachments {
+                refs.push_str(&file.text());
+            }
+        }
         if question.len() + context.len() + refs.len() > 512 * 1024 {
             return Err("输入超过 512 KB，请缩小选区".into());
         }
@@ -93,6 +99,7 @@ impl Editor {
             .then(|| transport::endpoint(&profile.base, claude))
             .transpose()?;
         let use_key = profile.key;
+        let provider = a.config.provider;
         let root = self
             .tree
             .as_ref()
@@ -126,7 +133,13 @@ impl Editor {
             })
         });
         let a = self.ai();
+        let files = if a.work.inline {
+            vec![]
+        } else {
+            std::mem::take(&mut a.attachments)
+        };
         a.serial += 1;
+        a.usage = Default::default();
         let id = a.serial;
         a.status = if a.scope == Scope::Knowledge {
             "正在本地检索…".into()
@@ -172,6 +185,10 @@ impl Editor {
                     let running = a.running.as_mut().filter(|r| r.id == id)?;
                     if scanned_is_knowledge{a.status="知识库 · 已附匹配片段".into();}
                     running.sources = sources.take();
+                    let mut outgoing=payload.clone();
+                    a.usage.start(&payload,files.iter().any(|f|f.image()));
+                    if provider == OPENAI_API {outgoing["stream_options"]=serde_json::json!({"include_usage":true});}
+                    attachments::attach(&mut outgoing,&files,provider);
                     let result = if let Some(error) = running.sources.as_mut().and_then(|src|src.error.take()) {
                         Err(error)
                     } else if changed {
@@ -180,11 +197,11 @@ impl Editor {
                         transport::start(transport::Request {
                             url,
                             claude,
-                            payload: payload.clone(),
+                            payload: outgoing,
                             use_key,
                         })
                     } else {
-                        Ok(codex::start(payload.clone()))
+                        Ok(codex::start(outgoing))
                     };
                     match result {
                         Ok((stop, rx)) => {
@@ -200,6 +217,7 @@ impl Editor {
                 }) else {
                     return;
                 };
+                let mut actual=None;
                 loop {
                     let first = rx
                         .recv()
@@ -211,6 +229,7 @@ impl Editor {
                     for e in std::iter::once(first).chain(std::iter::from_fn(|| rx.try_recv().ok())) {
                         match e {
                             transport::Event::Text(t) => incoming.push_str(&t),
+                            transport::Event::Usage(i,o,cap)=>actual=Some((i,o,cap)),
                             transport::Event::Final(t) => {
                                 replace = true;
                                 incoming = t;
@@ -235,6 +254,10 @@ impl Editor {
                                 r.reply.clear();
                             }
                             r.reply.push_str(&incoming);
+                            if end.is_some(){
+                                a.usage.window=actual.and_then(|v|v.2);
+                                a.usage.finish_round(actual.map(|(i,o,_)|(i,o)),&r.reply);
+                            }
                             if matches!(&end,Some(Ok(()))) && r.sources.is_some()
                                 && let Some(names)=context::requested(&r.reply) {
                                 if round < 3 {

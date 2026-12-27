@@ -35,6 +35,8 @@ mod tests {
         assert_eq!(fs::read_to_string(&b).unwrap(), "新增");
         fs::write(&b, "手改").unwrap();
         assert!(batch.apply(true, |_, _, _| true).is_err());
+        assert_eq!(fs::read_to_string(&a).unwrap(), "改后\r\n结尾");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "手改");
         fs::write(&b, "新增").unwrap();
         batch.apply(true, |_, _, _| true).unwrap();
         assert!(!b.exists());
@@ -89,6 +91,7 @@ struct Edit {
     new: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct Batch {
     pub root: PathBuf,
     pub files: Vec<work::Pending>,
@@ -268,54 +271,83 @@ impl Batch {
     }
 }
 
+impl Agent {
+    pub(super) fn review_plan(&mut self, plan: Option<Batch>) {
+        self.selected.clear();
+        self.reviews = plan
+            .iter()
+            .flat_map(|p| &p.files)
+            .map(|f| diff::align(f.old.as_deref().unwrap_or(""), &f.new))
+            .collect();
+        self.plan = plan;
+    }
+}
+impl Batch {
+    fn reviewed(
+        &self,
+        reviews: &[Vec<diff::Piece>],
+        selected: &std::collections::BTreeSet<String>,
+    ) -> Result<Batch, String> {
+        let mut files = vec![];
+        for (i, f) in self.files.iter().enumerate() {
+            if self.files.len() > 1 && !selected.contains(&f.name) {
+                continue;
+            }
+            let pieces = reviews.get(i).ok_or("请重新生成预览")?;
+            if !pieces.iter().any(|p| p.changed() && !p.keep) {
+                continue;
+            }
+            let mut file = f.clone();
+            if pieces.iter().any(|p| p.keep) {
+                if f.old
+                    .as_ref()
+                    .is_some_and(|s| s.contains("\r\n") && s.replace("\r\n", "").contains('\n'))
+                {
+                    return Err(format!("{} 使用混合换行符，不能安全合并部分段落", f.name));
+                }
+                file.new = diff::compose(pieces);
+                if f.old.as_ref().unwrap_or(&f.new).contains("\r\n") {
+                    file.new = file.new.replace('\n', "\r\n");
+                }
+                if file.new.trim().is_empty() || file.new.len() > 524288 {
+                    return Err(format!("{}：所选内容为空或过长", file.name));
+                }
+            }
+            if file.old.as_ref() != Some(&file.new) {
+                files.push(file);
+            }
+        }
+        if files.is_empty() {
+            return Err("请先选择文件并至少接受一处修改".into());
+        }
+        Ok(Batch {
+            root: self.root.clone(),
+            files,
+        })
+    }
+}
 impl Editor {
     pub(super) fn apply_batch(&mut self, undo: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let a = self.ai();
-        let Some(mut batch) = (if undo {
-            a.undo_batch.take()
-        } else {
-            a.plan.take()
-        }) else {
+        if undo {
+            if let Some(i) = self.ai().journal.actions.len().checked_sub(1) {
+                self.rollback_ai(i, w, cx);
+            }
             return;
-        };
-        let excluded = if !undo && batch.files.len() > 1 {
-            if !batch.files.iter().any(|f| a.selected.contains(&f.name)) {
-                a.plan = Some(batch);
-                a.status = "请先勾选要写入的文件".into();
-                cx.notify();
-                return;
+        }
+        let a = self.ai();
+        let Some(plan) = &a.plan else { return };
+        let result = plan.reviewed(&a.reviews, &a.selected).and_then(|batch| {
+            self.commit_files(&batch, false, w, cx)?;
+            Ok(batch)
+        });
+        let a = self.ai();
+        match result {
+            Ok(batch) => {
+                a.status = format!("已写入 {} 个文件", batch.files.len());
+                a.review_plan(None);
+                a.journal.record(journal::Action::Files(batch));
             }
-            let (yes, no) = batch
-                .files
-                .into_iter()
-                .partition(|f| a.selected.contains(&f.name));
-            batch.files = yes;
-            no
-        } else {
-            Vec::new()
-        };
-        let result = self.commit_files(&batch, undo, w, cx);
-        if let Err(e) = result {
-            let a = self.ai();
-            a.status = e;
-            if undo {
-                a.undo_batch = Some(batch);
-            } else {
-                batch.files.extend(excluded);
-                batch.files.sort_by(|a, b| a.name.cmp(&b.name));
-                a.plan = Some(batch);
-            }
-        } else {
-            let a = self.ai();
-            a.status = format!(
-                "已{} {} 个文件",
-                if undo { "撤销" } else { "写入" },
-                batch.files.len()
-            );
-            if !undo {
-                a.selected.clear();
-                a.undo_batch = Some(batch);
-            }
+            Err(msg) => a.status = msg,
         }
         cx.notify();
     }

@@ -83,6 +83,7 @@ async fn read_math(req: Vision) -> Result<String, String> {
     loop {
         match rx.recv().await.map_err(|_| "识别连接中断")? {
             transport::Event::Text(t) => reply.push_str(&t),
+            transport::Event::Usage(..) => {}
             transport::Event::Final(t) => reply = t,
             transport::Event::End(status) => {
                 status?;

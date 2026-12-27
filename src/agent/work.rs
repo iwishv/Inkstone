@@ -76,6 +76,7 @@ impl Session {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Pending {
     pub root: PathBuf,
     pub name: String,
@@ -405,6 +406,10 @@ impl Editor {
                                     if let Some(t) = &mut s.tree {
                                         let _ = t.refresh();
                                     }
+                                    s.ai().journal.record(journal::Action::Files(batch::Batch {
+                                        root: p.root.clone(),
+                                        files: vec![p],
+                                    }));
                                     "已写入笔记".into()
                                 }
                                 Err(e) => e,

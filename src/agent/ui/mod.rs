@@ -35,6 +35,7 @@ fn bubble(label: &str, text: &str) -> Div {
         )
         .child(div().w_full().child(text.to_owned()))
 }
+#[cfg(test)]
 fn delta<'a>(old: &'a str, new: &'a str) -> (&'a str, &'a str) {
     let (a, b) = changed_ranges(old, new);
     (&old[a], &new[b])
@@ -134,6 +135,14 @@ impl Editor {
             .p_3()
             .child(head)
             .child(body)
+            .when(!a.setup && !a.work.drawer && a.usage.context > 0, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(ink::muted())
+                        .child(a.usage.label(busy)),
+                )
+            })
             .when(!a.status.is_empty(), |d| {
                 d.child(
                     div()
