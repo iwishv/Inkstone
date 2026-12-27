@@ -266,9 +266,18 @@ fn render(
                             checksum == format!("{:x} -->\n", Sha256::digest(body.as_bytes()))
                         })
                     } else {
-                        section.lines().map(str::trim).all(|line| {
-                            line.is_empty() || line == "## 参考文献" || line.starts_with("1. **")
-                        })
+                        section
+                            .strip_prefix("\n## 参考文献\n\n")
+                            .is_some_and(|body| {
+                                !body.is_empty()
+                                    && body.lines().all(|line| {
+                                        line.strip_prefix("1. **")
+                                            .and_then(|s| s.split_once("** · "))
+                                            .is_some_and(|(key, value)| {
+                                                lib.get(key).is_some_and(|r| r.summary() == value)
+                                            })
+                                    })
+                            })
                     }
                 } =>
         {
@@ -353,6 +362,18 @@ impl Editor {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn anonymous_book_and_unverified_edits() {
+        let lib = super::parse("@book{x,title={Atlas},year={2025}}");
+        let (_, s) = super::render("[@x]", &lib, "\n", super::Style::Apa).unwrap();
+        assert!(s.contains("*Atlas*. (2025)."), "{s}");
+        let legacy = format!(
+            "[@x]\n{}\n## 参考文献\n\n1. **x** · 人工补充\n{}",
+            super::BEGIN,
+            super::END
+        );
+        assert!(super::references(&legacy, &lib, "\n").is_err());
+    }
     #[test]
     fn style_order_and_edit_protection() {
         use super::{Style, parse, render};

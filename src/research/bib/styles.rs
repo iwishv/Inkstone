@@ -148,19 +148,24 @@ fn entry(record: &Record, style: Style) -> Result<String, String> {
             period(&mut s);
         }
         Style::Apa => {
-            s = authors;
+            let title = if kind == "book" {
+                format!("*{title}*")
+            } else {
+                title.to_owned()
+            };
+            let anonymous = authors.is_empty();
+            s = if anonymous { title.clone() } else { authors };
             period(&mut s);
             if !s.is_empty() {
                 s.push(' ');
             }
             s.push_str(&format!(
-                "({}). ",
+                "({}).",
                 if year.is_empty() { "n.d." } else { year }
             ));
-            if kind == "book" {
-                s.push_str(&format!("*{title}*"));
-            } else {
-                s.push_str(title);
+            if !anonymous {
+                s.push(' ');
+                s.push_str(&title);
             }
             period(&mut s);
             if !venue.is_empty() {
