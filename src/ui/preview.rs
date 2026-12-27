@@ -9,6 +9,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         let mut content = div().w_full().min_w_0();
+        if b.code && self.blocks.get(i).is_some_and(|orig| std::ptr::eq(orig, b)) {
+            return self.code_view(b, i, cx);
+        }
         if !b.images.is_empty() {
             content = content.child(self.image_group(b, base, cx));
         }

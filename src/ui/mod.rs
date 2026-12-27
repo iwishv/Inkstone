@@ -1,4 +1,5 @@
 use crate::*;
+pub(crate) mod code;
 pub(crate) mod context;
 pub(crate) mod icons;
 pub(crate) mod ink;

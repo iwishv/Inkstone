@@ -18,7 +18,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..37 {
+            for i in 0..47 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(400))
                     .await;
@@ -29,6 +29,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         20 => Some("enter"),
                         22 => Some("escape"),
                         32 => Some("cmd-z"),
+                        40 | 45 => Some("cmd-z"),
                         2 => Some("down"),
                         3 => Some("escape"),
                         6 | 9 => Some("enter"),
@@ -141,6 +142,28 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 );
                                 eprintln!("Tag undo and custom template isolation passed");
                             }
+                            36 => {
+                                s.restore_doc("~~~rust\nlet x = 1;\n~~~".into(), 0, w, cx);
+                                s.finish(cx);
+                            }
+                            37 => s.choose_language(0, 3..7, w, cx),
+                            38 => s.choose_nav(2, w, cx),
+                            39 => assert_eq!(s.snapshot(cx), "~~~python\nlet x = 1;\n~~~"),
+                            41 => {
+                                assert_eq!(s.snapshot(cx), "~~~rust\nlet x = 1;\n~~~");
+                                s.restore_doc(String::new(), 0, w, cx);
+                                s.replace_text_in_range(None, "/", w, cx);
+                            }
+                            42 => s.nav.input.update(cx, |v, cx| v.set_value("img", w, cx)),
+                            43 => s.choose_nav(0, w, cx),
+                            44 => {
+                                assert_eq!(s.snapshot(cx), "![图片]()");
+                                assert_eq!(s.live.as_ref().unwrap().cursor(), "![图片](".len());
+                            }
+                            46 => {
+                                assert_eq!(s.snapshot(cx), "/");
+                                eprintln!("Language, image snippet and undo passed");
+                            }
                             _ => {}
                         }
                     });
@@ -160,6 +183,7 @@ pub(super) enum Mode {
     Graph,
     Tags,
     Templates,
+    Language,
     Cite,
     Doi,
     Open,
@@ -281,6 +305,26 @@ impl Navigator {
 }
 
 impl Editor {
+    pub(crate) fn choose_language(
+        &mut self,
+        i: usize,
+        range: Range<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending || self.blocks.get(i).is_none_or(|b| !b.code) {
+            return;
+        }
+        let at = self.block_start(i);
+        self.nav.source = self.snapshot(cx);
+        if self.nav.source.get(at + range.start..at + range.end)
+            != self.doc[self.blocks[i].source.clone()].get(range.clone())
+        {
+            return;
+        }
+        self.nav.range = at + range.start..at + range.end;
+        self.navigate(Mode::Language, None, w, cx);
+    }
     pub(super) fn navigate(
         &mut self,
         mode: Mode,
@@ -319,6 +363,23 @@ impl Editor {
             self.nav.filter(cx);
             return;
         }
+        if mode == Mode::Language {
+            self.nav.items = ui::code::LANGUAGES
+                .iter()
+                .map(|&name| Choice {
+                    caption: if name.is_empty() {
+                        "纯文本".into()
+                    } else {
+                        name.into()
+                    },
+                    insert: Some(name.into()),
+                    path: None,
+                    detail: String::new(),
+                })
+                .collect();
+            self.nav.filter(cx);
+            return;
+        }
         if mode == Mode::Templates {
             self.nav.items = templates::items(self.nav.root.as_deref());
             self.nav.status = "在新标签创建草稿 · 可将自定义 .md 放在工作区的「模板」目录".into();
@@ -353,30 +414,15 @@ impl Editor {
             return;
         }
         if mode == Mode::Insert {
-            self.nav.items = [
-                ("一级标题 H1", "# "),
-                ("二级标题 H2", "## "),
-                ("三级标题 H3", "### "),
-                ("无序列表 bullet", "- "),
-                ("有序列表 number", "1. "),
-                ("任务列表 todo", "- [ ] "),
-                ("引用 quote", "> 引用内容"),
-                (
-                    "表格 table",
-                    "| 列一 | 列二 |\n| --- | --- |\n| 内容 | 内容 |",
-                ),
-                ("代码块 code", "```\n代码\n```"),
-                ("公式 math", "$$\nE=mc^2\n$$"),
-                ("分隔线 divider", "---"),
-            ]
-            .into_iter()
-            .map(|(caption, s)| Choice {
-                caption: caption.into(),
-                detail: String::new(),
-                insert: Some(s.into()),
-                path: None,
-            })
-            .collect();
+            self.nav.items = live::insert_menu::BLOCKS
+                .iter()
+                .map(|(name, keys, _)| Choice {
+                    caption: format!("{name}  {keys}"),
+                    detail: String::new(),
+                    path: None,
+                    insert: Some(name.to_string()),
+                })
+                .collect();
             self.nav.filter(cx);
             return;
         }
@@ -504,8 +550,11 @@ impl Editor {
             self.import_bib(None, Some(doi), cx);
             return;
         }
-        if matches!(mode, Mode::Link | Mode::Insert | Mode::Cite) {
-            let Some(mut content) = item.insert else {
+        if matches!(
+            mode,
+            Mode::Link | Mode::Insert | Mode::Cite | Mode::Language
+        ) {
+            let Some(content) = item.insert else {
                 return;
             };
             if self.snapshot(cx) != self.nav.source {
@@ -513,10 +562,24 @@ impl Editor {
                 return;
             }
             let range = self.nav.range.clone();
-            if mode == Mode::Insert {
-                content = content.replace('\n', self.newline);
-            }
             self.close_nav(w, cx);
+            if mode == Mode::Insert {
+                if let Some((snippet, pos)) = live::insert_menu::snippet(&content, self.newline) {
+                    if self.live.is_none() {
+                        return;
+                    }
+                    let start = self.range().start;
+                    if let Some(l) = &mut self.live
+                        && range.start >= start
+                        && l.text().get(range.start - start..range.end - start) == Some("/")
+                    {
+                        let at = range.start - start + pos;
+                        l.apply_format(range.start - start..range.end - start, &snippet, at..at);
+                        self.changed(cx);
+                    }
+                }
+                return;
+            }
             self.splice_doc(range, &content, w, cx);
         } else if let Some(path) = item.path {
             if self.nav.root.as_ref().is_some_and(|r| {
@@ -595,6 +658,7 @@ impl Editor {
             Mode::Graph => return self.graph_view(w, cx),
             Mode::Tags => "笔记标签 · 输入标签名或选择已有标签",
             Mode::Templates => "从模板新建",
+            Mode::Language => "代码块语言",
             Mode::Commands => "命令面板",
             Mode::Open => "快速打开",
             Mode::Cite => "插入文献引用",

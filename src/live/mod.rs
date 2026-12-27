@@ -1,7 +1,7 @@
 pub(crate) mod multi;
 mod rich;
 use super::*;
-mod insert_menu;
+pub(crate) mod insert_menu;
 mod math_input;
 mod math_paste;
 mod tex_check;

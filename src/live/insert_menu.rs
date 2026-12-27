@@ -1,5 +1,5 @@
 // The diamond marks the caret, not literal content.
-const BLOCKS: &[(&str, &str, &str)] = &[
+pub(crate) const BLOCKS: &[(&str, &str, &str)] = &[
     ("一级标题", "h1 heading", "# ◇"),
     ("二级标题", "h2 heading", "## ◇"),
     ("三级标题", "h3 heading", "### ◇"),
@@ -15,19 +15,34 @@ const BLOCKS: &[(&str, &str, &str)] = &[
     ("分隔线", "hr divider", "---\n\n◇"),
 ];
 
+fn fenced(prefix: &str) -> bool {
+    let mut fence: Option<&str> = None;
+    for line in prefix.lines().map(str::trim) {
+        if let Some(open) = fence {
+            if let Some(rest) = line.strip_prefix(open)
+                && (rest.is_empty() || open != "$$" && rest.chars().all(|c| open.starts_with(c)))
+            {
+                fence = None;
+            }
+        } else if line == "$$" {
+            fence = Some(line);
+        } else if line.starts_with("~~~") || line.starts_with("\x60\x60\x60") {
+            let n = line
+                .bytes()
+                .take_while(|b| *b == line.as_bytes()[0])
+                .count();
+            fence = Some(&line[..n]);
+        }
+    }
+    fence.is_some()
+}
 pub(super) fn options(text: &str, at: usize) -> Option<(usize, Vec<String>)> {
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let query = text[start..at].strip_prefix('/')?;
     if at != text.len() && !text[at..].starts_with(['\n', '\r']) {
         return None;
     }
-    if query.len() > 30
-        || text[..start].lines().any(|s| {
-            ["~~~", "$$", "\x60\x60\x60"]
-                .iter()
-                .any(|p| s.trim_start().starts_with(*p))
-        })
-    {
+    if query.len() > 30 || fenced(&text[..start]) {
         return None;
     }
     let q = query.to_ascii_lowercase();
@@ -40,7 +55,7 @@ pub(super) fn options(text: &str, at: usize) -> Option<(usize, Vec<String>)> {
         .collect::<Vec<_>>();
     (!items.is_empty()).then_some((start, items))
 }
-pub(super) fn snippet(label: &str, nl: &str) -> Option<(String, usize)> {
+pub(crate) fn snippet(label: &str, nl: &str) -> Option<(String, usize)> {
     let mut text = BLOCKS
         .iter()
         .find(|(name, _, _)| *name == label)?
@@ -64,5 +79,11 @@ mod tests {
         assert!(options("/etc/path", 4).is_none());
         assert!(options("~~~\n/", 5).is_none());
         assert!(options("/unknown", 8).is_none());
+        let after = "~~~rust\nlet x=1;\n~~~\n/img";
+        assert_eq!(options(after, after.len()).unwrap().1, ["图片"]);
+        assert_eq!(
+            snippet("图片", "\n"),
+            Some(("![图片]()".into(), "![图片](".len()))
+        );
     }
 }
