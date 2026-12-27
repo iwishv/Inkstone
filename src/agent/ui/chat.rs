@@ -111,7 +111,8 @@ impl Editor {
                     .text_center()
                     .text_xs()
                     .text_color(ink::muted())
-                    .child(platform::hint("⌘L 询问选区　⌘⇧I 改写选区")),
+                    .child(platform::hint("⌘L 询问选区　⌘K 行内改写"))
+                    .child("引用：@笔记.md、@{选区}、@{#标题}、@{资料/}"),
             );
             log = log.child(
                 stack()
@@ -139,6 +140,17 @@ impl Editor {
             log = log.child(bubble("你", q)).child(bubble("助手", r));
             let mut links = line().justify_end().gap_3();
             if !busy && a.change.is_none() {
+                if a.plan.is_none() && a.work.can_branch(i) {
+                    links = links.child(
+                        div()
+                            .id(("fork", i))
+                            .text_xs()
+                            .text_color(ink::accent())
+                            .cursor_pointer()
+                            .child("从此分支")
+                            .on_click(cx.listener(move |s, _, w, cx| s.fork_chat(i, w, cx))),
+                    );
+                }
                 links = links.child(
                     div()
                         .id(("retry", i))
@@ -571,6 +583,12 @@ impl Editor {
                     }))),
             )
             .when(a.scope != Scope::Agent, |d| d.child(scopes))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(ink::muted())
+                    .child("手动引用 · @笔记.md　@{资料/}　@{选区}　@{#章节名}"),
+            )
             .when(a.scope == Scope::Knowledge, |d| {
                 d.child(
                     pill("清除本地索引", false).on_click(cx.listener(|s, _, _, cx| {

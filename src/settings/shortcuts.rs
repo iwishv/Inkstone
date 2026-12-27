@@ -59,6 +59,7 @@ mod tests {
 
 #[derive(Clone, Copy)]
 enum Format {
+    Rewrite,
     Inline(&'static str),
     Line(&'static str),
 }
@@ -149,7 +150,11 @@ pub(crate) const KEYS: &[Binding] = &[
     Binding {
         id: "link",
         label: "链接",
-        default: primary!("k"),
+        default: if cfg!(target_os = "macos") {
+            "alt-cmd-k"
+        } else {
+            "ctrl-alt-k"
+        },
         op: Inline("["),
     },
     Binding {
@@ -181,6 +186,12 @@ pub(crate) const KEYS: &[Binding] = &[
         label: "任务列表",
         default: primary!("shift-9"),
         op: Line("- [ ] "),
+    },
+    Binding {
+        id: "inline-ai",
+        label: "AI 行内改写",
+        default: primary!("k"),
+        op: Format::Rewrite,
     },
 ];
 
@@ -376,10 +387,17 @@ impl Editor {
             return false;
         }
         let key = chord(k);
-        let Some(binding) = KEYS.iter().find(|b| b.key(&self.settings.values) == key) else {
+        let values = &self.settings.values;
+        // Prefer existing user bindings over a newly introduced default.
+        let Some(binding) = KEYS
+            .iter()
+            .filter(|b| b.key(values) == key)
+            .max_by_key(|b| values.shortcuts.contains_key(b.id))
+        else {
             return false;
         };
         match binding.op {
+            Format::Rewrite => self.toggle_ai(true, true, w, cx),
             Inline(mark) => self.format_selection(mark, w, cx),
             Line(mark) => {
                 let Some(r) = self.selection_range() else {

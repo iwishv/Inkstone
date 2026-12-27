@@ -65,7 +65,7 @@ impl Editor {
                     a.status = "已取消".into();
                     cx.notify();
                 })));
-            } else if a.connected {
+            } else if a.connected == Some(true) {
                 fields = fields.child(button("退出墨页中的 ChatGPT").on_click(cx.listener(
                     |s, _, _, cx| {
                         s.ai().authorize(codex::Action::Logout, cx);

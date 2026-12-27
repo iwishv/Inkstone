@@ -36,6 +36,10 @@ fn bubble(label: &str, text: &str) -> Div {
         .child(div().w_full().child(text.to_owned()))
 }
 fn delta<'a>(old: &'a str, new: &'a str) -> (&'a str, &'a str) {
+    let (a, b) = changed_ranges(old, new);
+    (&old[a], &new[b])
+}
+pub(super) fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
     use unicode_segmentation::UnicodeSegmentation;
     let head: usize = old
         .graphemes(true)
@@ -51,7 +55,7 @@ fn delta<'a>(old: &'a str, new: &'a str) -> (&'a str, &'a str) {
         .take_while(|(a, b)| a == b)
         .map(|(a, _)| a.len())
         .sum();
-    (&old[..old.len() - tail], &new[..new.len() - tail])
+    (head..head + old.len() - tail, head..head + new.len() - tail)
 }
 
 impl Editor {
@@ -147,5 +151,8 @@ mod tests {
     fn unicode_diff() {
         assert_eq!(delta("墨页🍎好", "墨页🌿好"), ("🍎", "🌿"));
         assert_eq!(delta("书", "新书"), ("", "新"));
+        let (a, b) = super::changed_ranges("同👩‍💻尾", "同👨‍💻尾");
+        assert_eq!(&"同👩‍💻尾"[a], "👩‍💻");
+        assert_eq!(&"同👨‍💻尾"[b], "👨‍💻");
     }
 }

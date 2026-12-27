@@ -15,7 +15,10 @@ impl Editor {
         if (agent || knowledge.is_some()) && self.tree.is_none() {
             return Err("请先打开笔记目录".into());
         }
-        if agent && let Some(plan) = self.title_plan(&question, cx)? {
+        if agent
+            && !question.contains('@')
+            && let Some(plan) = self.title_plan(&question, cx)?
+        {
             let a = self.ai();
             a.history
                 .push((question, "已定位当前笔记的标题，请检查预览。".into()));
@@ -50,10 +53,17 @@ impl Editor {
             Some(Target { text, range })
         };
         let context = target.as_ref().map_or("", |t| &t.text[t.range.clone()]);
-        let refs = if a.work.inline {
+        let refs = if a.work.inline || !question.contains('@') {
             String::new()
         } else {
-            work::references(self.tree.as_ref().map(|t| t.root.as_path()), &question)?
+            let doc = (question.contains("@{选区}") || question.contains("@{#"))
+                .then(|| self.snapshot(cx));
+            references::collect(
+                self.tree.as_ref().map(|t| t.root.as_path()),
+                &question,
+                doc.as_deref().unwrap_or_default(),
+                self.selection_range(),
+            )?
         };
         if question.len() + context.len() + refs.len() > 512 * 1024 {
             return Err("输入超过 512 KB，请缩小选区".into());

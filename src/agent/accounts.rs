@@ -37,7 +37,7 @@ impl Agent {
     pub(super) fn authorize(&mut self, action: Action, cx: &mut Context<Editor>) {
         self.stop();
         let id = self.serial;
-        self.connected = false;
+        self.connected = None;
         let (stop, events) = codex::authorize(action);
         self.auth = Some(stop);
         self.status = "正在连接 Codex…".into();
@@ -56,7 +56,7 @@ impl Agent {
                             }
                             AuthEvent::Done(result) => {
                                 a.auth = None;
-                                a.connected = matches!(result, Ok(true));
+                                a.connected = result.as_ref().ok().copied();
                                 if matches!(action, Action::Logout) && matches!(result, Ok(false)) {
                                     a.history.clear();
                                     a.change = None;

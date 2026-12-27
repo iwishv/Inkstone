@@ -111,6 +111,7 @@ struct Editor {
     reader: Option<std::rc::Rc<reader::Reader>>,
     prediction: prediction::Engine,
     agent: Option<agent::Agent>,
+    initial_model: agent::ModelBadge,
     settings: settings::Settings,
     updates: app::updates::Update,
     formulas: formulas::Book,

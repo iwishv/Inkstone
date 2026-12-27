@@ -1,5 +1,16 @@
 use super::*;
 
+fn marked_line(text: &str, range: Range<usize>, added: bool) -> StyledText {
+    let prefix = if added { "+ " } else { "− " };
+    let style = HighlightStyle {
+        background_color: Some(rgba(if added { 0x23975a40 } else { 0xe0525238 }).into()),
+        ..Default::default()
+    };
+    let marks = (!range.is_empty())
+        .then_some((prefix.len() + range.start..prefix.len() + range.end, style));
+    StyledText::new(format!("{prefix}{text}")).with_highlights(marks)
+}
+
 impl Editor {
     pub(crate) fn inline_review(&self, cx: &mut Context<Self>) -> Option<Div> {
         let a = self.agent.as_ref()?;
@@ -77,6 +88,7 @@ impl Editor {
             let part = a.work.pieces.get(i)?;
             let old = part.old.as_deref().unwrap_or("");
             let new = part.new.as_deref().unwrap_or("");
+            let (removed, inserted) = ui::changed_ranges(old, new);
             panel = panel
                 .child(
                     div()
@@ -88,7 +100,7 @@ impl Editor {
                                 div()
                                     .bg(rgba(0xe0525218))
                                     .text_color(ink::danger())
-                                    .child(format!("− {old}")),
+                                    .child(marked_line(old, removed, false)),
                             )
                         })
                         .when(part.new.is_some(), |d| {
@@ -96,7 +108,7 @@ impl Editor {
                                 div()
                                     .bg(rgba(0x23975a1a))
                                     .text_color(rgb(0x23975a))
-                                    .child(format!("+ {new}")),
+                                    .child(marked_line(new, inserted, true)),
                             )
                         }),
                 )

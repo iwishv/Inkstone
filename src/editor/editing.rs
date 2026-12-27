@@ -696,7 +696,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 "",
                 "escape",
                 "cmd-z",
-                "cmd-k",
+                "alt-cmd-k",
                 "",
                 "",
                 "",

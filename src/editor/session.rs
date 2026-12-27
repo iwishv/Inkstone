@@ -32,6 +32,7 @@ impl Editor {
             bib: bib::load(),
             reader: None,
             agent: None,
+            initial_model: agent::ModelBadge::load(),
             prediction: Default::default(),
             tabs: Default::default(),
             formulas: Default::default(),

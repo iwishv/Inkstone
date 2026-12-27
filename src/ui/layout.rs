@@ -584,6 +584,7 @@ impl Render for Editor {
                         .flex()
                         .items_center()
                         .gap_2()
+                        .child(self.model_badge(window, cx))
                         .child(
                             div()
                                 .flex_1()
@@ -651,7 +652,15 @@ impl Render for Editor {
                                     })),
                             )
                         })
-                        .when(!focused, |d| d.child(self.statistics(cx))),
+                        .when(!focused, |d| {
+                            d.child(
+                                div()
+                                    .max_w(window.viewport_size().width * 0.29)
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(self.statistics(cx)),
+                            )
+                        }),
                 )
             })
             .when(!focused, |d| d.children(self.toolbar(window, cx)))

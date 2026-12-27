@@ -1,11 +1,14 @@
 use super::*;
 mod config;
+mod references;
 mod request;
 mod review;
 mod vision;
 use config::{CHATGPT, Config, OPENAI_API, Profile, SERVICES};
 use std::time::Duration;
 mod accounts;
+mod badge;
+pub(crate) use badge::ModelBadge;
 pub(crate) mod batch;
 mod codex;
 mod context;
@@ -79,7 +82,7 @@ pub(super) struct Agent {
     serial: u64,
     scroll: ScrollHandle,
     auth: Option<async_channel::Sender<()>>,
-    connected: bool,
+    connected: Option<bool>,
     fetching: bool,
     balance: String,
     offers: Vec<String>,
@@ -225,7 +228,7 @@ impl Agent {
             serial: 0,
             scroll: ScrollHandle::new(),
             auth: None,
-            connected: false,
+            connected: None,
             fetching: false,
             balance: String::new(),
             offers: vec![],
@@ -296,7 +299,7 @@ impl Agent {
 
     fn save_profile(&mut self, w: &mut Window, cx: &mut Context<Editor>) -> Result<(), String> {
         if self.editing == CHATGPT {
-            if !self.connected {
+            if self.connected != Some(true) {
                 return Err("请先登录 ChatGPT".into());
             }
             return self.save_browser(w, cx);
