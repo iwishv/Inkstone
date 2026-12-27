@@ -242,6 +242,7 @@ impl Editor {
         }
         if !busy
             && a.change.is_none()
+            && a.plan.is_none()
             && let Some(proposal) = a.proposal()
         {
             use work::Proposal;
@@ -274,11 +275,7 @@ impl Editor {
                         Proposal::Write { name, content } => match s.preview_write(&name) {
                             Ok(mut p) => {
                                 p.new = content;
-                                let a = s.ai();
-                                a.work.pending = Some(p);
-                                a.work.drawer = true;
-                                a.work.query =
-                                    Some(cx.new(|cx| InputState::new(w, cx).default_value(name)));
+                                s.ai().review_write(p);
                             }
                             Err(e) => s.ai().status = e,
                         },

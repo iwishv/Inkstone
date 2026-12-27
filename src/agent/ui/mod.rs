@@ -83,7 +83,6 @@ impl Editor {
                             a.work.drawer = !tools;
                             a.work.history_input = None;
                             a.menu = None;
-                            a.work.pending = None;
                             if a.work.query.is_none() {
                                 a.work.query = Some(cx.new(|cx| {
                                     InputState::new(w, cx).placeholder("名称、搜索词或目标文件.md")

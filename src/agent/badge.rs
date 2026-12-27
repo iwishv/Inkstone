@@ -105,8 +105,7 @@ impl Editor {
             self.toggle_ai(false, false, w, cx);
         }
         let Some(a) = self.agent.as_mut() else { return };
-        if a.running.is_some() || a.change.is_some() || a.plan.is_some() || a.work.pending.is_some()
-        {
+        if a.running.is_some() || a.change.is_some() || a.plan.is_some() {
             return;
         }
         if !a.setup {

@@ -93,7 +93,6 @@ pub(super) struct Work {
     filter: String,
     history_rows: std::cell::OnceCell<Vec<usize>>,
     results: Vec<String>,
-    pub pending: Option<Pending>,
     pub inline: bool,
     pub pieces: Vec<super::diff::Piece>,
     pub part: usize,
@@ -123,7 +122,6 @@ impl Work {
 
     pub(super) fn toggle_history(&mut self, w: &mut Window, cx: &mut Context<Editor>) {
         self.drawer = !(self.drawer && self.history_input.is_some());
-        self.pending = None;
         self.filter.clear();
         self.history_rows.take();
         self.history_input = self.drawer.then(|| {
@@ -171,7 +169,6 @@ impl Work {
     pub fn reset(&mut self) {
         self.active = None;
         self.drawer = false;
-        self.pending = None;
         self.results.clear();
         self.query = None;
         self.history_input = None;
@@ -220,6 +217,9 @@ pub(crate) fn resolve(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 pub(crate) fn read(path: &Path) -> Result<String, String> {
+    read_bounded(path, 524288)
+}
+pub(super) fn read_bounded(path: &Path, limit: usize) -> Result<String, String> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -234,10 +234,10 @@ pub(crate) fn read(path: &Path) -> Result<String, String> {
         return Err("只能读取普通文件".into());
     }
     let mut text = String::new();
-    f.take(524289)
+    f.take(limit as u64 + 1)
         .read_to_string(&mut text)
         .map_err(|_| "笔记不是 UTF-8 文本")?;
-    if text.len() > 524288 {
+    if text.len() > limit {
         return Err("单个笔记超过 512 KB".into());
     }
     Ok(text)
@@ -377,48 +377,7 @@ impl Editor {
         let a = self.agent.as_ref().unwrap();
         let work = &a.work;
         let mut list = div().w_full().flex().flex_col().gap_2().text_sm();
-        if let Some(p) = &work.pending {
-            list = list
-                .child(format!("确认写入：{}", p.name))
-                .child(
-                    div()
-                        .text_color(ink::danger())
-                        .child(p.old.clone().unwrap_or("新建文件".into())),
-                )
-                .child(div().text_color(ink::accent()).child(p.new.clone()))
-                .child(button("取消写入").on_click(cx.listener(|s, _, _, cx| {
-                    s.ai().work.pending = None;
-                    cx.notify();
-                })))
-                .child(button("确认写入").bg(ink::active()).on_click(cx.listener(
-                    |s, _, _, cx| {
-                        let Some(p) = s.ai().work.pending.take() else {
-                            return;
-                        };
-                        let valid = s.tree.as_ref().is_some_and(|t| t.root == p.root)
-                            && !s.tabs.contains(&p.root.join(&p.name))
-                            && s.path.as_ref() != Some(&p.root.join(&p.name));
-                        s.ai().status = if !valid {
-                            "目录或标签已变化，已取消".into()
-                        } else {
-                            match p.commit() {
-                                Ok(()) => {
-                                    if let Some(t) = &mut s.tree {
-                                        let _ = t.refresh();
-                                    }
-                                    s.ai().journal.record(journal::Action::Files(batch::Batch {
-                                        root: p.root.clone(),
-                                        files: vec![p],
-                                    }));
-                                    "已写入笔记".into()
-                                }
-                                Err(e) => e,
-                            }
-                        };
-                        cx.notify();
-                    },
-                )));
-        } else if work.history_input.is_none() {
+        if work.history_input.is_none() {
             let query = work.query.as_ref().unwrap();
             list = list
                 .child("笔记工具 · 搜索后点文件引用")
@@ -462,7 +421,7 @@ impl Editor {
                                 .value()
                                 .to_string();
                             match s.preview_write(name.trim()) {
-                                Ok(p) => s.ai().work.pending = Some(p),
+                                Ok(p) => s.ai().review_write(p),
                                 Err(e) => s.ai().status = e,
                             }
                             cx.notify();

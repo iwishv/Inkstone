@@ -34,6 +34,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&a).unwrap(), "改后\r\n结尾");
         assert_eq!(fs::read_to_string(&b).unwrap(), "新增");
         fs::write(&b, "手改").unwrap();
+        // Simulate a save between batch preflight and removing the new file.
+        let created = batch.files.iter().find(|f| f.name == "b.txt").unwrap();
+        assert!(super::write(created, true).is_err());
+        assert_eq!(fs::read_to_string(&b).unwrap(), "手改");
         assert!(batch.apply(true, |_, _, _| true).is_err());
         assert_eq!(fs::read_to_string(&a).unwrap(), "改后\r\n结尾");
         assert_eq!(fs::read_to_string(&b).unwrap(), "手改");
@@ -224,10 +228,24 @@ fn write(f: &work::Pending, undo: bool) -> Result<(), String> {
     if let Some(old) = &f.old {
         crate::versions::save(&path, old, Some(&f.new)).map_err(|_| "无法还原原文".into())
     } else {
-        if work::read(&path)? != f.new {
-            return Err("新文件已变更".into());
+        // Verify the actual entry removed, never unlink a replacement at the original path.
+        let dir = tempfile::Builder::new()
+            .prefix(".inkstone-undo-")
+            .tempdir_in(path.parent().ok_or("无效文件路径")?)
+            .map_err(|_| "无法暂存文件")?;
+        let staged = dir.path().join("pending");
+        fs::rename(&path, &staged).map_err(|_| "无法撤销新文件")?;
+        if work::read(&staged).is_ok_and(|s| s == f.new) && matches!(path.try_exists(), Ok(false)) {
+            return Ok(());
         }
-        fs::remove_file(path).map_err(|_| "无法撤销新文件".into())
+        if fs::hard_link(&staged, &path).is_err() {
+            let folder = dir.keep();
+            return Err(format!(
+                "文件冲突，原内容已保留在 {}",
+                folder.join("pending").display()
+            ));
+        }
+        Err("新文件已变更，已取消撤销".into())
     }
 }
 
@@ -272,6 +290,23 @@ impl Batch {
 }
 
 impl Agent {
+    pub(super) fn review_write(&mut self, p: work::Pending) {
+        if self.plan.is_some() || self.change.is_some() || self.running.is_some() {
+            self.status = "请先处理当前请求".into();
+            return;
+        }
+        if p.new.trim().is_empty() || p.new.len() > 524288 || p.new.contains('\0') {
+            self.status = "仅支持非空且不超过 512 KB 的文本".into();
+            return;
+        }
+        self.work.drawer = false;
+        self.review_plan(Some(Batch {
+            root: p.root.clone(),
+            files: vec![p],
+        }));
+        self.status = "请检查并确认文件修改".into();
+    }
+
     pub(super) fn review_plan(&mut self, plan: Option<Batch>) {
         self.selected.clear();
         self.reviews = plan

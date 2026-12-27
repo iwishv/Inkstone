@@ -26,7 +26,11 @@ pub(super) fn compose(pieces: &[Piece]) -> String {
 pub(super) fn align(old: &str, new: &str) -> Vec<Piece> {
     let a = old.replace("\r\n", "\n");
     let b = new.replace("\r\n", "\n");
-    let left: Vec<_> = a.split("\n\n").collect();
+    let left: Vec<_> = if a.is_empty() {
+        vec![]
+    } else {
+        a.split("\n\n").collect()
+    };
     let right: Vec<_> = b.split("\n\n").collect();
     let (n, m) = (left.len(), right.len());
     let mut anchors = vec![];
@@ -96,6 +100,12 @@ pub(super) fn align(old: &str, new: &str) -> Vec<Piece> {
 #[cfg(test)]
 mod tests {
     use super::{align, compose};
+    #[test]
+    fn reject_first_new_paragraph() {
+        let mut p = align("", "首段\n\n末段");
+        p[0].keep = true;
+        assert_eq!(compose(&p), "末段");
+    }
     #[test]
     fn partial_insert_remove() {
         let old = "甲\n\n删除\n\n乙\n\n末";

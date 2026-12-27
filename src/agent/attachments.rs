@@ -101,24 +101,38 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let a = self.ai();
-        if a.running.is_some() || a.change.is_some() || a.plan.is_some() {
-            return;
-        }
-        if paths.paths().len() + a.attachments.len() > 5 {
+        if a.loading_files.is_some()
+            || a.running.is_some()
+            || a.change.is_some()
+            || a.plan.is_some()
+        {
+            a.status = "请等待当前操作完成后再添加附件".into();
+        } else if paths.paths().len() + a.attachments.len() > 5 {
             a.status = "最多添加 5 个附件".into();
         } else {
-            match paths
-                .paths()
-                .iter()
-                .map(|p| Attachment::load(p))
-                .collect::<Result<Vec<_>, _>>()
-            {
-                Ok(files) => {
-                    a.attachments.extend(files);
-                    a.status = "附件仅随下次发送，图片需视觉模型".into();
-                }
-                Err(msg) => a.status = msg,
-            }
+            let paths = paths.paths().to_vec();
+            a.status = "正在读取附件…".into();
+            let task = cx.background_executor().spawn(async move {
+                paths
+                    .iter()
+                    .map(|p| Attachment::load(p))
+                    .collect::<Result<Vec<_>, _>>()
+            });
+            a.loading_files = Some(cx.spawn(async move |editor, cx| {
+                let result = task.await;
+                let _ = editor.update(cx, |s, cx| {
+                    let a = s.ai();
+                    a.loading_files = None;
+                    match result {
+                        Ok(files) => {
+                            a.attachments.extend(files);
+                            a.status = "附件仅随下次发送，图片需视觉模型".into();
+                        }
+                        Err(msg) => a.status = msg,
+                    }
+                    cx.notify();
+                });
+            }));
         }
         cx.stop_propagation();
         cx.notify();

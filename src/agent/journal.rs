@@ -83,7 +83,7 @@ impl Editor {
                 } else if self.live.as_ref().is_some_and(|l| l.marked.is_some())
                     || self.snapshot(cx) != *after
                     || path.as_ref().is_some_and(|p| {
-                        std::fs::read_to_string(p).as_ref().ok() != Some(&self.saved)
+                        work::read_bounded(p, self.saved.len()).as_ref().ok() != Some(&self.saved)
                     })
                 {
                     Err("内容已变更，未覆盖手动修改".to_string())

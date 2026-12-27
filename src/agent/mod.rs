@@ -66,6 +66,7 @@ pub(super) struct Agent {
     plan: Option<batch::Batch>,
     journal: journal::Journal,
     attachments: Vec<attachments::Attachment>,
+    loading_files: Option<Task<()>>,
     usage: usage::Usage,
     reviews: Vec<Vec<diff::Piece>>,
     menu: Option<ChatMenu>,
@@ -216,6 +217,7 @@ impl Agent {
             plan: None,
             journal: Default::default(),
             attachments: vec![],
+            loading_files: None,
             usage: Default::default(),
             reviews: vec![],
             menu: None,
@@ -257,6 +259,7 @@ impl Agent {
         }
     }
     fn stop(&mut self) {
+        self.loading_files = None;
         self.catalog = None;
         self.auth = None;
         self.fetching = false;

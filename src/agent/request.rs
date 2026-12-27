@@ -3,6 +3,9 @@ use super::*;
 impl Editor {
     pub(super) fn send_ai(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let a = self.agent.as_ref().unwrap();
+        if a.loading_files.is_some() {
+            return Err("附件读取中，请稍后发送".into());
+        }
         if a.running.is_some() || a.change.is_some() || a.plan.is_some() || a.setup {
             return Ok(());
         }
