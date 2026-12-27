@@ -280,6 +280,11 @@ impl Render for Editor {
                         )
                         .child(Scrollbar::vertical(&self.sheet).id("secondary-scroll")),
                 )
+                .children(self.toolbar(window, cx))
+                .when(self.nav.mode.is_some(), |d| {
+                    d.child(self.nav_view(window, cx))
+                })
+                .children(self.picture_preview(cx))
                 .into_any_element();
         }
         let paragraph_focus = prefs.paragraph_focus;
@@ -687,6 +692,7 @@ impl Render for Editor {
             .when(self.nav.mode.is_some(), |d| {
                 d.child(self.nav_view(window, cx))
             })
+            .children(self.picture_preview(cx))
             .when_some(self.moving_panel(), |d, vertical| {
                 d.child(
                     div()

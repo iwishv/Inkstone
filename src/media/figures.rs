@@ -121,7 +121,7 @@ impl Editor {
                 *last = std::time::Instant::now();
                 if meta.is_some() {
                     return self.picture(
-                        img(image.clone()).object_fit(ObjectFit::Contain),
+                        Self::zoomable(image.clone().into(), cx),
                         meta,
                         base,
                         source,
@@ -137,7 +137,7 @@ impl Editor {
                     }
                 });
                 return row.child(
-                    img(image.clone())
+                    Self::zoomable(image.clone().into(), cx)
                         .max_w_full()
                         .max_h(px(560.))
                         .object_fit(ObjectFit::Contain),

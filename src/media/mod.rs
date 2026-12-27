@@ -10,6 +10,7 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Media {
+    preview: Option<(ImageSource, FocusHandle)>,
     figures: Rc<figures::Figures>,
     pub centers: Vec<Pixels>,
     pub pending: Option<Import>,
@@ -158,6 +159,80 @@ fn image_sources() {
 }
 
 impl Editor {
+    fn enlarge(&mut self, source: ImageSource, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pending
+            || self.media.resize.is_some()
+            || self.live.as_ref().is_some_and(|l| l.marked.is_some())
+        {
+            return;
+        }
+        let focus = cx.focus_handle();
+        w.focus(&focus);
+        self.media.preview = Some((source, focus));
+        cx.notify();
+    }
+    fn dismiss_picture(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.media.preview = None;
+        w.focus(&self.focus);
+        cx.notify();
+    }
+    fn zoomable(source: ImageSource, cx: &mut Context<Self>) -> Img {
+        img(source.clone())
+            .object_fit(ObjectFit::Contain)
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, _, w, cx| {
+                    cx.stop_propagation();
+                    s.enlarge(source.clone(), w, cx);
+                }),
+            )
+    }
+    pub(crate) fn picture_preview(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (source, focus) = self.media.preview.as_ref()?;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(rgba(0x071311e8))
+                .p_8()
+                .track_focus(focus)
+                .on_action(cx.listener(|s, _: &Finish, w, cx| {
+                    cx.stop_propagation();
+                    s.dismiss_picture(w, cx);
+                }))
+                .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    if e.keystroke.key == "escape" {
+                        s.dismiss_picture(w, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _, w, cx| {
+                        cx.stop_propagation();
+                        s.dismiss_picture(w, cx);
+                    }),
+                )
+                .child(
+                    img(source.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .right_4()
+                        .top_2()
+                        .text_sm()
+                        .text_color(rgb(0xffffff))
+                        .cursor_pointer()
+                        .child("关闭  Esc ×"),
+                ),
+        )
+    }
     pub(crate) fn image_group(&self, b: &Block, base: usize, cx: &mut Context<Self>) -> Div {
         let paired = b.centered && b.images.len() == 2 && b.sizes.iter().all(Option::is_none);
         let mut figures = div()
@@ -171,8 +246,7 @@ impl Editor {
             } else if let Some(path) = image_path(self.path.as_deref(), url) {
                 let label = format!("图片无法加载：{}", path.display());
                 self.picture(
-                    img(path)
-                        .object_fit(ObjectFit::Contain)
+                    Self::zoomable(path.into(), cx)
                         .with_fallback(move || div().child(label.clone()).into_any_element()),
                     meta,
                     base,
@@ -461,7 +535,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..5 {
+            for i in 0..8 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(420))
                     .await;
@@ -471,6 +545,9 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     }
                     if i == 4 {
                         w.dispatch_keystroke(Keystroke::parse("cmd-shift-z").unwrap(), cx);
+                    }
+                    if i == 7 {
+                        w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
                     }
                     editor.update(cx, |s, cx| {
                         let text = s.snapshot(cx);
@@ -504,6 +581,28 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                     image_path(Some(&note), &blocks(&text)[0].images[0])
                                         .unwrap()
                                         .is_file()
+                                );
+                            }
+                            5 => {
+                                let p =
+                                    image_path(Some(&note), &blocks(&text)[0].images[0]).unwrap();
+                                s.enlarge(p.into(), w, cx);
+                            }
+                            6 => assert!(s.media.preview.is_some()),
+                            7 => {
+                                assert!(s.media.preview.is_none());
+                                assert!(text.starts_with("![](assets/"));
+                                assert_eq!(
+                                    fs::read(
+                                        image_path(Some(&note), &blocks(&text)[0].images[0])
+                                            .unwrap()
+                                    )
+                                    .unwrap(),
+                                    fs::read(
+                                        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                                            .join("assets/icons/Inkstone.png")
+                                    )
+                                    .unwrap()
                                 );
                             }
                             _ => assert!(text.is_empty()),
