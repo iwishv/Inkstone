@@ -399,28 +399,12 @@ impl Editor {
                         )));
                     }
                     d.child(nav.child(format!("第 {} / {} 个文件", a.review_file + 1, count)))
-                        .child(
-                            pill(
-                                if a.selected.len() == plan.files.len() {
-                                    "清空选择"
-                                } else {
-                                    "全选"
-                                },
-                                false,
-                            )
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                let a = s.ai();
-                                if let Some(b) = &a.plan {
-                                    if a.selected.len() == b.files.len() {
-                                        a.selected.clear();
-                                    } else {
-                                        a.selected =
-                                            b.files.iter().map(|f| f.name.clone()).collect();
-                                    }
-                                }
+                        .when(!a.selected.is_empty(), |d| {
+                            d.child(pill("清空选择", false).on_click(cx.listener(|s, _, _, cx| {
+                                s.ai().selected.clear();
                                 cx.notify();
-                            })),
-                        )
+                            })))
+                        })
                 })
                 .child(
                     line()

@@ -431,9 +431,9 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     assert_eq!(s.snapshot(cx), "原句");
                     assert!(s.ai().change.is_some());
                     s.buffer_id = original;
-                    s.restore_doc("用户刚改过".into(), 0, w, cx);
+                    s.restore_doc("用户刚改过 e\u{301} 🌱\n\n第二段".into(), 0, w, cx);
                     s.decide(true, w, cx);
-                    assert_eq!(s.snapshot(cx), "用户刚改过");
+                    assert_eq!(s.snapshot(cx), "用户刚改过 e\u{301} 🌱\n\n第二段");
                     assert!(s.ai().change.is_some());
                     eprintln!("Inline draft, cancel and conflict protection passed");
                     s.ai().change = None;
