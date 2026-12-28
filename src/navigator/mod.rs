@@ -331,7 +331,12 @@ impl Navigator {
         if self.mode == Some(Mode::Graph) {
             self.graph.filter(&mut ranked);
         }
-        self.shown = ranked.into_iter().take(100).map(|(_, i)| i).collect();
+        let limit = if matches!(self.mode, Some(Mode::Images | Mode::Timeline)) {
+            256
+        } else {
+            100
+        };
+        self.shown = ranked.into_iter().take(limit).map(|(_, i)| i).collect();
         self.selected = 0;
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
@@ -429,15 +434,16 @@ impl Editor {
                         let n = &mut s.nav;
                         n.items = pictures
                             .iter()
-                            .map(|p| Choice {
-                                caption: p.url.clone(),
+                            .enumerate()
+                            .map(|(i, p)| Choice {
+                                caption: format!("#{} · {}", i + 1, p.url),
                                 detail: p.detail.clone(),
                                 path: None,
                                 insert: None,
                             })
                             .collect();
                         n.status = format!(
-                            "共 {} 处 · 点击定位 · 压缩生成新附件，原图保留",
+                            "共 {} 处 · 显示前 256 项，可搜 #序号 · 原图保留",
                             pictures.len()
                         );
                         n.pictures = pictures;
