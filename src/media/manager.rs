@@ -41,7 +41,8 @@ pub(crate) fn scan(doc: &str, note: Option<&Path>) -> Vec<Entry> {
             path,
         });
     };
-    for (event, r) in Parser::new(doc).into_offset_iter() {
+    let opts = pulldown_cmark::Options::ENABLE_MATH | pulldown_cmark::Options::ENABLE_TABLES;
+    for (event, r) in Parser::new_ext(doc, opts).into_offset_iter() {
         match event {
             Event::Start(Tag::Image {
                 dest_url,
@@ -160,6 +161,7 @@ mod tests {
         let original = fs::read(&src).unwrap();
         let doc = "![photo.png](photo.png)\n\n![](missing.png)\n\n![](https://example.org/a.jpg)\n\n`![](not.png)`";
         let found = scan(doc, Some(&note));
+        assert!(scan("$![](photo.png)$\n\n$$![](photo.png)$$", Some(&note)).is_empty());
         assert_eq!(found.len(), 3);
         assert_eq!(&doc[found[0].target.clone().unwrap()], "photo.png");
         assert!(found[0].target.clone().unwrap().start > 10);
@@ -169,5 +171,22 @@ mod tests {
         assert_eq!(image::image_dimensions(file.path()).unwrap(), (1600, 640));
         assert_eq!(fs::read(&src).unwrap(), original);
         assert!(!note.exists());
+        let (_, copy) = file.keep().unwrap();
+        let mut updated = doc.to_owned();
+        updated.replace_range(
+            found[0].target.clone().unwrap(),
+            &format!("assets/{}", workspace::label(&copy)),
+        );
+        let mut edits = crate::history::History::default();
+        edits.observe(doc, &updated);
+        fs::write(&note, &updated).unwrap();
+        let reopened = fs::read_to_string(&note).unwrap();
+        assert_eq!(scan(&reopened, Some(&note))[0].path.as_ref(), Some(&copy));
+        assert!(compress(&note, &tmp.path().join("missing.png")).is_err());
+        assert_eq!(fs::read_to_string(&note).unwrap(), reopened);
+        let (restored, _) = edits.step(false, &reopened).unwrap();
+        assert_eq!(restored, doc);
+        assert_eq!(edits.step(true, &restored).unwrap().0, updated);
+        assert_eq!(fs::read(src).unwrap(), original);
     }
 }
