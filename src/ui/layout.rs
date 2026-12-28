@@ -477,6 +477,12 @@ impl Render for Editor {
             .on_action(cx.listener(Self::toggle))
             .on_action(cx.listener(|s, _: &Find, w, cx| s.show_search(false, w, cx)))
             .on_action(cx.listener(|s, _: &FindFolder, w, cx| s.show_library(false, w, cx)))
+            .on_action(cx.listener(|s, _: &EditTimeline, w, cx| {
+                s.navigate(navigator::Mode::Timeline, None, w, cx)
+            }))
+            .on_action(cx.listener(|s, _: &PictureList, w, cx| {
+                s.navigate(navigator::Mode::Images, None, w, cx)
+            }))
             .on_action(cx.listener(|s, _: &Versions, w, cx| s.show_library(true, w, cx)))
             .on_action(cx.listener(|s, _: &Replace, w, cx| s.show_search(true, w, cx)))
             .on_action(cx.listener(|s, _: &FindNext, _, cx| s.step_match(false, cx)))

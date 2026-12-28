@@ -8,6 +8,12 @@ type Command = (
     fn() -> Box<dyn gpui::Action>,
 );
 const COMMANDS: &[Command] = &[
+    ("撤销与重做", "undo redo timeline", "", || {
+        Box::new(EditTimeline)
+    }),
+    ("图片管理", "images compress broken", "", || {
+        Box::new(PictureList)
+    }),
     ("沉浸写作", "immersive focus", "", || {
         Box::new(Immersive)
     }),

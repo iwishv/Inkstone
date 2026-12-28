@@ -1,6 +1,7 @@
 use super::*;
 mod crop;
 pub(super) mod figures;
+pub(crate) mod manager;
 use std::{
     cell::Cell,
     fs,

@@ -132,6 +132,7 @@ pub(crate) fn menus(cx: &mut App) {
                 MenuItem::action(crate::locale::tr("导出 Word…"), ExportWord),
                 MenuItem::action(crate::locale::tr("导出 LaTeX…"), ExportTex),
                 MenuItem::action(crate::locale::tr("版本历史"), Versions),
+                MenuItem::action(crate::locale::tr("图片管理"), PictureList),
                 MenuItem::separator(),
                 MenuItem::action(crate::locale::tr("上一标签"), PrevTab),
                 MenuItem::action(crate::locale::tr("下一标签"), NextTab),
@@ -177,6 +178,7 @@ pub(crate) fn menus(cx: &mut App) {
             name: crate::locale::tr("编辑").into(),
             items: vec![
                 MenuItem::action(crate::locale::tr("命令面板…"), Commands),
+                MenuItem::action(crate::locale::tr("撤销与重做"), EditTimeline),
                 MenuItem::action(crate::locale::tr("查找"), Find),
                 MenuItem::action(crate::locale::tr("目录搜索与替换"), FindFolder),
                 MenuItem::action(crate::locale::tr("快速打开"), QuickOpen),

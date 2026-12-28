@@ -205,6 +205,8 @@ use std::{collections::HashMap, fs, path::Path};
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode {
     Commands,
+    Timeline,
+    Images,
     Graph,
     Tags,
     Templates,
@@ -226,6 +228,8 @@ struct Choice {
     insert: Option<String>,
 }
 pub(super) struct Navigator {
+    pictures: Vec<media::manager::Entry>,
+    buffer: tabs::split::Buffer,
     graph: graph::Graph,
     tags: tags::Catalog,
     pub mode: Option<Mode>,
@@ -295,6 +299,8 @@ impl Navigator {
             selected: 0,
             task: None,
             status: String::new(),
+            pictures: vec![],
+            buffer: Default::default(),
             origin: None,
             root: None,
             range: 0..0,
@@ -382,6 +388,66 @@ impl Editor {
         });
         self.nav.selected = 0;
         cx.notify();
+        if matches!(mode, Mode::Images | Mode::Timeline) {
+            if self.raw || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+                self.nav.status = "请先返回即时编辑并完成输入".into();
+                return;
+            }
+            self.nav.buffer = self.buffer_id.clone();
+            self.nav.source = self.snapshot(cx);
+            if mode == Mode::Timeline {
+                for forward in [false, true] {
+                    for (i, label) in self.history.entries(forward).into_iter().enumerate() {
+                        let caption = format!(
+                            "{} {} 步 · {label}",
+                            if forward { "重做" } else { "撤销" },
+                            i + 1
+                        );
+                        self.nav.items.push(Choice {
+                            caption,
+                            detail: String::new(),
+                            path: None,
+                            insert: Some(if forward { "redo" } else { "undo" }.into()),
+                        });
+                    }
+                }
+                self.nav.status = "仅当前标签 · 选择一行执行对应步数，不删除图片附件".into();
+                self.nav.filter(cx);
+            } else {
+                self.nav.status = "正在检查本地图片…".into();
+                let doc = self.nav.source.clone();
+                let note = self.path.clone();
+                let job = cx
+                    .background_executor()
+                    .spawn(async move { media::manager::scan(&doc, note.as_deref()) });
+                self.nav.task = Some(cx.spawn(async move |editor, cx| {
+                    let pictures = job.await;
+                    let _ = editor.update(cx, |s, cx| {
+                        if s.nav.mode != Some(Mode::Images) {
+                            return;
+                        }
+                        let n = &mut s.nav;
+                        n.items = pictures
+                            .iter()
+                            .map(|p| Choice {
+                                caption: p.url.clone(),
+                                detail: p.detail.clone(),
+                                path: None,
+                                insert: None,
+                            })
+                            .collect();
+                        n.status = format!(
+                            "共 {} 处 · 点击定位 · 压缩生成新附件，原图保留",
+                            pictures.len()
+                        );
+                        n.pictures = pictures;
+                        n.filter(cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            return;
+        }
         if mode == Mode::Commands {
             self.nav.items = commands::items(&self.settings.values);
             self.nav.filter(cx);
@@ -564,8 +630,17 @@ impl Editor {
         self.nav.items.clear();
         self.nav.shown.clear();
         self.nav.source.clear();
+        self.nav.pictures.clear();
         w.focus(&self.focus);
         cx.notify();
+    }
+    fn current_snapshot(&self, cx: &App) -> bool {
+        !self.pending
+            && !self.raw
+            && self.nav.buffer.same(&self.buffer_id)
+            && self.nav.origin == self.path
+            && self.live.as_ref().is_none_or(|l| l.marked.is_none())
+            && self.snapshot(cx) == self.nav.source
     }
     fn choose_nav(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         let Some(mode) = self.nav.mode else { return };
@@ -588,6 +663,35 @@ impl Editor {
         let same = self.nav.root.as_ref() == self.tree.as_ref().map(|t| &t.root);
         if !same || self.path != self.nav.origin {
             self.close_nav(w, cx);
+            return;
+        }
+        if matches!(mode, Mode::Timeline | Mode::Images) {
+            let id = self.nav.shown[index];
+            if !self.current_snapshot(cx) {
+                self.close_nav(w, cx);
+                self.message = "正文已变化，请重新打开".into();
+                return;
+            }
+            if mode == Mode::Timeline {
+                let forward = item.insert.as_deref() == Some("redo");
+                let count = self.nav.items[..=id]
+                    .iter()
+                    .filter(|v| v.insert == item.insert)
+                    .count();
+                self.close_nav(w, cx);
+                self.travel_edits(forward, count, w, cx);
+            } else {
+                let pos = self.nav.pictures[id].offset;
+                self.close_nav(w, cx);
+                self.finish(cx);
+                self.tools.jump = Some(
+                    self.blocks
+                        .partition_point(|b| b.source.start <= pos)
+                        .saturating_sub(1),
+                );
+                self.follow = false;
+                cx.notify();
+            }
             return;
         }
         if mode == Mode::Templates {
@@ -748,6 +852,8 @@ impl Editor {
             Mode::Templates => "从模板新建",
             Mode::Language => "代码块语言",
             Mode::Commands => "命令面板",
+            Mode::Images => "图片管理",
+            Mode::Timeline => "撤销与重做",
             Mode::Open => "快速打开",
             Mode::Cite => "插入文献引用",
             Mode::Equation => "插入公式引用",
@@ -792,6 +898,30 @@ impl Editor {
                                 ink::muted()
                             })
                             .child(c.detail.clone()),
+                    )
+                    .when(
+                        n.mode == Some(Mode::Images)
+                            && n.pictures[*id].target.is_some()
+                            && self.path.is_some(),
+                        |d| {
+                            let id = *id;
+                            d.child(
+                                button("压缩副本")
+                                    .id(("compress", id))
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        cx.stop_propagation();
+                                        if !s.current_snapshot(cx) {
+                                            s.close_nav(w, cx);
+                                            s.message = "正文已变化，请重新打开".into();
+                                            return;
+                                        }
+                                        if let Some(entry) = s.nav.pictures.get(id).cloned() {
+                                            s.close_nav(w, cx);
+                                            s.shrink_copy(entry, w, cx);
+                                        }
+                                    })),
+                            )
+                        },
                     )
                     .on_click(cx.listener(move |s, _, w, cx| s.choose_nav(i, w, cx))),
             );

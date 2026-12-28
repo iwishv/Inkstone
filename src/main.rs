@@ -82,6 +82,8 @@ actions!(
         NoteTags,
         NoteTemplates,
         Versions,
+        EditTimeline,
+        PictureList,
         Replace,
         FindNext,
         FindPrev,
