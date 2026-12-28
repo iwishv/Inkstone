@@ -84,6 +84,9 @@ jobs:
         run: cargo +stable build --locked
       - name: Test native application
         run: cargo +stable test --locked
+      - name: Record long-document regression timings
+        if: runner.os == 'Linux'
+        run: cargo +stable test --locked long_document_benchmark -- --ignored --nocapture
       - name: PDFium for annotation tests
         uses: actions/setup-python@v5
         with:

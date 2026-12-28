@@ -9,6 +9,16 @@ prepare-tex:
 test-tex:
 	cargo test --locked offline_math -- --ignored --nocapture
 
+.PHONY: test-editor
+test-editor:
+	cargo test --locked performance_
+	cargo test --locked randomized_edit_history_and_incremental_parse
+	cargo test --locked long_document_benchmark -- --ignored --nocapture
+	cargo build --locked --features layout-test
+	MOYINK_VIEWPORT_TEST=1 target/debug/moyink
+	MOYINK_BOTTOM_TEST=1 target/debug/moyink
+	MOYINK_FORMULA_TEST=1 target/debug/moyink
+
 target/Moyink.icns: assets/icons/Moyink.png
 	mkdir -p target/Moyink.iconset
 	sips -z 16 16 $< --out target/Moyink.iconset/icon_16x16.png
