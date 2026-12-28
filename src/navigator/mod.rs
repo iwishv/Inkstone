@@ -22,6 +22,30 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(400))
                     .await;
+                if i == 27 {
+                    // First-time Unicode tag indexing runs on the background executor.
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+                    while cx
+                        .update(|_, cx| {
+                            let nav = &editor.read(cx).nav;
+                            assert!(
+                                nav.mode == Some(Mode::Tags),
+                                "tag view closed: {}",
+                                nav.status
+                            );
+                            nav.status == "正在读取目录…"
+                        })
+                        .unwrap()
+                    {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "tag indexing timed out"
+                        );
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(100))
+                            .await;
+                    }
+                }
                 cx.update(|w, cx| {
                     if let Some(key) = match i {
                         0 => Some("cmd-p"),
@@ -103,6 +127,7 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 s.navigate(Mode::Tags, None, w, cx);
                             }
                             27 => {
+                                assert_eq!(s.nav.shown.len(), 1, "{}", s.nav.status);
                                 s.choose_nav(0, w, cx);
                                 s.choose_nav(0, w, cx);
                                 assert_eq!(s.path.as_ref(), Some(&base.join("丙.md")));
