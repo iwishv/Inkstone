@@ -60,48 +60,64 @@ pub(super) fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize
 }
 
 impl Editor {
+    #[cfg(feature = "layout-test")]
+    pub(crate) fn check_preferences_draft(
+        &mut self,
+        step: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match step {
+            25 => {
+                let a = self.agent.get_or_insert_with(|| Agent::new(w, cx));
+                a.setup = false;
+                a.open = true;
+                a.configure(NEXUS, w, cx);
+                assert!(!a.setup);
+                a.key
+                    .update(cx, |v, cx| v.set_value("temporary-test-value", w, cx));
+            }
+            26 => {
+                self.toggle_ai(false, false, w, cx);
+                assert!(!self.ai_open());
+                assert_eq!(
+                    self.ai().key.read(cx).value().to_string(),
+                    "temporary-test-value"
+                );
+            }
+            _ => assert!(self.ai().key.read(cx).value().is_empty()),
+        }
+    }
     pub(crate) fn begin_model_preferences(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let a = self.agent.get_or_insert_with(|| Agent::new(w, cx));
-        if a.running.is_none()
-            && a.change.is_none()
-            && a.plan.is_none()
-            && !a.work.inline
-            && a.loading_files.is_none()
-        {
-            if !a.setup {
+        if a.can_configure() {
+            if !a.configuring {
                 a.configure(a.config.provider, w, cx);
             }
             a.menu = None;
         }
     }
     pub(crate) fn leave_model_preferences(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(a) = self
-            .agent
-            .as_mut()
-            .filter(|a| a.setup && a.running.is_none())
-        {
-            a.stop();
+        if let Some(a) = self.agent.as_mut().filter(|a| a.configuring) {
+            a.configuring = false;
             a.key.update(cx, |v, cx| v.set_value("", w, cx));
-            a.setup = a.config.profile().models.is_empty();
-            a.status.clear();
+            if a.can_configure() {
+                a.stop();
+                a.status.clear();
+            }
         }
     }
     pub(crate) fn model_preferences(&self, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();
-        if a.setup {
+        if !a.can_configure() {
+            return div().child("请先完成当前 AI 请求或处理待确认的修改。");
+        }
+        if a.configuring {
             return stack()
                 .flex_1()
                 .min_h_0()
                 .child(self.ai_setup(cx))
                 .child(a.status.clone());
-        }
-        if a.running.is_some()
-            || a.change.is_some()
-            || a.plan.is_some()
-            || a.work.inline
-            || a.loading_files.is_some()
-        {
-            return div().child("请先完成当前 AI 请求或处理待确认的修改。");
         }
         div().child(
             button("配置模型与账号").on_click(cx.listener(|s, _, w, cx| {
@@ -151,9 +167,6 @@ impl Editor {
                     .child(action("新对话", false).on_click(cx.listener(|s, _, w, cx| {
                         s.ai().new_chat(w, cx);
                         cx.notify();
-                    })))
-                    .child(action("配置", false).on_click(cx.listener(|s, _, w, cx| {
-                        s.open_model_settings(w, cx);
                     })))
                 },
             )

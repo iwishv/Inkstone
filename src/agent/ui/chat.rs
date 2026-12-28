@@ -179,7 +179,9 @@ impl Editor {
                         pill("配置 Nexus", false).on_click(cx.listener(|s, _, w, cx| {
                             let a = s.ai();
                             a.menu = None;
-                            a.configure(NEXUS, w, cx);
+                            if a.can_configure() && !a.configuring {
+                                a.configure(NEXUS, w, cx);
+                            }
                             s.open_model_settings(w, cx);
                             cx.notify();
                         })),

@@ -220,6 +220,8 @@ impl Editor {
                         pill("保存并使用", true).on_click(cx.listener(|s, _, w, cx| {
                             if let Err(e) = s.ai().save_profile(w, cx) {
                                 s.ai().status = e;
+                            } else {
+                                s.ai().status = "已保存并使用当前模型".into();
                             }
                             cx.notify();
                         })),
@@ -228,7 +230,7 @@ impl Editor {
                         d.child(button("返回").on_click(cx.listener(|s, _, w, cx| {
                             let a = s.ai();
                             a.stop();
-                            a.setup = false;
+                            a.configuring = false;
                             a.status.clear();
                             a.key.update(cx, |v, cx| v.set_value("", w, cx));
                             cx.notify();

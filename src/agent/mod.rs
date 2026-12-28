@@ -82,6 +82,7 @@ pub(super) struct Agent {
     work: work::Work,
     pub open: bool,
     setup: bool,
+    configuring: bool,
     config: Config,
     editing: usize,
     prompt: Entity<InputState>,
@@ -234,6 +235,7 @@ impl Agent {
             catalog: None,
             catalog_loaded: false,
             work: work::Work::load(),
+            configuring: false,
             setup: profile.models.is_empty(),
             editing: config.provider,
             config,
@@ -308,12 +310,19 @@ impl Agent {
         self.clear();
         self.prompt.update(cx, |v, cx| v.set_value("", w, cx));
     }
+    fn can_configure(&self) -> bool {
+        self.running.is_none()
+            && self.change.is_none()
+            && self.plan.is_none()
+            && !self.work.inline
+            && self.loading_files.is_none()
+    }
     fn configure(&mut self, i: usize, w: &mut Window, cx: &mut Context<Editor>) {
         self.stop();
         self.editing = i;
         self.balance.clear();
         self.offers.clear();
-        self.setup = true;
+        self.configuring = true;
         let p = &self.config.profiles[i];
         self.base
             .update(cx, |v, cx| v.set_value(p.base.clone(), w, cx));
@@ -514,8 +523,9 @@ impl Editor {
         if self.ai_open() && !selection {
             let a = self.ai();
             a.open = false;
-            a.stop();
-            a.key.update(cx, |v, cx| v.set_value("", w, cx));
+            if !a.configuring || a.running.is_some() {
+                a.stop();
+            }
             w.focus(&self.focus);
             cx.notify();
             return;

@@ -503,15 +503,13 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..27 {
+            for i in 0..28 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(480))
                     .await;
                 cx.update(|w, cx| {
                     if matches!(i, 0 | 6 | 19) {
                         w.dispatch_keystroke(Keystroke::parse("cmd-,").unwrap(), cx);
-                    }
-                    if matches!(i, 0 | 6 | 19) {
                         return;
                     }
                     let handle = editor.read(cx).settings.window;
@@ -622,17 +620,20 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 }
                                 25 => {
                                     assert!(!s.settings.extras.plugins.is_empty());
-                                    s.close_extra(w, cx);
+                                    s.check_preferences_draft(i, w, cx);
+                                    s.select_settings(window::Category::Ai, None, w, cx);
                                 }
-                                26 => {
+                                26 => s.check_preferences_draft(i, w, cx),
+                                27 => {
                                     s.toggle_settings(w, cx);
                                     assert!(s.settings.window.is_none());
+                                    s.check_preferences_draft(i, w, cx);
                                 }
                                 _ => unreachable!(),
                             }
                         })
                     };
-                    if matches!(i,1..=5|7..=11|20..=26) {
+                    if matches!(i,1..=5|7..=11|20..=25|27) {
                         handle
                             .unwrap()
                             .update(cx, |_, win, cx| check(win, cx))
