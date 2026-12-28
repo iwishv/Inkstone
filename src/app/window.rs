@@ -68,6 +68,10 @@ pub(super) fn open_editor(cx: &mut App) {
                 viewport::smoke(editor.clone(), window, cx);
             }
             #[cfg(feature = "layout-test")]
+            if std::env::var_os("MOYINK_BACKGROUND_TEST").is_some() {
+                settings::background_smoke(editor.clone(), window, cx);
+            }
+            #[cfg(feature = "layout-test")]
             if std::env::var_os("MOYINK_SETTINGS_TEST").is_some() {
                 settings::smoke(editor.clone(), window, cx);
             }

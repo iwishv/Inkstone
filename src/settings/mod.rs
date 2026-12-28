@@ -1,4 +1,7 @@
+mod background;
 mod dav;
+#[cfg(feature = "layout-test")]
+pub(crate) use background::smoke as background_smoke;
 mod extras;
 mod git;
 mod monitor;
@@ -60,6 +63,8 @@ impl Paper {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub(super) struct Values {
+    wallpaper: Option<PathBuf>,
+    wallpaper_opacity: i32,
     publishing: export::Options,
     custom_style: Option<publishing::Style>,
     palettes: [Option<[u32; 3]>; 2],
@@ -81,6 +86,8 @@ impl Default for Values {
     fn default() -> Self {
         Self {
             publishing: Default::default(),
+            wallpaper: None,
+            wallpaper_opacity: 10,
             custom_style: None,
             palettes: Default::default(),
             disabled: vec![],
@@ -139,6 +146,7 @@ impl Values {
         self.zoom == other.zoom && self.metrics == other.metrics && self.fonts == other.fonts
     }
     fn clamp_metrics(&mut self) {
+        self.wallpaper_opacity = self.wallpaper_opacity.clamp(0, 25);
         self.publishing.paper %= export::PAPERS.len();
         self.publishing.template %= export::TEMPLATES.len();
         self.publishing.margins = self.publishing.margins.map(|m| m.clamp(15, 45));
@@ -290,6 +298,7 @@ impl Values {
     }
 }
 pub(super) struct Settings {
+    background: background::Background,
     running: bool,
     page_text: [Entity<InputState>; 2],
     extras: extras::Extras,
@@ -352,6 +361,7 @@ impl Settings {
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         let s = Self {
+            background: Default::default(),
             extras: Default::default(),
             running: false,
             page_text: [

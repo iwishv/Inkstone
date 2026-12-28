@@ -7,6 +7,9 @@ use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_start = std::time::Instant::now();
+        self.prepare_background(window, cx);
+        let wallpaper = self.settings.background_layer();
+        let has_wallpaper = wallpaper.is_some();
         self.prepare_layout(window);
         let g = self.geometry(window);
         self.schedule_math(cx);
@@ -30,7 +33,7 @@ impl Render for Editor {
             .w(px(g.page_width.min(prefs.width())))
             .max_w_full()
             .min_h_full()
-            .bg(prefs.page_color())
+            .when(!has_wallpaper, |d| d.bg(prefs.page_color()))
             .flex_shrink_0()
             .px_8()
             .pt(px(self.layout_cache.pad()))
@@ -289,6 +292,7 @@ impl Render for Editor {
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
+                        .children(wallpaper)
                         .child(
                             div()
                                 .id("secondary-sheet")
@@ -558,6 +562,7 @@ impl Render for Editor {
                                     .min_w_0()
                                     .min_h_0()
                                     .when(g.split.is_some(), |d| d.flex_basis(relative(g.ratio)))
+                                    .children(wallpaper)
                                     .child(
                                         div()
                                             .id("sheet")
@@ -568,7 +573,7 @@ impl Render for Editor {
                                                 let below = pos.y > w.viewport_size().height * 0.72;
                                                 s.open_split(Some(t.0), usize::from(below), w, cx);
                                             }))
-                                            .bg(prefs.margin_color())
+                                            .when(!has_wallpaper, |d| d.bg(prefs.margin_color()))
                                             .on_drop(cx.listener(Self::drop_images))
                                             .drag_over::<ExternalPaths>(|d, _, _, _| {
                                                 d.bg(ink::active())

@@ -420,6 +420,7 @@ impl Editor {
             .child(modes)
             .child(section("写作背景"))
             .child(papers)
+            .child(self.background_settings(cx))
             .child(
                 row()
                     .child("自定义背景与文字")

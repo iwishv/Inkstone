@@ -209,7 +209,7 @@ impl Editor {
 pub(super) fn stack() -> Div {
     div().w_full().min_w_0().flex().flex_col().gap_2()
 }
-fn luminance(n: u32) -> f64 {
+pub(super) fn luminance(n: u32) -> f64 {
     let channel = |shift: u32| {
         let v = ((n >> shift) & 255) as f64 / 255.;
         if v <= 0.04045 {
