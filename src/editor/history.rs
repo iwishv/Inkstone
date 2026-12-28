@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::{ops::Range, rc::Rc};
 
 use super::writing::Folds;
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Move {
@@ -69,6 +69,25 @@ pub(super) fn shared_bytes(a: &[u8], b: &[u8], reverse: bool) -> usize {
         n = end;
     }
     n
+}
+
+fn changed_edges(old: &str, current: &str) -> (usize, usize) {
+    let prefix = shared_bytes(old.as_bytes(), current.as_bytes(), false);
+    let at = old.floor_char_boundary(prefix);
+    let suffix = shared_bytes(&old.as_bytes()[at..], &current.as_bytes()[at..], true);
+    (at, old.len() - old.ceil_char_boundary(old.len() - suffix))
+}
+
+pub(crate) fn fits_drag(old: &str, current: &str) -> bool {
+    let (at, tail) = changed_edges(old, current);
+    old.len() + current.len() - 2 * (at + tail) <= MAX_BYTES
+}
+
+#[test]
+fn reject_irreversible_move() {
+    let text = "a".repeat(MAX_BYTES / 2);
+    assert!(!fits_drag(&format!("b{text}"), &format!("{text}b")));
+    assert!(fits_drag(&text, &format!("{text}b")));
 }
 
 impl History {
@@ -146,10 +165,7 @@ impl History {
         if old == current {
             return;
         }
-        let prefix = shared_bytes(old.as_bytes(), current.as_bytes(), false);
-        let at = old.floor_char_boundary(prefix);
-        let suffix = shared_bytes(&old.as_bytes()[at..], &current.as_bytes()[at..], true);
-        let tail = old.len() - old.ceil_char_boundary(old.len() - suffix);
+        let (at, tail) = changed_edges(old, current);
         self.undo.push_back(Change {
             movement,
             at: offset + at,

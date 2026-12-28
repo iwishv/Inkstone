@@ -93,6 +93,13 @@ impl Editor {
             cx.notify();
             return;
         };
+        if !crate::history::fits_drag(&t.text, &next)
+            || (!w.modifiers().alt && cut.len() > crate::history::MAX_BYTES)
+        {
+            self.message = "拖动超出撤销容量，两个标签均未更改".into();
+            cx.notify();
+            return;
+        }
         // Parked tabs have no autosave timer. Save a recovery copy before
         // touching the source. Each buffer keeps an independent undo entry.
         if let Err(e) = t.autosave.backup(t.path.as_deref(), &next) {

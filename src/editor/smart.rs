@@ -4,14 +4,14 @@ mod tests {
     use super::{continuation, moved, reorder};
     #[test]
     fn selected_blocks_copy_without_touching_source() {
-        let doc = "甲\r\n\r\n乙🌱\r\n\r\n丙";
+        let doc = "甲\r\n\r\n乙🌱e\u{301}\r\n\r\n丙";
         let parsed = super::blocks(doc);
         let r = super::drag_range(&parsed, 0, Some(0..3), &Default::default()).unwrap();
         assert_eq!(r, 0..1);
         let r = super::drag_range(&parsed, 1, Some(0..10), &Default::default()).unwrap();
         assert_eq!(r, 0..2);
         let (out, _) = super::duplicate(doc, &parsed, r, 2, "\r\n").unwrap();
-        assert_eq!(out, format!("{doc}\r\n\r\n甲\r\n\r\n乙🌱"));
+        assert_eq!(out, format!("{doc}\r\n\r\n甲\r\n\r\n乙🌱e\u{301}"));
     }
     #[test]
     fn move_numbered_branch() {
@@ -420,6 +420,11 @@ impl Editor {
         let target = if from < to { extent(to) - 1 } else { to };
         if w.modifiers().alt {
             if let Some((after, pos)) = duplicate(&doc, &parsed, range, target, self.newline) {
+                if !crate::history::fits_drag(&doc, &after) {
+                    self.message = "复制超出撤销容量，未更改正文".into();
+                    cx.notify();
+                    return;
+                }
                 self.history.observe(&doc, &after);
                 self.restore_doc(after, pos, w, cx);
             } else {
@@ -429,6 +434,11 @@ impl Editor {
             return;
         }
         if let Some((after, pos)) = reorder(&doc, from, end, target, self.newline) {
+            if !crate::history::fits_drag(&doc, &after) {
+                self.message = "移动超出撤销容量，未更改正文".into();
+                cx.notify();
+                return;
+            }
             if doc == after {
                 return;
             }
