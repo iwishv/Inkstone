@@ -126,6 +126,16 @@ pub(super) fn items(values: &settings::Values) -> Vec<Choice> {
             insert: None,
             path: None,
         }))
+        .chain(settings::command_pages().map(|label| Choice {
+            caption: format!(
+                "{} › {}",
+                crate::locale::tr("设置"),
+                crate::locale::tr(label)
+            ),
+            detail: String::new(),
+            insert: None,
+            path: None,
+        }))
         .collect()
 }
 
@@ -133,7 +143,21 @@ pub(super) fn rank(id: usize, q: &str) -> Option<usize> {
     let (name, keywords) = if let Some(&(name, keys, _, _)) = COMMANDS.get(id) {
         (name, keys)
     } else {
-        let key = &KEYS[id - COMMANDS.len()];
+        let Some(key) = KEYS.get(id - COMMANDS.len()) else {
+            let label = settings::command_pages().nth(id - COMMANDS.len() - KEYS.len())?;
+            return [
+                label,
+                crate::locale::english_label(label),
+                if label == "自定义主题" {
+                    "导入主题 导出主题 import export theme"
+                } else {
+                    ""
+                },
+            ]
+            .into_iter()
+            .filter_map(|v| score(v, q))
+            .min();
+        };
         let alias = match key.id {
             "h1" => "heading 1",
             "h2" => "heading 2",
@@ -162,6 +186,8 @@ pub(super) fn execute(id: usize, editor: &mut Editor, w: &mut Window, cx: &mut C
         w.dispatch_action((command.3)(), cx);
     } else if let Some(binding) = KEYS.get(id - COMMANDS.len()) {
         editor.run_format(binding, w, cx);
+    } else {
+        editor.show_command_page(id - COMMANDS.len() - KEYS.len(), w, cx);
     }
 }
 
@@ -182,6 +208,11 @@ mod tests {
         assert_eq!(matches("quick open"), ["快速打开"]);
         assert!(matches("zotero").iter().any(|v| v.contains("Zotero")));
         assert!(matches("heading 3").iter().any(|v| v == "三级标题"));
+        assert!(
+            matches("导入主题")
+                .iter()
+                .any(|label| label.contains("自定义主题"))
+        );
         assert!(matches("不存在的命令").is_empty());
     }
 }

@@ -9,7 +9,8 @@ pub(super) struct Style {
     mode: Mode,
     paper: Paper,
     palettes: [Option<[u32; 3]>; 2],
-    custom_enabled: bool,
+    #[serde(deserialize_with = "read_enabled")]
+    custom_enabled: [bool; 2],
 }
 impl Style {
     fn current(v: &Values) -> Self {
@@ -43,7 +44,7 @@ impl Values {
             self.custom_style = Some(Style::current(self));
         }
         self.fonts = Values::default().fonts;
-        self.custom_enabled = false;
+        self.custom_enabled = [false; 2];
         let plain = if self.mode == Mode::Light {
             Paper::White
         } else {

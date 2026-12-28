@@ -288,7 +288,7 @@ impl Editor {
                     .child(crate::locale::tr(label))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.settings.values.paper = paper;
-                        s.settings.values.custom_enabled = false;
+                        s.settings.values.custom_enabled = [false; 2];
                         match paper {
                             Paper::Night => s.settings.values.mode = Mode::Dark,
                             Paper::White | Paper::Ivory | Paper::Mist => {
@@ -525,6 +525,7 @@ impl Editor {
                         let disabled = std::mem::take(&mut s.settings.values.disabled);
                         s.settings.values = Values::default();
                         s.settings.values.disabled = disabled;
+                        s.settings.values.language.activate(cx);
                         s.apply_settings(w, cx);
                     })))
                     .child(

@@ -10,6 +10,34 @@ pub(crate) use monitor::{Timing, first_frame, start_clock};
 mod panel;
 mod publishing;
 mod search;
+pub(crate) fn command_pages() -> impl Iterator<Item = &'static str> {
+    search::destinations().map(|(cat, tool)| tool.map(extras::Tool::name).unwrap_or(cat.label()))
+}
+impl Editor {
+    pub(crate) fn show_command_page(
+        &mut self,
+        index: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((cat, tool)) = search::destinations().nth(index) else {
+            return;
+        };
+        self.toggle_settings(w, cx);
+        let editor = cx.weak_entity();
+        cx.defer(move |cx| {
+            if let Some(handle) = editor.upgrade().and_then(|e| e.read(cx).settings.window) {
+                let _ = handle.update(cx, |_, win, cx| {
+                    let _ = editor.update(cx, |s, cx| {
+                        if s.settings.category != cat || s.settings.extras.tool != tool {
+                            s.select_settings(cat, tool, win, cx);
+                        }
+                    });
+                });
+            }
+        });
+    }
+}
 pub(crate) mod shortcuts;
 pub(crate) mod title;
 mod window;
@@ -79,13 +107,26 @@ pub(super) struct Values {
     pub dim: i32,
     pub line_position: i32,
     pub paragraph_focus: bool,
-    custom_enabled: bool,
+    #[serde(deserialize_with = "read_enabled")]
+    custom_enabled: [bool; 2],
     pub fonts: [String; 3],
     metrics: [i32; 4],
     pub toolbar: bool,
     title_actions: Vec<(title::TitleAction, bool)>,
     pub updates: bool,
     pub shortcuts: std::collections::BTreeMap<String, String>,
+}
+fn read_enabled<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[bool; 2], D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Enabled {
+        Legacy(bool),
+        Modes([bool; 2]),
+    }
+    Ok(match Enabled::deserialize(d)? {
+        Enabled::Legacy(v) => [v; 2],
+        Enabled::Modes(v) => v,
+    })
 }
 impl Default for Values {
     fn default() -> Self {
@@ -103,7 +144,7 @@ impl Default for Values {
             dim: 52,
             line_position: 50,
             paragraph_focus: false,
-            custom_enabled: true,
+            custom_enabled: [true; 2],
             fonts: if cfg!(windows) {
                 ["Microsoft YaHei UI", "Segoe UI", "Consolas"]
             } else if cfg!(target_os = "linux") {
@@ -443,7 +484,7 @@ impl Settings {
     pub fn apply_theme(&self, w: &mut Window, cx: &mut App) {
         let mode = self.values.mode.resolve(w.appearance());
         ink::set_dark(mode.is_dark());
-        ink::set_custom(if self.values.custom_enabled {
+        ink::set_custom(if self.values.custom_enabled[usize::from(mode.is_dark())] {
             self.values.palettes[usize::from(mode.is_dark())]
         } else {
             None

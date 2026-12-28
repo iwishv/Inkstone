@@ -269,12 +269,7 @@ impl Editor {
                     if s.settings.extras.incoming != Some(colors) {
                         return;
                     }
-                    for (dest, p) in s.settings.values.palettes.iter_mut().zip(colors) {
-                        if p.is_some() {
-                            *dest = p;
-                        }
-                    }
-                    s.settings.values.custom_enabled = true;
+                    s.settings.values.import_palettes(colors);
                     s.layout_cache.invalidate_from(0);
                     s.apply_settings(w, cx);
                     s.open_extra(Theme, w, cx);
@@ -308,7 +303,7 @@ impl Editor {
                     let values = std::array::from_fn(|i| e.value(i, cx));
                     match palette(values, ink::dark()) {
                         Ok(p) => {
-                            s.settings.values.custom_enabled = true;
+                            s.settings.values.custom_enabled[usize::from(ink::dark())] = true;
                             s.settings.values.palettes[usize::from(ink::dark())] = Some(p);
                             s.layout_cache.invalidate_from(0);
                             s.apply_settings(w, cx);
@@ -364,6 +359,16 @@ fn palette(values: [String; 3], dark: bool) -> Result<[u32; 3], &'static str> {
     }
     Ok(out)
 }
+impl Values {
+    fn import_palettes(&mut self, colors: Colors) {
+        for (i, p) in colors.into_iter().enumerate() {
+            if p.is_some() {
+                self.palettes[i] = p;
+                self.custom_enabled[i] = true;
+            }
+        }
+    }
+}
 type Colors = [Option<[u32; 3]>; 2];
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -392,6 +397,14 @@ fn decode_theme(text: &[u8]) -> Result<Colors, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::palette;
+    #[test]
+    fn import_preserves_disabled_mode() {
+        let mut v: super::Values = serde_json::from_str(r#"{"custom_enabled":false}"#).unwrap();
+        v.palettes[0] = Some([0xffffff, 0, 0]);
+        v.import_palettes([None, Some([0, 0xffffff, 0xffffff])]);
+        assert_eq!(v.custom_enabled, [false, true]);
+        assert_eq!(v.palettes[0], Some([0xffffff, 0, 0]));
+    }
     #[test]
     fn share_colors_only() {
         let colors = [Some([0xffffff, 0x111111, 0x14644f]), None];
