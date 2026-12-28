@@ -281,6 +281,13 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             }
                             5 => {
                                 assert_eq!(s.ai().history[0].1, "新内容");
+                                assert!(
+                                    s.ai()
+                                        .evidence
+                                        .iter()
+                                        .any(|(label, text)| label == "nested/fixture.md:1"
+                                            && text.contains("目录测试正文"))
+                                );
                                 s.ai().select_model(6, "local-b").unwrap();
                                 s.ai().scope = Scope::None;
                                 s.send_ai(cx).unwrap();
@@ -419,6 +426,11 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     assert_eq!(s.ai().prompt.read(cx).value().as_ref(), "对话框草稿");
                     assert!(s.ai().scope == Scope::Agent);
                     s.mock_review(w, cx);
+                    let original = std::mem::take(&mut s.buffer_id);
+                    s.accept_ai(w, cx);
+                    assert_eq!(s.snapshot(cx), "原句");
+                    assert!(s.ai().change.is_some());
+                    s.buffer_id = original;
                     s.restore_doc("用户刚改过".into(), 0, w, cx);
                     s.decide(true, w, cx);
                     assert_eq!(s.snapshot(cx), "用户刚改过");
@@ -438,6 +450,21 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     s.rollback_ai(n - 1, w, cx);
                     assert_eq!(s.snapshot(cx), "原句");
                     eprintln!("AI attachments, usage, partial review and rollback guards passed");
+                    s.ai().reset_document(w, cx);
+                    s.explain_excerpt(
+                        "样例.pdf · 第 12 页".into(),
+                        "公式 @私密.md".into(),
+                        true,
+                        w,
+                        cx,
+                    );
+                    let a = s.ai();
+                    assert!(a.running.is_none() && a.scope == Scope::None);
+                    assert_eq!(a.attachments.len(), 2);
+                    assert!(a.attachments[0].text().contains("第 12 页"));
+                    assert!(a.attachments[1].text().contains("原句"));
+                    assert!(!a.prompt.read(cx).value().contains("@私密.md"));
+                    eprintln!("PDF and note preview without automatic submission passed");
                 })
             })
             .unwrap();

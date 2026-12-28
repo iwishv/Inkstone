@@ -85,6 +85,9 @@ pub(crate) struct Pending {
 }
 #[derive(Default)]
 pub(super) struct Work {
+    pub(super) pending_call: Option<super::mcp::Call>,
+    tool_result: Option<String>,
+    tool_task: Option<Task<()>>,
     sessions: Vec<Session>,
     active: Option<usize>,
     pub drawer: bool,
@@ -167,6 +170,9 @@ impl Work {
         Ok(())
     }
     pub fn reset(&mut self) {
+        self.pending_call = None;
+        self.tool_result = None;
+        self.tool_task = None;
         self.active = None;
         self.drawer = false;
         self.results.clear();
@@ -315,6 +321,7 @@ impl Editor {
             a.status = error;
         } else {
             a.history.truncate(index + 1);
+            a.evidence.clear();
             a.work.active = Some(id);
             a.scope = Scope::None;
             a.edit = false;
@@ -380,8 +387,9 @@ impl Editor {
         if work.history_input.is_none() {
             let query = work.query.as_ref().unwrap();
             list = list
-                .child("笔记工具 · 搜索后点文件引用")
+                .child("搜索笔记，或输入 MCP 服务名 [工具名 JSON参数]")
                 .child(Input::new(query).w_full())
+                .child(self.mcp_controls(cx))
                 .child(
                     div()
                         .flex()
@@ -579,6 +587,7 @@ impl Editor {
                                     a.config.provider = saved.provider;
                                     a.config.model = j;
                                     a.history = saved.turns;
+                                    a.evidence.clear();
                                     a.work.active = Some(i);
                                     a.scroll.scroll_to_bottom();
                                     cx.notify();
@@ -633,6 +642,7 @@ impl Editor {
                                         a.work.sessions.remove(i);
                                         if a.work.active == Some(i) {
                                             a.history.clear();
+                                            a.evidence.clear();
                                             a.work.active = None;
                                         } else if let Some(n) = &mut a.work.active
                                             && *n > i
@@ -658,6 +668,103 @@ impl Editor {
                 .overflow_y_scroll()
                 .child(list),
         )
+    }
+}
+impl Editor {
+    fn mcp_controls(&self, cx: &mut Context<Self>) -> Div {
+        let work = &self.agent.as_ref().unwrap().work;
+        let mut view = div().flex().flex_col().gap_1().text_xs();
+        if work.tool_task.is_some() {
+            return view.child("MCP 正在执行…");
+        }
+        if let Some(call) = &work.pending_call {
+            return view
+                .child("仅确认可信程序。外部工具可能联网、修改文件，不能由墨页撤销。")
+                .child(call.preview())
+                .child(
+                    button("确认执行以上请求").on_click(cx.listener(|s, _, _, cx| {
+                        let Some(call) = s.ai().work.pending_call.take() else {
+                            return;
+                        };
+                        let job = cx.background_executor().spawn(async move { call.run() });
+                        s.ai().work.tool_task = Some(cx.spawn(async move |editor, cx| {
+                            let result = job.await;
+                            let _ = editor.update(cx, |s, cx| {
+                                let Some(a) = s.agent.as_mut() else { return };
+                                a.work.tool_task = None;
+                                match result {
+                                    Ok(text) => {
+                                        a.work.tool_result = Some(text);
+                                        a.status = "MCP 返回结果 · 未发送给模型".into()
+                                    }
+                                    Err(e) => a.status = e,
+                                }
+                                cx.notify();
+                            });
+                        }));
+                        cx.notify();
+                    })),
+                )
+                .child(button("取消调用").on_click(cx.listener(|s, _, _, cx| {
+                    s.ai().work.pending_call = None;
+                    cx.notify();
+                })));
+        }
+        view = view.child(button("预览 MCP 请求").on_click(cx.listener(|s, _, _, cx| {
+            let a = s.ai();
+            let q = a.work.query.as_ref().unwrap().read(cx).value();
+            let config = Config::file().map(|p| p.with_file_name("mcp.json"));
+            let result = config
+                .ok_or_else(|| "无配置目录".to_string())
+                .and_then(|p| {
+                    let body =
+                        fs::read_to_string(&p).map_err(|_| format!("请先配置 {}", p.display()))?;
+                    super::mcp::Call::prepare(&body, &q)
+                });
+            match result {
+                Ok(call) => {
+                    a.work.pending_call = Some(call);
+                    a.work.tool_result = None;
+                    a.status = "尚未运行".into()
+                }
+                Err(e) => a.status = e,
+            }
+            cx.notify();
+        })));
+        if let Some(text) = &work.tool_result {
+            view = view
+                .child(
+                    div()
+                        .id("mcp-result")
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .child(text.clone()),
+                )
+                .child(
+                    button("附到对话 · 不附目录").on_click(cx.listener(|s, _, _, cx| {
+                        let a = s.ai();
+                        if a.attachments.len() >= 5 || a.loading_files.is_some() {
+                            a.status = "请先处理已有附件".into();
+                        } else if let Some(text) = a.work.tool_result.take() {
+                            a.attachments
+                                .push(super::attachments::Attachment::reference(
+                                    "MCP 工具结果".into(),
+                                    text,
+                                ));
+                            a.work.drawer = false;
+                            a.edit = false;
+                            a.scope = Scope::None;
+                            a.status = "已附加，发送前请核对内容".into();
+                        }
+                        cx.notify();
+                    })),
+                )
+                .child(button("丢弃结果").on_click(cx.listener(|s, _, _, cx| {
+                    s.ai().work.tool_result = None;
+                    cx.notify();
+                })));
+        }
+        view
     }
 }
 #[cfg(test)]

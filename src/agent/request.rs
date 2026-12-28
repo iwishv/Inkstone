@@ -24,6 +24,7 @@ impl Editor {
             && let Some(plan) = self.title_plan(&question, cx)?
         {
             let a = self.ai();
+            a.evidence.clear();
             a.usage = Default::default();
             a.history
                 .push((question, "已定位当前笔记的标题，请检查预览。".into()));
@@ -43,7 +44,7 @@ impl Editor {
         } else {
             let text = self.snapshot(cx);
             let range = if let Some(pin) = &a.pinned {
-                if pin.text != text {
+                if !pin.buffer.same(&self.buffer_id) || pin.text != text {
                     return Err("原文已变化，请取消后重新选择".into());
                 }
                 pin.range.clone()
@@ -54,7 +55,11 @@ impl Editor {
             } else {
                 0..text.len()
             };
-            Some(Target { text, range })
+            Some(Target {
+                buffer: self.buffer_id.clone(),
+                text,
+                range,
+            })
         };
         let context = target.as_ref().map_or("", |t| &t.text[t.range.clone()]);
         let mut refs = if a.work.inline || !question.contains('@') {
@@ -124,15 +129,24 @@ impl Editor {
                 .map(|p| (p.clone(), self.snapshot(cx)));
             cx.background_executor().spawn(async move {
                 if let Some(cache) = knowledge {
-                    let found = knowledge::search(&cache, &dir, &query, current, budget, &cancel);
-                    return (found, None);
+                    let mut evidence = vec![];
+                    let found = knowledge::retrieve(
+                        &cache,
+                        &dir,
+                        &query,
+                        current,
+                        budget,
+                        &cancel,
+                        &mut evidence,
+                    );
+                    return (found, None, evidence);
                 }
                 let mut sources = agent.then(|| batch::Sources {
                     root: dir.clone(),
                     ..Default::default()
                 });
                 let extra = folder::scan(&dir, &query, current, budget, cancel, sources.as_mut());
-                (extra, sources)
+                (extra, sources, vec![])
             })
         });
         let a = self.ai();
@@ -159,8 +173,10 @@ impl Editor {
         });
         cx.spawn(async move |editor, cx| {
             let mut sources = None;
+            let mut evidence=vec![];
             if let Some(scan) = scan {
-                let (extra, scanned) = scan.await;
+                let (extra, scanned,hits) = scan.await;
+                evidence=hits;
                 sources = scanned;
                 if scanned_is_knowledge && extra.is_empty(){
                     let _=editor.update(cx,|s,cx|{
@@ -273,10 +289,14 @@ impl Editor {
                                 end = Some(Err("已补读三轮，请缩小本次任务范围".into()));
                             }
                             if let Some(result) = end {
+                                if result.is_ok() && !r.reply.trim().is_empty() && r.target.is_none() {
+                                    a.evidence=std::mem::take(&mut evidence);
+                                    a.expanded=None;
+                                }
                                 a.status.clear();
                                 a.finish(result);
                             }
-                            a.scroll.scroll_to_bottom();
+                            if a.plan.is_some(){a.scroll.set_offset(point(px(0.),px(0.)));}else{a.scroll.scroll_to_bottom();}
                             cx.notify();
                             true
                         })

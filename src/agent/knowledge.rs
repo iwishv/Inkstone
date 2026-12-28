@@ -37,13 +37,25 @@ fn chunks(text: &str) -> Vec<(usize, String, String)> {
     }
     out
 }
-pub(super) fn search(
+#[cfg(test)]
+fn search(
     cache: &Cache,
     root: &Path,
     q: &str,
     current: Option<(PathBuf, String)>,
     budget: usize,
     cancel: &async_channel::Receiver<()>,
+) -> String {
+    retrieve(cache, root, q, current, budget, cancel, &mut vec![])
+}
+pub(super) fn retrieve(
+    cache: &Cache,
+    root: &Path,
+    q: &str,
+    current: Option<(PathBuf, String)>,
+    budget: usize,
+    cancel: &async_channel::Receiver<()>,
+    evidence: &mut Vec<(String, String)>,
 ) -> String {
     let Some((mut files, partial)) = folder::manifest(root, cancel) else {
         return String::new();
@@ -168,10 +180,8 @@ pub(super) fn search(
         if *count >= 2 {
             continue;
         }
-        let snippet = format!(
-            "\n[{}:{line}]\n{text}\n",
-            serde_json::to_string(name).unwrap()
-        );
+        let label = format!("{}:{line}", name.replace(['\n', '\r', ']'], "_"));
+        let snippet = format!("\n[{label}]\n{text}\n");
         if out.len() + snippet.len() + if out.is_empty() { intro.len() } else { 0 }
             > budget.min(12288)
         {
@@ -181,6 +191,7 @@ pub(super) fn search(
             out.push_str(&intro);
         }
         out.push_str(&snippet);
+        evidence.push((label, text.clone()));
         *count += 1;
         n += 1;
         if n == 6 {
@@ -196,6 +207,27 @@ pub(super) fn search(
 mod tests {
     use super::{Cache, search};
     use std::fs;
+    #[test]
+    fn source_line_matches_unsaved_note() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("草稿.md");
+        fs::write(&path, "磁盘旧文").unwrap();
+        let (_tx, rx) = async_channel::bounded(1);
+        let content = format!("{}\n目标词：六个平面", "甲".repeat(599));
+        let hit = search(
+            &Cache::default(),
+            &root,
+            "目标词",
+            Some((path, content)),
+            12000,
+            &rx,
+        );
+        assert!(
+            hit.contains("[草稿.md:2]") && !hit.contains("磁盘旧文"),
+            "{hit}"
+        );
+    }
     #[test]
     fn offline_semantics() {
         let dir = tempfile::tempdir().unwrap();

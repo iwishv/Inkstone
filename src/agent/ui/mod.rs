@@ -81,6 +81,7 @@ impl Editor {
                         action("工具", tools).on_click(cx.listener(move |s, _, w, cx| {
                             let a = s.ai();
                             a.work.drawer = !tools;
+                            a.work.pending_call = None;
                             a.work.history_input = None;
                             a.menu = None;
                             if a.work.query.is_none() {

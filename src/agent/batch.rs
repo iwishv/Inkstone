@@ -308,6 +308,7 @@ impl Agent {
     }
 
     pub(super) fn review_plan(&mut self, plan: Option<Batch>) {
+        self.review_file = 0;
         self.selected.clear();
         self.reviews = plan
             .iter()

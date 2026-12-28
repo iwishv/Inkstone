@@ -17,6 +17,7 @@ mod diff;
 mod folder;
 mod journal;
 mod knowledge;
+mod mcp;
 pub(crate) mod related;
 #[cfg(feature = "layout-test")]
 mod test_window;
@@ -39,6 +40,7 @@ pub(super) enum Scope {
     Document,
 }
 struct Target {
+    buffer: tabs::split::Buffer,
     text: String,
     range: Range<usize>,
 }
@@ -64,7 +66,10 @@ pub(super) struct Agent {
     return_to: Option<(bool, Scope, bool, Entity<InputState>)>,
     pinned: Option<Target>,
     knowledge: knowledge::Cache,
+    evidence: Vec<(String, String)>,
+    expanded: Option<usize>,
     selected: std::collections::BTreeSet<String>,
+    review_file: usize,
     plan: Option<batch::Batch>,
     journal: journal::Journal,
     attachments: Vec<attachments::Attachment>,
@@ -215,7 +220,10 @@ impl Agent {
             return_to: None,
             pinned: None,
             knowledge: Default::default(),
+            evidence: vec![],
+            expanded: None,
             selected: Default::default(),
+            review_file: 0,
             plan: None,
             journal: Default::default(),
             attachments: vec![],
@@ -272,6 +280,8 @@ impl Agent {
         }
     }
     pub fn clear(&mut self) {
+        self.evidence.clear();
+        self.expanded = None;
         self.end_inline();
         self.selected.clear();
         self.plan = None;
@@ -362,6 +372,7 @@ impl Agent {
         Ok(())
     }
     fn switch(&mut self, config: Config) {
+        self.evidence.clear();
         self.catalog_loaded = false;
         self.menu = None;
         self.work.reset();
@@ -457,12 +468,14 @@ impl Editor {
         self.restore_doc("原句".into(), 0, w, cx);
         self.span = Some((0, 6));
         self.toggle_ai(true, true, w, cx);
+        let buffer = self.buffer_id.clone();
         let a = self.ai();
         a.setup = false;
         a.work.inline = true;
         a.work.review("原句", "新句");
         a.change = Some(Change {
             target: Target {
+                buffer,
                 text: "原句".into(),
                 range: 0..6,
             },
@@ -527,6 +540,7 @@ impl Editor {
         let selected = range.is_some();
         let pinned = if selection && edit {
             range.map(|range| Target {
+                buffer: self.buffer_id.clone(),
                 text: self.snapshot(cx),
                 range,
             })
@@ -603,7 +617,8 @@ impl Editor {
                 return;
             }
             let change = self.ai().change.take().unwrap();
-            if self.snapshot(cx) != change.target.text
+            if !self.buffer_id.same(&change.target.buffer)
+                || self.snapshot(cx) != change.target.text
                 || (!self.ai().work.inline
                     && self.selection_range() != Some(change.target.range.clone()))
             {
@@ -650,19 +665,47 @@ impl Editor {
         }
         cx.notify();
     }
-    pub(super) fn explain_excerpt(&mut self, text: String, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn explain_excerpt(
+        &mut self,
+        title: String,
+        text: String,
+        study: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if text.len() > 65536 {
+            self.message = "PDF 选区超过 64 KiB，请缩小范围".into();
+            return;
+        }
         if self.agent.as_ref().is_some_and(|a| {
             a.work.inline
                 || a.running.is_some()
                 || a.change.is_some()
                 || a.plan.is_some()
+                || !a.attachments.is_empty()
+                || a.loading_files.is_some()
                 || !a.prompt.read(cx).value().is_empty()
         }) {
             self.message = "请先处理 AI 面板中的内容".into();
             cx.notify();
             return;
         }
+        let mut files = vec![attachments::Attachment::reference(title, text)];
+        if study {
+            let note = self.snapshot(cx);
+            if note.trim().is_empty() || note.len() > 128 * 1024 {
+                self.message = "精读需要非空且不超过 128 KiB 的笔记；只读选区请用 AI 解释".into();
+                return;
+            }
+            files.push(attachments::Attachment::reference(
+                "当前笔记全文（含未保存修改）".into(),
+                note,
+            ));
+        }
         let a = self.agent.get_or_insert_with(|| Agent::new(w, cx));
+        a.menu = None;
+        a.attachments = files;
+        a.status = "请核对附件后发送，可移除笔记".into();
         a.open = true;
         a.scope = Scope::None;
         a.edit = false;
@@ -670,7 +713,7 @@ impl Editor {
         a.work.drawer = false;
         a.prompt.update(cx, |v, cx| {
             v.set_value(
-                format!("请用中文解释这段论文，说明关键概念和推理过程：\n{text}"),
+                if study {"请结合附件中的 PDF 选区与笔记精读论文。按公式与变量、方法与假设、实验与结论分别解释，引用文件名和页码，区分论文原文、笔记观点与推断；缺失的信息请注明。"}else{"请用中文解释 PDF 选区，说明关键概念和推理过程，标明文件名与页码。"},
                 w,
                 cx,
             );

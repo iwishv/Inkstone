@@ -192,6 +192,26 @@ impl Editor {
             .skip(a.history.len().saturating_sub(40))
         {
             log = log.child(bubble("你", q)).child(bubble("助手", r));
+            if i + 1 == a.history.len() && !a.evidence.is_empty() {
+                log = log.child(div().text_xs().child("本次检索原文 · 点击核对发送时的片段"));
+                for (j, (label, excerpt)) in a.evidence.iter().enumerate() {
+                    log = log.child(
+                        div()
+                            .id(("source", j))
+                            .cursor_pointer()
+                            .text_color(ink::accent())
+                            .child(format!("[{label}]"))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                let a = s.ai();
+                                a.expanded = (a.expanded != Some(j)).then_some(j);
+                                cx.notify();
+                            })),
+                    );
+                    if a.expanded == Some(j) {
+                        log = log.child(bubble("原文", excerpt));
+                    }
+                }
+            }
             let mut links = line().justify_end().gap_3();
             if !busy && a.change.is_none() {
                 if a.plan.is_none() && a.work.can_branch(i) {
@@ -295,7 +315,11 @@ impl Editor {
             ));
         }
         if let Some(plan) = &a.plan {
+            log = stack().w_full();
             for (i, f) in plan.files.iter().enumerate() {
+                if i != a.review_file {
+                    continue;
+                }
                 if plan.files.len() > 1 {
                     let checked = a.selected.contains(&f.name);
                     let name = f.name.clone();
@@ -360,27 +384,43 @@ impl Editor {
                     )
                 })
                 .when(plan.files.len() > 1, |d| {
-                    d.child(
-                        pill(
-                            if a.selected.len() == plan.files.len() {
-                                "清空选择"
-                            } else {
-                                "全选"
+                    let count = plan.files.len();
+                    let mut nav = line();
+                    for (title, index) in [
+                        ("上一个", (a.review_file + count - 1) % count),
+                        ("下一个", (a.review_file + 1) % count),
+                    ] {
+                        nav = nav.child(pill(title, false).on_click(cx.listener(
+                            move |s, _, _, cx| {
+                                s.ai().review_file = index;
+                                s.ai().scroll.set_offset(point(px(0.), px(0.)));
+                                cx.notify();
                             },
-                            false,
-                        )
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            let a = s.ai();
-                            if let Some(b) = &a.plan {
-                                if a.selected.len() == b.files.len() {
-                                    a.selected.clear();
+                        )));
+                    }
+                    d.child(nav.child(format!("第 {} / {} 个文件", a.review_file + 1, count)))
+                        .child(
+                            pill(
+                                if a.selected.len() == plan.files.len() {
+                                    "清空选择"
                                 } else {
-                                    a.selected = b.files.iter().map(|f| f.name.clone()).collect();
+                                    "全选"
+                                },
+                                false,
+                            )
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                let a = s.ai();
+                                if let Some(b) = &a.plan {
+                                    if a.selected.len() == b.files.len() {
+                                        a.selected.clear();
+                                    } else {
+                                        a.selected =
+                                            b.files.iter().map(|f| f.name.clone()).collect();
+                                    }
                                 }
-                            }
-                            cx.notify();
-                        })),
-                    )
+                                cx.notify();
+                            })),
+                        )
                 })
                 .child(
                     line()

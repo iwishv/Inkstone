@@ -388,15 +388,21 @@ impl Editor {
                 })
                 .detach();
             }
-            8 | 9 => {
+            8 | 9 | 20 => {
                 if self.pending || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
                     return;
                 }
                 let (page, text) = pdf.selection();
                 if text.is_empty() {
                     self.message = "请在 PDF 中选择文字".into();
-                } else if n == 9 {
-                    self.explain_excerpt(text, w, cx);
+                } else if n != 8 {
+                    self.explain_excerpt(
+                        format!("{} · 第 {page} 页", workspace::label(&pdf.path)),
+                        text,
+                        n == 20,
+                        w,
+                        cx,
+                    );
                 } else {
                     let Ok(path) = reqwest::Url::from_file_path(&pdf.path) else {
                         self.message = "无法创建本地 PDF 链接".into();
@@ -495,6 +501,7 @@ impl Editor {
             bar = bar.child(btn(n as i32, *name));
         }
         bar = bar
+            .child(btn(20, "精读＋笔记全文"))
             .child(btn(15, "绿标"))
             .child(btn(16, "蓝标"))
             .child(btn(

@@ -161,7 +161,18 @@ impl Editor {
             }
         } else {
             panel = panel
-                .child("改写选区 · 输入要求")
+                .child("改写选区 · 仅发送以下原文和要求")
+                .when_some(a.pinned.as_ref(), |d, target| {
+                    let original = &target.text[target.range.clone()];
+                    d.child(
+                        div()
+                            .id("inline-original")
+                            .max_h(px(76.))
+                            .overflow_y_scroll()
+                            .text_color(ink::muted())
+                            .child(original.to_string()),
+                    )
+                })
                 .child(Self::prompt_box(a, px(72.), cx))
                 .child(
                     div()
@@ -192,7 +203,8 @@ impl Editor {
             cx.notify();
             return;
         }
-        if self.snapshot(cx) != change.target.text
+        if !self.buffer_id.same(&change.target.buffer)
+            || self.snapshot(cx) != change.target.text
             || self.pending
             || self.live.as_ref().is_some_and(|l| l.marked.is_some())
         {

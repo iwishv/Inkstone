@@ -12,6 +12,12 @@ enum Content {
     Picture(&'static str, String),
 }
 impl Attachment {
+    pub(super) fn reference(name: String, text: String) -> Self {
+        Self {
+            name,
+            content: Content::Text(text),
+        }
+    }
     pub fn image(&self) -> bool {
         matches!(self.content, Content::Picture(..))
     }
