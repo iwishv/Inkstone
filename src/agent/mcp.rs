@@ -11,6 +11,8 @@ struct Server {
     command: PathBuf,
     #[serde(default)]
     args: Vec<String>,
+    #[serde(default, rename = "allowedTools")]
+    allowed_tools: Vec<String>,
 }
 pub(super) struct Call {
     server: Server,
@@ -38,6 +40,9 @@ impl Call {
                 .trim()
                 .split_once(char::is_whitespace)
                 .unwrap_or((rest.trim(), "{}"));
+            if !server.allowed_tools.iter().any(|allowed| allowed == name) {
+                return Err("该工具不在 mcp.json 的 allowedTools 名单中".into());
+            }
             let args: Value = serde_json::from_str(raw).map_err(|_| "工具参数应为 JSON 对象")?;
             if !args.is_object() {
                 return Err("参数必须是对象".into());
@@ -157,7 +162,10 @@ mod tests {
     use super::*;
     #[test]
     fn approved_tool_only_receives_explicit_arguments() {
-        let config = r#"{"mcpServers":{"library":{"command":"/mock","args":[]}}}"#;
+        let config = json!({"mcpServers":{"library":{"command":std::env::current_exe().unwrap(),"args":[],"allowedTools":["search"]}}}).to_string();
+        let config = config.as_str();
+        assert!(Call::prepare(config, "library write_file {}").is_err());
+        assert!(Call::prepare(config, "library").is_ok());
         let call = Call::prepare(config, r#"library search {"q":"图表"}"#).unwrap();
         let mut sent = vec![];
         let replies = concat!(

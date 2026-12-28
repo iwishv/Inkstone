@@ -479,13 +479,17 @@ Agent 默认以发送时选中的目录内笔记为目标，切换标签后目�
 
 **本地 MCP 工具**
 
+默认只能列出工具；把核实过的只读工具名称填入 `allowedTools` 才能调用。名单只限制发出的请求，不能约束服务进程本身。建议使用只读目录，避免授予写权限。
+
 在应用数据目录（macOS：`~/Library/Application Support/Inkstone/`，Windows：`%APPDATA%\Inkstone`，Linux：`$XDG_DATA_HOME/inkstone` 或 `~/.local/share/inkstone`）创建 `mcp.json`。例如将以下路径换成本机已安装且信任的 stdio 服务和专用资料目录：
 
 ```json
-{"mcpServers":{"notes":{"command":"/absolute/path/to/mcp-server-filesystem","args":["/absolute/path/to/shared-notes"]}}}
+{"mcpServers":{"notes":{"command":"/absolute/path/to/mcp-server-filesystem","args":["/absolute/path/to/shared-notes"],"allowedTools":["list_directory","read_text_file"]}}}
 ```
 
-AI 助手 → 工具，在搜索框输入 `notes` 预览工具列表请求，或输入 `notes list_directory {"path":"/absolute/path/to/shared-notes"}`。点「预览 MCP 请求」后核对程序、参数并确认。每次单独启动服务，支持工具列表首批结果和文本调用，超时 25 秒。结果可丢弃或附到对话，不会自动发送。仅支持绝对路径 command 和 args，不支持远程服务或自定义环境变量。不要把密码、密钥放进参数。
+AI 助手 → 工具，在搜索框输入 `notes` 预览工具列表请求，或输入 `notes list_directory {"path":"/absolute/path/to/shared-notes"}`。点「预览 MCP 请求」后核对程序、参数并确认。每次单独启动服务，支持工具列表首批结果和文本调用，超时 25 秒。结果可丢弃或附到对话，不会自动发送。仅支持绝对路径 command、启动参数 args 和允许名单 allowedTools，不支持远程服务或自定义环境变量。不要把密码、密钥放进参数。
+
+**检索范围**：知识库按工作区检索笔记，单篇上限 512 KiB，索引预算 16 MiB；超限的笔记会跳过。回答附带的检索结果不是对每个论断的核验。
 
 **知识库问答（开发版）**：打开目录，进入 AI 助手 → 输入框下方的模式菜单 → 对话 → 知识库。提问时在后台根据修改时间与文件大小更新本机内存索引，结合关键词、文件名、同义概念及共现词检索，当前笔记使用未保存的草稿。可在同一菜单清除索引。检索无需额外模型；发送问题时会将最多 6 段相关原文及相对路径交给所选模型。如只想离线查看结果，请使用目录搜索的「语义」。
 
