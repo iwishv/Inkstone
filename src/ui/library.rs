@@ -388,6 +388,7 @@ pub(crate) struct Panel {
     task: Option<Task<()>>,
     path: Option<PathBuf>,
     versions: Vec<PathBuf>,
+    compare: Option<usize>,
     preview: Option<(String, String)>,
     undo: Option<Batch>,
     focus: FocusHandle,
@@ -395,7 +396,8 @@ pub(crate) struct Panel {
 
 impl Panel {
     pub fn new(w: &mut Window, cx: &mut Context<Editor>) -> Self {
-        let query = cx.new(|cx| InputState::new(w, cx).placeholder("搜索目录内的笔记"));
+        let query =
+            cx.new(|cx| InputState::new(w, cx).placeholder(crate::locale::tr("搜索目录内的笔记")));
         let replacement =
             cx.new(|cx| InputState::new(w, cx).placeholder("替换为（留空删除匹配内容）"));
         let paths = cx.new(|cx| {
@@ -427,6 +429,7 @@ impl Panel {
             task: None,
             path: None,
             versions: vec![],
+            compare: None,
             preview: None,
             undo: None,
             focus: cx.focus_handle(),
@@ -459,6 +462,7 @@ impl Editor {
         p.preview = None;
         p.path = self.path.clone();
         p.versions.clear();
+        p.compare = None;
         p.invalidate(cx);
         if history {
             w.focus(&p.focus);
@@ -570,6 +574,9 @@ impl Editor {
         cx.notify();
     }
     fn restore_version(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.library.compare.is_some() {
+            return;
+        }
         let p = &self.library;
         let (Some(path), Some((old, new))) = (&p.path, &p.preview) else {
             return;
@@ -639,9 +646,9 @@ impl Editor {
                         .justify_between()
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_lg().child(
                             if p.history {
-                                "版本历史"
+                                crate::locale::tr("版本历史")
                             } else {
-                                "目录搜索"
+                                crate::locale::tr("目录搜索")
                             },
                         ))
                         .child(
@@ -664,36 +671,90 @@ impl Editor {
                 );
             }
             if let Some((old, new)) = &p.preview {
-                list = list.child(diff(old, new));
+                list = list.child(if p.compare.is_some() {
+                    difference(old, new, ["− A", "+ B"])
+                } else {
+                    diff(old, new)
+                });
                 panel = panel.child(
                     row()
                         .child(button("‹ 版本列表").on_click(cx.listener(|s, _, _, cx| {
                             s.library.preview = None;
+                            s.library.compare = None;
                             s.library.status.clear();
                             cx.notify();
                         })))
-                        .child(
-                            button("确认恢复此版")
-                                .bg(ink::active())
-                                .on_click(cx.listener(|s, _, w, cx| s.restore_version(w, cx))),
-                        ),
+                        .when(p.compare.is_none(), |d| {
+                            d.child(
+                                button("确认恢复此版")
+                                    .bg(ink::active())
+                                    .on_click(cx.listener(|s, _, w, cx| s.restore_version(w, cx))),
+                            )
+                        }),
                 );
             } else {
                 for (i, file) in p.versions.iter().enumerate() {
-                    list = list.child(item("version", i).child(versions::label(file)).on_click(
-                        cx.listener(move |s, _, _, cx| {
-                            if let Some(file) = s.library.versions.get(i) {
-                                match fs::read_to_string(file) {
-                                    Ok(text) => {
-                                        s.library.preview = Some((s.snapshot(cx), text));
-                                        s.library.status.clear();
+                    list = list.child(
+                        row()
+                            .child(item("version", i).child(versions::label(file)).on_click(
+                                cx.listener(move |s, _, _, cx| {
+                                    if let Some(file) = s.library.versions.get(i) {
+                                        if let Some(a) = s.library.compare {
+                                            if a == i {
+                                                return;
+                                            }
+                                            let base = &s.library.versions[a];
+                                            match compare_pair(base, file) {
+                                                Ok(pair) => {
+                                                    s.library.status = format!(
+                                                        "A: {}   B: {}",
+                                                        versions::label(base),
+                                                        versions::label(file)
+                                                    );
+                                                    s.library.preview = Some(pair);
+                                                }
+                                                Err(e) => s.library.status = e.to_string(),
+                                            }
+                                            cx.notify();
+                                            return;
+                                        }
+                                        match fs::read_to_string(file) {
+                                            Ok(text) => {
+                                                s.library.preview = Some((s.snapshot(cx), text));
+                                                s.library.status.clear();
+                                            }
+                                            Err(e) => s.library.status = e.to_string(),
+                                        }
+                                        cx.notify();
                                     }
-                                    Err(e) => s.library.status = e.to_string(),
-                                }
-                                cx.notify();
-                            }
-                        }),
-                    ));
+                                }),
+                            ))
+                            .when(p.versions.len() > 1, |d| {
+                                d.child(
+                                    button(if p.compare == Some(i) {
+                                        "取消"
+                                    } else {
+                                        "对比"
+                                    })
+                                    .id(("compare", i))
+                                    .on_click(cx.listener(
+                                        move |s, _, _, cx| {
+                                            let p = &mut s.library;
+                                            p.compare = (p.compare != Some(i)).then_some(i);
+                                            p.status = if p.compare.is_some() {
+                                                format!(
+                                                    "A: {} · 点击另一版本的时间进行对比",
+                                                    versions::label(&p.versions[i])
+                                                )
+                                            } else {
+                                                String::new()
+                                            };
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            }),
+                    );
                 }
             }
         } else {
@@ -829,7 +890,31 @@ fn item(kind: &'static str, i: usize) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|d| d.bg(ink::hover()))
 }
+#[cfg(test)]
+mod comparison_tests {
+    use super::compare_pair;
+    use std::fs;
+    #[test]
+    fn compare_two_snapshots_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        fs::write(&a, "旧稿").unwrap();
+        fs::write(&b, "新版").unwrap();
+        assert_eq!(
+            compare_pair(&a, &b).unwrap(),
+            ("旧稿".to_string(), "新版".to_string())
+        );
+        assert_eq!(fs::read_to_string(&a).unwrap(), "旧稿");
+    }
+}
+fn compare_pair(a: &Path, b: &Path) -> std::io::Result<(String, String)> {
+    Ok((fs::read_to_string(a)?, fs::read_to_string(b)?))
+}
 fn diff(old: &str, new: &str) -> Div {
+    difference(old, new, ["− 当前", "+ 变更后"])
+}
+fn difference(old: &str, new: &str, labels: [&'static str; 2]) -> Div {
     let start = old
         .chars()
         .zip(new.chars())
@@ -845,18 +930,23 @@ fn diff(old: &str, new: &str) -> Div {
         .sum::<usize>();
     let mut d = div().p_2().rounded_md().bg(ink::sidebar());
     if old == new {
-        return d.child("内容相同");
+        return d.child(crate::locale::tr("内容相同"));
     }
     for (label, text, color) in [
-        ("− 当前", old, ink::danger()),
-        ("+ 变更后", new, ink::accent()),
+        (labels[0], old, ink::danger()),
+        (labels[1], new, ink::accent()),
     ] {
         let line_start = text[..start].rfind('\n').map_or(0, |n| n + 1);
         let line_end = text.len() - tail + text[text.len() - tail..].find('\n').unwrap_or(tail);
         let part = &text[line_start..line_end];
         let snippet = if part.is_empty() { "（空）" } else { part };
         d = d
-            .child(div().text_xs().text_color(color).child(label))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(color)
+                    .child(crate::locale::tr(label)),
+            )
             .child(div().child(snippet.to_owned()));
     }
     d
