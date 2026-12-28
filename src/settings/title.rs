@@ -42,7 +42,7 @@ impl Editor {
             list = list.child(
                 panel::row()
                     .id(("title-item", i))
-                    .child(div().flex_1().child(label))
+                    .child(div().flex_1().child(crate::locale::tr(label)))
                     .child(move_to("↑", i.saturating_sub(1), cx))
                     .child(move_to("↓", (i + 1).min(items.len() - 1), cx))
                     .child(

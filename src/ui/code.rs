@@ -167,7 +167,7 @@ impl Editor {
                     ),
             );
         } else {
-            header = header.child("纯文本");
+            header = header.child(crate::locale::tr("纯文本"));
         }
         header = header.child(button("复制代码").id(("code-copy", i)).text_xs().on_click(
             cx.listener(move |s, _, _, cx| {

@@ -10,6 +10,7 @@ portable-pdf = []
 [dependencies]
 ropey = "=2.0.0-beta.1"
 sysinfo = "0.31"
+sys-locale = "0.3"
 html5ever = "0.27"
 markup5ever_rcdom = "0.3"
 sha2 = "0.10"

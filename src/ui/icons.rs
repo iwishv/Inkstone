@@ -74,6 +74,7 @@ pub fn tool(
     selected: bool,
     show_label: bool,
 ) -> Stateful<Div> {
+    let label = crate::locale::tr(label);
     div()
         .id(name)
         .flex_shrink_0()

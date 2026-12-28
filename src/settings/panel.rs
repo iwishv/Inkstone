@@ -14,7 +14,7 @@ pub(super) fn section(s: &'static str) -> Div {
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink::muted())
-        .child(s)
+        .child(crate::locale::tr(s))
 }
 pub(super) fn row() -> Div {
     div().flex().items_center().justify_between().gap_2().py_1()
@@ -90,38 +90,41 @@ impl Editor {
             let active = s.recording == Some(i);
             let key = b.key(&s.values);
             list = list.child(
-                s.highlight(b.label, cx).pr_2().child(b.label).child(
-                    div()
-                        .id(("shortcut", i))
-                        .min_w(px(108.))
-                        .py_1()
-                        .px_2()
-                        .text_center()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .bg(if active {
-                            ink::active()
-                        } else {
-                            ink::sidebar()
-                        })
-                        .text_color(if active || key != b.default {
-                            ink::accent()
-                        } else {
-                            ink::text()
-                        })
-                        .hover(|d| d.bg(ink::hover()))
-                        .child(if active {
-                            "请按组合键…".to_string()
-                        } else {
-                            shortcuts::display(key)
-                        })
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            s.settings.recording = (!active).then_some(i);
-                            s.settings.key_notice = None;
-                            w.focus(&s.settings.focus);
-                            cx.notify();
-                        })),
-                ),
+                s.highlight(b.label, cx)
+                    .pr_2()
+                    .child(crate::locale::tr(b.label))
+                    .child(
+                        div()
+                            .id(("shortcut", i))
+                            .min_w(px(108.))
+                            .py_1()
+                            .px_2()
+                            .text_center()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(if active {
+                                ink::active()
+                            } else {
+                                ink::sidebar()
+                            })
+                            .text_color(if active || key != b.default {
+                                ink::accent()
+                            } else {
+                                ink::text()
+                            })
+                            .hover(|d| d.bg(ink::hover()))
+                            .child(if active {
+                                "请按组合键…".to_string()
+                            } else {
+                                shortcuts::display(key)
+                            })
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.settings.recording = (!active).then_some(i);
+                                s.settings.key_notice = None;
+                                w.focus(&s.settings.focus);
+                                cx.notify();
+                            })),
+                    ),
             );
         }
         div()
@@ -134,7 +137,7 @@ impl Editor {
                 div()
                     .text_xs()
                     .text_color(ink::muted())
-                    .child("点击右侧按键后录入新组合，Esc 取消。"),
+                    .child(crate::locale::tr("点击右侧按键后录入新组合，Esc 取消。")),
             )
             .when_some(s.key_notice.clone().or_else(|| s.error.clone()), |d, e| {
                 d.child(div().text_xs().text_color(ink::danger()).child(e))
@@ -150,7 +153,12 @@ impl Editor {
                             s.apply_settings(w, cx);
                         })),
                     )
-                    .child(div().text_xs().text_color(ink::muted()).child("即时生效")),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(ink::muted())
+                            .child(crate::locale::tr("即时生效")),
+                    ),
             )
     }
     fn font_list(&self, i: usize, cx: &mut Context<Self>) -> Div {
@@ -206,7 +214,7 @@ impl Editor {
                     div()
                         .p_3()
                         .text_color(ink::muted())
-                        .child("未找到匹配的字体"),
+                        .child(crate::locale::tr("未找到匹配的字体")),
                 )
             }))
     }
@@ -277,7 +285,7 @@ impl Editor {
                         _ => ink::text(),
                     })
                     .hover(|d| d.border_color(ink::accent()))
-                    .child(label)
+                    .child(crate::locale::tr(label))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.settings.values.paper = paper;
                         s.settings.values.custom_enabled = false;
@@ -293,21 +301,22 @@ impl Editor {
                     })),
             );
         }
-        let mut body =
-            div()
-                .id(("preferences-body", s.category as usize))
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .when(s.category == Buttons, |d| {
-                    d.child(self.title_preferences(cx))
-                })
-                .when(s.category == Publishing, |d| {
-                    d.child(self.publishing_panel(cx))
-                })
-                .when(s.category == Writing, |d| {
-                    d.child(
-                        s.highlight("沉浸模式", cx).child("沉浸模式").child(
+        let mut body = div()
+            .id(("preferences-body", s.category as usize))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .when(s.category == Buttons, |d| {
+                d.child(self.title_preferences(cx))
+            })
+            .when(s.category == Publishing, |d| {
+                d.child(self.publishing_panel(cx))
+            })
+            .when(s.category == Writing, |d| {
+                d.child(
+                    s.highlight("沉浸模式", cx)
+                        .child(crate::locale::tr("沉浸模式"))
+                        .child(
                             button(if self.tools.writing.focus {
                                 "退出沉浸"
                             } else {
@@ -317,9 +326,11 @@ impl Editor {
                                 s.with_main(cx, |s, w, cx| s.immersive(w, cx))
                             })),
                         ),
-                    )
-                    .child(
-                        s.highlight("打字机模式", cx).child("打字机模式").child(
+                )
+                .child(
+                    s.highlight("打字机模式", cx)
+                        .child(crate::locale::tr("打字机模式"))
+                        .child(
                             button(if self.tools.writing.typewriter {
                                 "已开启"
                             } else {
@@ -328,95 +339,113 @@ impl Editor {
                             .id("writer-mode")
                             .on_click(cx.listener(|s, _, _, cx| s.typewriter(cx))),
                         ),
-                    )
+                )
+                .child(
+                    s.highlight("选中文字显示工具栏", cx)
+                        .child(crate::locale::tr("选中文字显示工具栏"))
+                        .child(
+                            button(if v.toolbar { "已开启" } else { "已关闭" })
+                                .id("toggle-toolbar")
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    s.settings.values.toolbar = !s.settings.values.toolbar;
+                                    s.apply_settings(w, cx);
+                                })),
+                        ),
+                )
+                .child(section("写作体验"))
+                .child(self.writing_options(cx))
+            })
+            .when(s.category == Maintenance, |d| {
+                d.child(section("维护"))
                     .child(
-                        s.highlight("选中文字显示工具栏", cx)
-                            .child("选中文字显示工具栏")
+                        s.highlight("本地诊断日志 · 最多 10 份", cx)
+                            .child(crate::locale::tr("本地诊断日志 · 最多 10 份"))
+                            .child(button("打开目录").on_click(cx.listener(|s, _, _, cx| {
+                                match crate::app::diagnostics::directory() {
+                                    Ok(path) => cx.open_with_system(&path),
+                                    Err(e) => {
+                                        s.message = format!("打开诊断目录失败：{e}");
+                                        cx.notify();
+                                    }
+                                }
+                            }))),
+                    )
+                    .child(row().child(crate::locale::tr("图片与公式缓存")).child(
+                        button("清理缓存").on_click(cx.listener(|s, _, _, cx| {
+                            s.clear_figures();
+                            s.math_cache.clear();
+                            s.formulas = Default::default();
+                            s.message = "已清理缓存，当前可见内容将按需加载".into();
+                            cx.notify();
+                        })),
+                    ))
+                    .child(section("应用更新"))
+                    .child(
+                        s.highlight("启动时检查更新", cx)
+                            .child(crate::locale::tr("启动时检查更新"))
                             .child(
-                                button(if v.toolbar { "已开启" } else { "已关闭" })
-                                    .id("toggle-toolbar")
+                                button(if v.updates { "已开启" } else { "已关闭" })
+                                    .id("toggle-updates")
                                     .on_click(cx.listener(|s, _, w, cx| {
-                                        s.settings.values.toolbar = !s.settings.values.toolbar;
+                                        s.settings.values.updates = !s.settings.values.updates;
                                         s.apply_settings(w, cx);
                                     })),
                             ),
                     )
-                    .child(section("写作体验"))
-                    .child(self.writing_options(cx))
-                })
-                .when(s.category == Maintenance, |d| {
-                    d.child(section("维护"))
-                        .child(
-                            s.highlight("本地诊断日志 · 最多 10 份", cx)
-                                .child("本地诊断日志 · 最多 10 份")
-                                .child(button("打开目录").on_click(cx.listener(|s, _, _, cx| {
-                                    match crate::app::diagnostics::directory() {
-                                        Ok(path) => cx.open_with_system(&path),
-                                        Err(e) => {
-                                            s.message = format!("打开诊断目录失败：{e}");
-                                            cx.notify();
-                                        }
-                                    }
-                                }))),
-                        )
-                        .child(
-                            row()
-                                .child("图片与公式缓存")
-                                .child(button("清理缓存").on_click(cx.listener(|s, _, _, cx| {
-                                    s.clear_figures();
-                                    s.math_cache.clear();
-                                    s.formulas = Default::default();
-                                    s.message = "已清理缓存，当前可见内容将按需加载".into();
-                                    cx.notify();
-                                }))),
-                        )
-                        .child(section("应用更新"))
-                        .child(
-                            s.highlight("启动时检查更新", cx)
-                                .child("启动时检查更新")
-                                .child(
-                                    button(if v.updates { "已开启" } else { "已关闭" })
-                                        .id("toggle-updates")
-                                        .on_click(cx.listener(|s, _, w, cx| {
-                                            s.settings.values.updates = !s.settings.values.updates;
-                                            s.apply_settings(w, cx);
-                                        })),
-                                ),
-                        )
-                        .child(self.update_panel(cx))
-                })
-                .when(s.category == Appearance, |d| {
-                    d.child(section("外观"))
-                        .child(modes)
-                        .child(section("写作背景"))
-                        .child(papers)
-                        .child(self.background_settings(cx))
-                        .child(
-                            s.highlight("自定义背景与文字", cx)
-                                .child("自定义背景与文字")
-                                .child(button("编辑配色  ›").on_click(cx.listener(
-                                    |s, _, w, cx| s.open_extra(super::extras::Tool::Theme, w, cx),
-                                ))),
-                        )
-                })
-                .when(s.category == Fonts, |d| {
-                    d.child(section("字体")).child(
-                        div()
-                            .rounded_lg()
-                            .p_3()
-                            .bg(v.page_color())
-                            .text_size(px(v.size()))
-                            .line_height(px(v.height(0)))
-                            .child(v.text("墨页 · Moyink".into(), vec![], false, false))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_family(v.fonts[2].clone())
-                                    .text_color(ink::accent())
-                                    .child("let page = 1;"),
-                            ),
+                    .child(self.update_panel(cx))
+            })
+            .when(s.category == Appearance, |d| {
+                let mut languages = div().flex().gap_1();
+                use crate::locale::Language;
+                for (label, lang) in [
+                    ("跟随系统", Language::System),
+                    ("中文", Language::Chinese),
+                    ("English", Language::English),
+                ] {
+                    languages = languages.child(
+                        button(label)
+                            .id(("language", lang as usize))
+                            .when(v.language == lang, |d| d.bg(ink::active()))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.settings.values.language = lang;
+                                lang.activate(cx);
+                                s.apply_settings(w, cx);
+                            })),
+                    );
+                }
+                d.child(section("语言 / Language"))
+                    .child(languages)
+                    .child(section("外观"))
+                    .child(modes)
+                    .child(section("写作背景"))
+                    .child(papers)
+                    .child(self.background_settings(cx))
+                    .child(
+                        s.highlight("自定义背景与文字", cx)
+                            .child(crate::locale::tr("自定义背景与文字"))
+                            .child(button("编辑配色  ›").on_click(cx.listener(|s, _, w, cx| {
+                                s.open_extra(super::extras::Tool::Theme, w, cx)
+                            }))),
                     )
-                });
+            })
+            .when(s.category == Fonts, |d| {
+                d.child(section("字体")).child(
+                    div()
+                        .rounded_lg()
+                        .p_3()
+                        .bg(v.page_color())
+                        .text_size(px(v.size()))
+                        .line_height(px(v.height(0)))
+                        .child(v.text("墨页 · Moyink".into(), vec![], false, false))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_family(v.fonts[2].clone())
+                                .text_color(ink::accent())
+                                .child("let page = 1;"),
+                        ),
+                )
+            });
         if s.category == Fonts {
             let q = s.filter(cx);
             let metric = !q.is_empty() && SCALES.iter().any(|(label, ..)| label.contains(&q));
@@ -425,27 +454,29 @@ impl Editor {
                     continue;
                 }
                 body = body.child(
-                    s.highlight(label, cx).child(*label).child(
-                        div()
-                            .id(("role", i))
-                            .rounded_md()
-                            .hover(|d| d.bg(ink::hover()))
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .max_w(px(208.))
-                            .truncate()
-                            .text_color(ink::accent())
-                            .child(format!("{}  ›", font_label(&v.fonts[i])))
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                s.settings.picker = Some(i);
-                                s.settings.query.update(cx, |q, cx| {
-                                    q.set_value("", w, cx);
-                                    q.focus(w, cx);
-                                });
-                                cx.notify();
-                            })),
-                    ),
+                    s.highlight(label, cx)
+                        .child(crate::locale::tr(label))
+                        .child(
+                            div()
+                                .id(("role", i))
+                                .rounded_md()
+                                .hover(|d| d.bg(ink::hover()))
+                                .cursor_pointer()
+                                .px_2()
+                                .py_1()
+                                .max_w(px(208.))
+                                .truncate()
+                                .text_color(ink::accent())
+                                .child(format!("{}  ›", font_label(&v.fonts[i])))
+                                .on_click(cx.listener(move |s, _, w, cx| {
+                                    s.settings.picker = Some(i);
+                                    s.settings.query.update(cx, |q, cx| {
+                                        q.set_value("", w, cx);
+                                        q.focus(w, cx);
+                                    });
+                                    cx.notify();
+                                })),
+                        ),
                 );
             }
             body = body.child(section("排版"));
@@ -466,7 +497,7 @@ impl Editor {
                 body = body.child(
                     s.highlight(label, cx)
                         .id(("setting", i))
-                        .child(label)
+                        .child(crate::locale::tr(label))
                         .child(
                             div()
                                 .flex()
@@ -500,7 +531,7 @@ impl Editor {
                         div()
                             .text_xs()
                             .text_color(ink::muted())
-                            .child("更改即时生效"),
+                            .child(crate::locale::tr("更改即时生效")),
                     ),
             )
         }))

@@ -229,7 +229,7 @@ impl Editor {
                             .text_xs()
                             .text_color(ink::accent())
                             .cursor_pointer()
-                            .child("从此分支")
+                            .child(crate::locale::tr("从此分支"))
                             .on_click(cx.listener(move |s, _, w, cx| s.fork_chat(i, w, cx))),
                     );
                 }
@@ -239,7 +239,7 @@ impl Editor {
                         .text_xs()
                         .text_color(ink::accent())
                         .cursor_pointer()
-                        .child("编辑重试")
+                        .child(crate::locale::tr("编辑重试"))
                         .on_click(cx.listener(move |s, _, w, cx| {
                             let a = s.ai();
                             if let Some((q, _)) = a.history.get(i) {
@@ -259,7 +259,7 @@ impl Editor {
                         .cursor_pointer()
                         .text_xs()
                         .text_color(ink::accent())
-                        .child("复制")
+                        .child(crate::locale::tr("复制"))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if let Some((_, r)) = s.ai().history.get(i) {
                                 cx.write_to_clipboard(ClipboardItem::new_string(r.clone()));

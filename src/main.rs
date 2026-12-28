@@ -5,6 +5,7 @@ mod document;
 mod editor;
 mod export;
 mod live;
+mod locale;
 mod math;
 mod media;
 mod navigator;

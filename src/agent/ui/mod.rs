@@ -138,7 +138,7 @@ impl Editor {
                 div()
                     .flex_1()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("AI 助手"),
+                    .child(crate::locale::tr("AI 助手")),
             )
             .when(
                 !a.setup && !busy && a.change.is_none() && a.plan.is_none(),

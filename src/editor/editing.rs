@@ -32,8 +32,10 @@ pub(crate) fn pattern(q: &str, regex: bool, case: bool) -> Result<Regex, regex::
 
 impl Tools {
     pub fn new(w: &mut Window, cx: &mut Context<Editor>) -> Self {
-        let query = cx.new(|cx| InputState::new(w, cx).placeholder("查找 Markdown"));
-        let replacement = cx.new(|cx| InputState::new(w, cx).placeholder("替换为"));
+        let query =
+            cx.new(|cx| InputState::new(w, cx).placeholder(crate::locale::tr("查找 Markdown")));
+        let replacement =
+            cx.new(|cx| InputState::new(w, cx).placeholder(crate::locale::tr("替换为")));
         cx.subscribe_in(&query, w, |s, _, ev: &InputEvent, _, cx| {
             if !s.tools.open {
                 return;
@@ -417,7 +419,7 @@ impl Editor {
                 div()
                     .p_2()
                     .text_color(ink::muted())
-                    .child("使用 # 标题生成大纲"),
+                    .child(crate::locale::tr("使用 # 标题生成大纲")),
             )
         })
     }

@@ -21,8 +21,12 @@ impl Editor {
         }
         let mut fields = stack().w_full().child(choices);
         if openai && cfg!(any(target_os = "linux", target_os = "macos")) {
-            let mut methods =
-                line().child(div().text_xs().text_color(ink::muted()).child("连接方式"));
+            let mut methods = line().child(
+                div()
+                    .text_xs()
+                    .text_color(ink::muted())
+                    .child(crate::locale::tr("连接方式")),
+            );
             for (i, label) in [(CHATGPT, "浏览器授权"), (OPENAI_API, "API Key")] {
                 methods = methods.child(pill(label, a.editing == i).on_click(cx.listener(
                     move |s, _, w, cx| {
@@ -90,7 +94,7 @@ impl Editor {
                     "OpenAI 兼容 · Base URL"
                 })
                 .child(Input::new(&a.base))
-                .child("模型 ID")
+                .child(crate::locale::tr("模型 ID"))
                 .child(Input::new(&a.models))
                 .child(if cfg!(target_os = "macos") {
                     "API Key · macOS 钥匙串"
@@ -124,7 +128,7 @@ impl Editor {
                     );
                 }
                 if a.fetching {
-                    fields = fields.child("正在刷新…");
+                    fields = fields.child(crate::locale::tr("正在刷新…"));
                 } else {
                     fields = fields.child(
                         pill(

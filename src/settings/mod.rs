@@ -66,6 +66,7 @@ impl Paper {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub(super) struct Values {
+    language: crate::locale::Language,
     wallpaper: Option<PathBuf>,
     wallpaper_opacity: i32,
     publishing: export::Options,
@@ -89,6 +90,7 @@ pub(super) struct Values {
 impl Default for Values {
     fn default() -> Self {
         Self {
+            language: Default::default(),
             publishing: Default::default(),
             wallpaper: None,
             wallpaper_opacity: 10,
@@ -333,6 +335,7 @@ impl Settings {
             .and_then(|p| fs::read(p).ok())
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
+        values.language.activate(cx);
         // Keep saved choices until the picker actually needs the full catalogue.
         let mut seen = Vec::new();
         values.title_actions.retain(|(a, _)| {
@@ -364,7 +367,8 @@ impl Settings {
             values.normalize(&names);
             names
         };
-        let query = cx.new(|cx| InputState::new(w, cx).placeholder("搜索本机字体"));
+        let query =
+            cx.new(|cx| InputState::new(w, cx).placeholder(crate::locale::tr("搜索本机字体")));
         let editor = cx.weak_entity();
         cx.intercept_keystrokes(move |event, w, cx| {
             let Some(editor) = editor.upgrade() else {
@@ -419,7 +423,7 @@ impl Settings {
             values,
             window: None,
             main: w.window_handle(),
-            search: cx.new(|cx| InputState::new(w, cx).placeholder("搜索设置…")),
+            search: cx.new(|cx| InputState::new(w, cx).placeholder(crate::locale::tr("搜索设置…"))),
             category: Default::default(),
             #[cfg(target_os = "macos")]
             names: Vec::new(),
@@ -599,6 +603,9 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             match i {
                                 1 => {
                                     s.select_settings(window::Category::Fonts, None, w, cx);
+                                    s.settings.values.language = crate::locale::Language::English;
+                                    s.settings.values.language.activate(cx);
+                                    assert_eq!(crate::locale::tr("保存"), "Save");
                                     s.settings.values.mode = Mode::Dark;
                                     s.settings.values.paper = Paper::Mist;
                                     s.settings.values.metrics = [21, 190, 18, 720];
@@ -617,6 +624,9 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                         serde_json::from_slice::<Values>(&fs::read(&file).unwrap())
                                             .unwrap()
                                     );
+                                    s.settings.values.language = crate::locale::Language::Chinese;
+                                    s.settings.values.language.activate(cx);
+                                    assert_eq!(crate::locale::tr("保存"), "保存");
                                     s.settings.values.mode = Mode::Light;
                                     s.settings.values.paper = Paper::Classic;
                                     s.apply_settings(w, cx);

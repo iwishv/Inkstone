@@ -30,7 +30,7 @@ impl Editor {
     pub(super) fn writing_options(&self, cx: &mut Context<Self>) -> Div {
         let v = &self.settings.values;
         let mut pane = div().flex().flex_col().child(
-            row().child("段落聚焦").child(
+            row().child(crate::locale::tr("段落聚焦")).child(
                 button(if v.paragraph_focus {
                     "已开启"
                 } else {

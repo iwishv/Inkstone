@@ -172,65 +172,64 @@ impl Editor {
                     .on_click(cx.listener(move |s, _, _, cx| s.export_note(kind, cx))),
             );
         }
-        let mut panel =
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(section("编辑器排版"))
-                .child(themes)
-                .child(
-                    button("保存当前字体、间距与配色为自定义")
-                        .text_xs()
-                        .on_click(cx.listener(|s, _, w, cx| {
-                            let v = &mut s.settings.values;
-                            v.custom_style = Some(Style::current(v));
-                            s.apply_settings(w, cx);
-                            s.message = "已保存自定义排版".into();
-                        })),
-                )
-                .child(section(if self.settings.running {
-                    "正在导出…"
-                } else {
-                    "导出当前笔记"
-                }))
-                .child(formats)
-                .child(row().child("TeX 模板").child(
-                    button(TEMPLATES[opts.template % 3]).on_click(cx.listener(|s, _, w, cx| {
-                        let p = &mut s.settings.values.publishing;
-                        p.template = (p.template % 3 + 1) % 3;
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(section("编辑器排版"))
+            .child(themes)
+            .child(
+                button("保存当前字体、间距与配色为自定义")
+                    .text_xs()
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        let v = &mut s.settings.values;
+                        v.custom_style = Some(Style::current(v));
                         s.apply_settings(w, cx);
+                        s.message = "已保存自定义排版".into();
                     })),
-                ))
-                .child(
-                    row()
-                        .child("PDF 纸张")
-                        .child(button(PAPERS[opts.paper % 4]).on_click(cx.listener(
-                            |s, _, w, cx| {
-                                let p = &mut s.settings.values.publishing;
-                                p.paper = (p.paper % 4 + 1) % 4;
-                                s.apply_settings(w, cx);
-                            },
-                        )))
-                        .child(
-                            button(if opts.numbers {
-                                "页码：开"
-                            } else {
-                                "页码：关"
-                            })
-                            .on_click(cx.listener(|s, _, w, cx| {
-                                let p = &mut s.settings.values.publishing;
-                                p.numbers = !p.numbers;
-                                s.apply_settings(w, cx);
-                            })),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(ink::muted())
-                        .child("PDF 页边距（毫米）"),
-                );
+            )
+            .child(section(if self.settings.running {
+                "正在导出…"
+            } else {
+                "导出当前笔记"
+            }))
+            .child(formats)
+            .child(row().child(crate::locale::tr("TeX 模板")).child(
+                button(TEMPLATES[opts.template % 3]).on_click(cx.listener(|s, _, w, cx| {
+                    let p = &mut s.settings.values.publishing;
+                    p.template = (p.template % 3 + 1) % 3;
+                    s.apply_settings(w, cx);
+                })),
+            ))
+            .child(
+                row()
+                    .child(crate::locale::tr("PDF 纸张"))
+                    .child(
+                        button(PAPERS[opts.paper % 4]).on_click(cx.listener(|s, _, w, cx| {
+                            let p = &mut s.settings.values.publishing;
+                            p.paper = (p.paper % 4 + 1) % 4;
+                            s.apply_settings(w, cx);
+                        })),
+                    )
+                    .child(
+                        button(if opts.numbers {
+                            "页码：开"
+                        } else {
+                            "页码：关"
+                        })
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            let p = &mut s.settings.values.publishing;
+                            p.numbers = !p.numbers;
+                            s.apply_settings(w, cx);
+                        })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(ink::muted())
+                    .child(crate::locale::tr("PDF 页边距（毫米）")),
+            );
         for i in [0usize, 2] {
             let mut line = row();
             for j in i..i + 2 {

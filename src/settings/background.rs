@@ -185,7 +185,7 @@ impl Editor {
         let s = &self.settings;
         let path = s.values.wallpaper.as_ref();
         let mut view = div().flex().flex_col().gap_1().flex_shrink_0().child(
-            panel::row().child("背景图片").child(
+            panel::row().child(crate::locale::tr("背景图片")).child(
                 div()
                     .flex()
                     .gap_1()
@@ -207,7 +207,7 @@ impl Editor {
             ),
         );
         if s.background.task.is_some() {
-            view = view.child("正在加载背景图片…");
+            view = view.child(crate::locale::tr("正在加载背景图片…"));
         } else if let Some(msg) = s.background.notice {
             view = view.child(div().text_xs().text_color(ink::danger()).child(msg));
         }
@@ -255,7 +255,7 @@ impl Editor {
                         ),
                 )
                 .child(
-                    panel::row().child("图片不透明度").child(
+                    panel::row().child(crate::locale::tr("图片不透明度")).child(
                         div()
                             .flex()
                             .items_center()

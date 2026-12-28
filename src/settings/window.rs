@@ -114,7 +114,7 @@ impl Editor {
             let result = cx.open_window(
                 WindowOptions {
                     titlebar: Some(TitlebarOptions {
-                        title: Some("设置 · 墨页".into()),
+                        title: Some(crate::locale::tr("设置 · 墨页").into()),
                         ..Default::default()
                     }),
                     window_min_size: Some(size(px(660.), px(440.))),
@@ -247,14 +247,14 @@ impl Editor {
                             .text_color(ink::accent())
                             .font_weight(FontWeight::SEMIBOLD)
                     })
-                    .child(label)
+                    .child(crate::locale::tr(label))
                     .when(!q.is_empty(), |d| {
                         d.child(
                             div()
                                 .text_xs()
                                 .text_color(ink::accent())
                                 .bg(ink::active())
-                                .child(term),
+                                .child(crate::locale::tr(term)),
                         )
                     })
                     .on_click(cx.listener(move |s, _, w, cx| {
@@ -274,7 +274,7 @@ impl Editor {
             .on_action(cx.listener(|s, _: &Finish, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|s, _: &CloseNote, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|_, _: &Preferences, w, _| w.activate_window()))
-            .child(nav.when(count == 0, |d| d.child("没有匹配的设置")))
+            .child(nav.when(count == 0, |d| d.child(crate::locale::tr("没有匹配的设置"))))
             .child(
                 div()
                     .flex()
@@ -292,7 +292,7 @@ impl Editor {
                                 div()
                                     .text_lg()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(current),
+                                    .child(crate::locale::tr(current)),
                             )
                             .child(
                                 button("完成")

@@ -19,7 +19,9 @@ fn keywords(cat: Category, tool: Option<Tool>) -> &'static str {
         };
     }
     match cat {
-        Appearance => "浅色 深色 跟随系统 纯白 暖纸 护眼绿 壁纸 背景图片 不透明度 自定义背景",
+        Appearance => {
+            "语言 language 浅色 深色 跟随系统 纯白 暖纸 护眼绿 壁纸 背景图片 不透明度 自定义背景"
+        }
         Fonts => "中文字体 英文字体 代码字体 正文字号 行距 段间距 正文宽度 font",
         Writing => "沉浸模式 段落聚焦 打字机模式 选中文字显示工具栏 光标",
         Buttons => "标题栏 查找 源码 预览 打开 保存 AI 助手 排序 隐藏",
@@ -34,7 +36,9 @@ pub(super) fn hit(cat: Category, tool: Option<Tool>, q: &str) -> Option<&'static
     if !q.is_empty() && keywords(cat, tool).to_lowercase().contains(q) && q.contains(' ') {
         return Some(label);
     }
-    let matches = |s: &&'static str| s.to_lowercase().contains(q);
+    let matches = |s: &&'static str| {
+        s.to_lowercase().contains(q) || crate::locale::tr(s).to_lowercase().contains(q)
+    };
     std::iter::once(label)
         .chain(keywords(cat, tool).split_whitespace())
         .find(matches)

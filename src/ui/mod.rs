@@ -23,6 +23,6 @@ pub(crate) fn button_base(name: &'static str) -> Stateful<Div> {
         .rounded_md()
         .text_sm()
         .text_color(ink::accent())
-        .child(name)
+        .child(crate::locale::tr(name))
 }
 pub(crate) const TITLE_HEIGHT: f32 = 40.;
