@@ -70,6 +70,15 @@ impl Editor {
             .min_h_0()
             .overflow_y_scroll();
         for (i, b) in shortcuts::KEYS.iter().enumerate() {
+            let query = s.filter(cx);
+            if !query.is_empty()
+                && shortcuts::KEYS
+                    .iter()
+                    .any(|item| item.label.contains(&query))
+                && !b.label.contains(&query)
+            {
+                continue;
+            }
             if let Some(label) = match b.id {
                 "h1" => Some("标题与正文"),
                 "bold" => Some("行内格式"),
@@ -409,7 +418,12 @@ impl Editor {
                     )
                 });
         if s.category == Fonts {
+            let q = s.filter(cx);
+            let metric = !q.is_empty() && SCALES.iter().any(|(label, ..)| label.contains(&q));
             for (i, label) in ROLES.iter().enumerate() {
+                if metric {
+                    continue;
+                }
                 body = body.child(
                     s.highlight(label, cx).child(*label).child(
                         div()
@@ -436,6 +450,9 @@ impl Editor {
             }
             body = body.child(section("排版"));
             for (i, (label, min, max, step)) in SCALES.iter().copied().enumerate() {
+                if metric && !label.contains(&q) {
+                    continue;
+                }
                 let value = v.metrics[i];
                 let stepper = |symbol: &'static str, delta: i32, cx: &mut Context<Self>| {
                     button(symbol)

@@ -31,6 +31,9 @@ fn keywords(cat: Category, tool: Option<Tool>) -> &'static str {
 }
 pub(super) fn hit(cat: Category, tool: Option<Tool>, q: &str) -> Option<&'static str> {
     let label = tool.map(Tool::name).unwrap_or(cat.label());
+    if !q.is_empty() && keywords(cat, tool).to_lowercase().contains(q) && q.contains(' ') {
+        return Some(label);
+    }
     let matches = |s: &&'static str| s.to_lowercase().contains(q);
     std::iter::once(label)
         .chain(keywords(cat, tool).split_whitespace())

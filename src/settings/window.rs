@@ -138,9 +138,31 @@ impl Editor {
                     });
                     let search = owner.read(cx).settings.search.clone();
                     let view = cx.new(|cx| {
-                        cx.subscribe(&search, |_: &mut SettingsWindow, _, _: &InputEvent, cx| {
-                            cx.notify()
-                        })
+                        cx.subscribe_in(
+                            &search,
+                            win,
+                            |view: &mut SettingsWindow, _, event: &InputEvent, w, cx| {
+                                if matches!(event, InputEvent::Change) {
+                                    let _ = view.0.update(cx, |s, cx| {
+                                        let q = s.settings.filter(cx);
+                                        // Never discard a credential draft or launch external tools while typing.
+                                        if !q.is_empty()
+                                            && s.settings.window == Some(w.window_handle())
+                                            && s.settings.extras.tool.is_none()
+                                            && s.settings.category != Ai
+                                            && let Some((cat, None)) = search::destinations()
+                                                .find(|&(c, t)| search::hit(c, t, &q).is_some())
+                                            && cat != Ai
+                                            && cat != s.settings.category
+                                        {
+                                            s.select_settings(cat, None, w, cx);
+                                            w.focus(&s.settings.search.read(cx).focus_handle(cx));
+                                        }
+                                    });
+                                }
+                                cx.notify()
+                            },
+                        )
                         .detach();
                         cx.observe(&owner, |_, _, cx| cx.notify()).detach();
                         cx.observe_release_in(&owner, win, |_, _, w, _| w.remove_window())
