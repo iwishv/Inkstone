@@ -358,7 +358,7 @@ impl Editor {
         self.nav.selected = 0;
         cx.notify();
         if mode == Mode::Commands {
-            self.nav.items = commands::items();
+            self.nav.items = commands::items(&self.settings.values);
             self.nav.filter(cx);
             return;
         }
@@ -547,7 +547,7 @@ impl Editor {
         if mode == Mode::Commands {
             if let Some(&id) = self.nav.shown.get(index) {
                 self.close_nav(w, cx);
-                w.dispatch_action(commands::action(id), cx);
+                commands::execute(id, self, w, cx);
             }
             return;
         }
@@ -806,7 +806,7 @@ impl Editor {
                             .items_center()
                             .justify_between()
                             .pb_2()
-                            .child(title)
+                            .child(crate::locale::tr(title))
                             .child(
                                 button("关闭")
                                     .on_click(cx.listener(|s, _, w, cx| s.close_nav(w, cx))),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::settings::shortcuts::{KEYS, display};
 
 type Command = (
     &'static str,
@@ -75,9 +76,23 @@ const COMMANDS: &[Command] = &[
     }),
     ("生成参考文献 · APA", "apa", "", || Box::new(BibAPA)),
     ("通过 DOI 导入文献", "doi", "", || Box::new(ImportDoi)),
-    ("加粗", "bold", "", || Box::new(Bold)),
-    ("斜体", "italic", "", || Box::new(Italic)),
-    ("插入链接", "link", "", || Box::new(Link)),
+    ("上一标签", "previous tab", "", || Box::new(PrevTab)),
+    ("下一标签", "next tab", "", || Box::new(NextTab)),
+    ("关闭标签", "close tab", "W", || Box::new(CloseNote)),
+    ("下一处", "find next", "G", || Box::new(FindNext)),
+    ("上一处", "find previous", "⇧G", || Box::new(FindPrev)),
+    (
+        "从本机 Zotero 导入最近 100 条",
+        "zotero import",
+        "",
+        || Box::new(Zotero),
+    ),
+    (
+        "生成或更新参考文献",
+        "update bibliography",
+        "",
+        || Box::new(Bibliography),
+    ),
     ("AI 助手", "assistant", "J", || Box::new(Assistant)),
     ("询问选区", "ask selection", "L", || {
         Box::new(AskSelection)
@@ -90,11 +105,11 @@ const COMMANDS: &[Command] = &[
     }),
 ];
 
-pub(super) fn items() -> Vec<Choice> {
+pub(super) fn items(values: &settings::Values) -> Vec<Choice> {
     COMMANDS
         .iter()
         .map(|&(name, _, keys, _)| Choice {
-            caption: name.into(),
+            caption: crate::locale::tr(name).into(),
             detail: if keys.is_empty() {
                 String::new()
             } else if cfg!(target_os = "macos") {
@@ -105,15 +120,49 @@ pub(super) fn items() -> Vec<Choice> {
             insert: None,
             path: None,
         })
+        .chain(KEYS.iter().map(|k| Choice {
+            caption: crate::locale::tr(k.label).into(),
+            detail: display(k.key(values)),
+            insert: None,
+            path: None,
+        }))
         .collect()
 }
 
 pub(super) fn rank(id: usize, q: &str) -> Option<usize> {
-    let (name, keywords, _, _) = COMMANDS[id];
-    score(name, q).into_iter().chain(score(keywords, q)).min()
+    let (name, keywords) = if let Some(&(name, keys, _, _)) = COMMANDS.get(id) {
+        (name, keys)
+    } else {
+        let key = &KEYS[id - COMMANDS.len()];
+        let alias = match key.id {
+            "h1" => "heading 1",
+            "h2" => "heading 2",
+            "h3" => "heading 3",
+            "h4" => "heading 4",
+            "h5" => "heading 5",
+            "h6" => "heading 6",
+            "paragraph" => "paragraph body",
+            "quote" => "blockquote",
+            "numbers" => "ordered list",
+            "bullets" => "unordered list",
+            "task" => "task list",
+            "inline-ai" => "inline ai",
+            "link" => "插入链接 link",
+            other => other,
+        };
+        (key.label, alias)
+    };
+    [name, keywords, crate::locale::english_label(name)]
+        .into_iter()
+        .filter_map(|v| score(v, q))
+        .min()
 }
-pub(super) fn action(id: usize) -> Box<dyn gpui::Action> {
-    (COMMANDS[id].3)()
+pub(super) fn execute(id: usize, editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>) {
+    if let Some(command) = COMMANDS.get(id) {
+        w.dispatch_action((command.3)(), cx);
+    } else if let Some(binding) = KEYS.get(id - COMMANDS.len()) {
+        editor.run_format(binding, w, cx);
+    }
 }
 
 #[cfg(test)]
@@ -121,7 +170,7 @@ mod tests {
     #[test]
     fn search_commands() {
         let matches = |q: &str| {
-            super::items()
+            super::items(&crate::settings::Values::default())
                 .into_iter()
                 .enumerate()
                 .filter(|(i, _)| super::rank(*i, q).is_some())
@@ -131,6 +180,8 @@ mod tests {
         assert_eq!(matches("分屏"), matches("split"));
         assert_eq!(matches("分屏").len(), 2);
         assert_eq!(matches("quick open"), ["快速打开"]);
+        assert!(matches("zotero").iter().any(|v| v.contains("Zotero")));
+        assert!(matches("heading 3").iter().any(|v| v == "三级标题"));
         assert!(matches("不存在的命令").is_empty());
     }
 }

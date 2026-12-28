@@ -395,6 +395,17 @@ impl Editor {
         else {
             return false;
         };
+        self.run_format(binding, w, cx)
+    }
+    pub(crate) fn run_format(
+        &mut self,
+        binding: &Binding,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.pending || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+            return false;
+        }
         match binding.op {
             Format::Rewrite => self.toggle_ai(true, true, w, cx),
             Inline(mark) => self.format_selection(mark, w, cx),
