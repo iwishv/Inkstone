@@ -28,6 +28,9 @@ pub fn note(path: &Path) -> bool {
     )
 }
 fn settings() -> Option<PathBuf> {
+    if cfg!(feature = "layout-test") {
+        return None;
+    }
     crate::platform::data_path("last-folder")
 }
 impl Tree {
@@ -46,6 +49,9 @@ impl Tree {
         Self::open(platform::decode_path(bytes)?).ok()
     }
     pub fn remember(&self) -> io::Result<()> {
+        if cfg!(feature = "layout-test") {
+            return Ok(());
+        }
         let path = settings().ok_or(io::ErrorKind::NotFound)?;
         fs::create_dir_all(path.parent().unwrap())?;
         fs::write(path, self.root.as_os_str().as_encoded_bytes())

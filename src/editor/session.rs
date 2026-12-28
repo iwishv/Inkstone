@@ -13,6 +13,11 @@ impl Editor {
             cx.notify();
         })
         .detach();
+        let tree = Tree::restore();
+        let mut panels = ui::panels::Panels::default();
+        if let Some(t) = &tree {
+            let _ = panels.switch(t.root.clone());
+        }
         let focus = cx.focus_handle();
         window.focus(&focus);
         Self {
@@ -21,7 +26,7 @@ impl Editor {
             embedded: false,
             smooth: None,
             multi: Default::default(),
-            panels: Default::default(),
+            panels,
             grid_state: Default::default(),
             settings,
             updates: Default::default(),
@@ -38,7 +43,7 @@ impl Editor {
             formulas: Default::default(),
             media: Default::default(),
             tools,
-            tree: Tree::restore(),
+            tree,
             newline: "\n",
             sheet: ScrollHandle::new(),
             layout_cache: Default::default(),

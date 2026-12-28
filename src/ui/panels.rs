@@ -45,6 +45,9 @@ struct Drag {
 
 pub(crate) struct Panels {
     sizes: Sizes,
+    fallback: Sizes,
+    roots: Vec<(PathBuf, Sizes)>,
+    active_root: Option<PathBuf>,
     file: Option<PathBuf>,
     drag: Option<Drag>,
     pub(super) height: std::cell::Cell<f32>,
@@ -66,19 +69,76 @@ impl Panels {
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
+        let roots = file
+            .as_ref()
+            .and_then(|p| std::fs::read(p.with_file_name("workspaces.json")).ok())
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default();
         Self {
             sizes,
+            fallback: sizes,
+            roots,
+            active_root: None,
             file,
             drag: None,
             height: Default::default(),
         }
     }
-    fn save(&self) -> std::io::Result<()> {
+    pub(crate) fn roots(&self) -> impl Iterator<Item = &PathBuf> {
+        self.roots.iter().map(|(p, _)| p)
+    }
+    // Other windows may have saved different folders since this window opened.
+    fn refresh_roots(&mut self) -> std::io::Result<()> {
+        if let Some(path) = &self.file {
+            let file = path.with_file_name("workspaces.json");
+            if file.try_exists()? {
+                self.roots = serde_json::from_slice(&std::fs::read(file)?)?;
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn switch(&mut self, root: PathBuf) -> std::io::Result<()> {
+        if self.active_root.as_ref() == Some(&root) {
+            return Ok(());
+        }
+        self.drag = None;
+        let loaded = self.refresh_roots();
+        self.sizes = self
+            .roots
+            .iter()
+            .find(|(p, _)| p == &root)
+            .map(|(_, s)| *s)
+            .unwrap_or(self.fallback);
+        self.active_root = Some(root);
+        loaded?;
+        self.persist_sizes()
+    }
+    fn save(&mut self) -> std::io::Result<()> {
+        if self.active_root.is_some() {
+            self.refresh_roots()?;
+        }
+        self.persist_sizes()
+    }
+    fn persist_sizes(&mut self) -> std::io::Result<()> {
+        if let Some(root) = &self.active_root {
+            self.roots.retain(|(p, _)| p != root);
+            self.roots.insert(0, (root.clone(), self.sizes));
+            self.roots.truncate(12);
+        } else {
+            self.fallback = self.sizes;
+        }
         if let Some(path) = &self.file {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            document::save(path, &serde_json::to_string(&self.sizes)?)?;
+            if self.active_root.is_some() {
+                document::save(
+                    &path.with_file_name("workspaces.json"),
+                    &serde_json::to_string(&self.roots)?,
+                )?;
+            } else {
+                document::save(path, &serde_json::to_string(&self.sizes)?)?;
+            }
         }
         Ok(())
     }
@@ -375,6 +435,29 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 })
                 .unwrap();
             }
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    let a = tmp.path().join("a");
+                    let b = tmp.path().join("b");
+                    std::fs::create_dir(&a).unwrap();
+                    std::fs::create_dir(&b).unwrap();
+                    s.restore_doc("未保存🌱".into(), 0, w, cx);
+                    s.open_folder(a.clone(), w, cx);
+                    s.panels.sizes.directory = 371.;
+                    s.panels.save().unwrap();
+                    s.open_folder(b, w, cx);
+                    assert_ne!(s.panels.sizes.directory, 371.);
+                    s.open_folder(a, w, cx);
+                    assert_eq!(s.panels.sizes.directory, 371.);
+                    assert_eq!(s.snapshot(cx), "未保存🌱");
+                    assert!(s.dirty);
+                    assert_eq!(
+                        std::fs::read_to_string(tmp.path().join("note.md")).unwrap(),
+                        "拖动测试"
+                    );
+                })
+            })
+            .unwrap();
             drop(tmp);
             std::process::exit(0);
         })
@@ -383,6 +466,20 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{Edge, Panels, Sizes};
+    #[test]
+    fn remembers_workspace_sizes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("panels.json");
+        let mut p = Panels::load(Some(file.clone()));
+        p.switch(tmp.path().join("first")).unwrap();
+        p.sizes.directory = 398.;
+        p.save().unwrap();
+        p.switch(tmp.path().join("second")).unwrap();
+        assert_eq!(p.sizes.directory, 248.);
+        let mut q = Panels::load(Some(file));
+        q.switch(tmp.path().join("first")).unwrap();
+        assert_eq!(q.sizes.directory, 398.);
+    }
     #[test]
     fn narrow_window_preserves_requested_sizes() {
         let sizes = Sizes {

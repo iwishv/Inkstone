@@ -114,6 +114,9 @@ impl Editor {
                 {
                     agent.clear();
                 }
+                if let Err(e) = self.panels.switch(tree.root.clone()) {
+                    self.message = format!("无法保存布局：{e}");
+                }
                 self.tree = Some(tree);
                 self.tabs.recent_view = false;
                 self.tools.outline = false;
@@ -393,7 +396,7 @@ impl Editor {
                 div()
                     .py_3()
                     .text_color(ink::muted())
-                    .child("暂无可显示的笔记"),
+                    .child(crate::locale::tr("暂无可显示的笔记")),
             )
         }
         for (i, (path, is_dir, depth)) in t.rows.iter().enumerate() {

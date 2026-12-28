@@ -523,8 +523,35 @@ impl Editor {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll();
+        d = d.child(div().p_2().text_xs().child(crate::locale::tr("工作区")));
+        for (i, path) in self.panels.roots().enumerate() {
+            let p = path.clone();
+            d = d.child(
+                div()
+                    .id(("workspace", i))
+                    .rounded_md()
+                    .p_2()
+                    .cursor_pointer()
+                    .when(self.tree.as_ref().is_some_and(|t| t.root == p), |d| {
+                        d.bg(ink::active())
+                    })
+                    .hover(|d| d.bg(ink::hover()))
+                    .child(div().truncate().child(label(path)))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(ink::muted())
+                            .child(path.display().to_string()),
+                    )
+                    .on_click(cx.listener(move |s, _, w, cx| s.open_folder(p.clone(), w, cx))),
+            );
+        }
+        d = d
+            .child(button("打开目录").on_click(cx.listener(|s, _, w, cx| s.folder(&Folder, w, cx))))
+            .child(div().p_2().text_xs().child(crate::locale::tr("最近笔记")));
         if self.tabs.recent.is_empty() {
-            return d.child(div().p_2().child("暂无最近打开的文件"));
+            return d.child(div().p_2().child(crate::locale::tr("暂无最近打开的文件")));
         }
         for (i, path) in self.tabs.recent.iter().enumerate() {
             let p = path.clone();
