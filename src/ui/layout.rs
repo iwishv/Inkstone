@@ -124,6 +124,27 @@ impl Render for Editor {
                         ),
                 );
             }
+            if !self.raw {
+                for item in self.formulas.captions.at(i) {
+                    let duplicate = self.formulas.captions.get(&item.key).is_none();
+                    body = body.child(
+                        div()
+                            .text_center()
+                            .text_xs()
+                            .pb_2()
+                            .text_color(if duplicate {
+                                ink::danger()
+                            } else {
+                                ink::muted()
+                            })
+                            .child(if duplicate {
+                                format!("{} · 标签重复，请添加独立标签", item.number)
+                            } else {
+                                item.number.clone()
+                            }),
+                    );
+                }
+            }
             if prefs.paragraph_focus
                 && !self.raw
                 && !self.tools.open
@@ -401,6 +422,16 @@ impl Render for Editor {
                 cx.listener(|s, _: &BibAPA, w, cx| s.bibliography_style(bib::Style::Apa, w, cx)),
             )
             .on_action(cx.listener(|s, _: &EquationRef, w, cx| s.equation_reference(w, cx)))
+            .on_action(
+                cx.listener(|s, _: &ExportPdf, _, cx| s.export_note(export::Format::Pdf, cx)),
+            )
+            .on_action(
+                cx.listener(|s, _: &ExportWord, _, cx| s.export_note(export::Format::Word, cx)),
+            )
+            .on_action(
+                cx.listener(|s, _: &ExportTex, _, cx| s.export_note(export::Format::Tex, cx)),
+            )
+            .on_action(cx.listener(|s, _: &CaptionRef, w, cx| s.caption_reference(w, cx)))
             .on_action(
                 cx.listener(|s, _: &QuickOpen, w, cx| {
                     s.navigate(navigator::Mode::Open, None, w, cx)

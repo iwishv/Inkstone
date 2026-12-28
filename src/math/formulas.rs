@@ -9,6 +9,7 @@ use std::{
 type Key = (String, bool);
 #[derive(Default)]
 pub(crate) struct Book {
+    pub(crate) captions: crate::captions::Index,
     valid: bool,
     indexed: bool,
     by_block: BTreeMap<usize, Vec<(usize, String, bool, bool)>>,
@@ -183,6 +184,7 @@ impl Editor {
         // needs to revisit the formula entries in the new viewport.
         let mut book = if self.formulas.indexed {
             Book {
+                captions: std::mem::take(&mut self.formulas.captions),
                 by_block: std::mem::take(&mut self.formulas.by_block),
                 numbers: std::mem::take(&mut self.formulas.numbers),
                 labels: std::mem::take(&mut self.formulas.labels),
@@ -190,6 +192,7 @@ impl Editor {
             }
         } else {
             let mut book = Book::default();
+            book.captions = crate::captions::Index::new(&self.blocks, &self.doc);
             for (at, index, b, j, editing) in self.formula_index() {
                 let display = b.maths[j].2;
                 let tex = book.index_math(at, index, b, j);
@@ -299,7 +302,14 @@ impl Editor {
         self.tools.close();
         self.follow = false;
         self.schedule_math(cx);
-        if let Some((n, index)) = self.formulas.target(key) {
+        if let Some(label) = key.strip_prefix("ref:") {
+            if let Some(item) = self.formulas.captions.get(label) {
+                self.tools.jump = Some(item.block);
+                self.message = format!("{} · {}", item.number, item.title);
+            } else {
+                self.message = format!("图表标签缺失或重复：{label}");
+            }
+        } else if let Some((n, index)) = self.formulas.target(key) {
             self.tools.jump = Some(index);
             self.message = format!("公式 ({n}) · {key}");
         } else {
@@ -313,10 +323,12 @@ impl Editor {
         cx.notify();
     }
     fn reference(&self, key: String, cx: &mut Context<Self>) -> Div {
-        let target = self.formulas.target(&key);
-        let name = target
-            .map(|(n, _)| format!("({n})"))
-            .unwrap_or_else(|| format!("(?? · {key})"));
+        let target = if let Some(label) = key.strip_prefix("ref:") {
+            self.formulas.captions.get(label).map(|v| v.number.clone())
+        } else {
+            self.formulas.target(&key).map(|(n, _)| format!("({n})"))
+        };
+        let name = target.clone().unwrap_or_else(|| format!("(?? · {key})"));
         div()
             .cursor_pointer()
             .text_color(if target.is_some() {
@@ -577,7 +589,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..12 {
+            for i in 0..16 {
                 cx.background_executor()
                     .timer(Duration::from_millis(320))
                     .await;
@@ -620,6 +632,20 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                     "$$x\\tag{7}$$\n\n$$a$$\n$$b\\qquad \\text{(8)}$$\n\n$$c$$";
                                 s.restore_doc(sample.into(), sample.find("$$a").unwrap(), w, cx);
                             }
+                            12=>{
+                                let source=format!("见 \\ref{{tab:results}}。\n\n{}<!-- tab:results -->\n| 方法 | 得分 |\n|---|---|\n| A | 42 |\n\n","中间段落\n\n".repeat(60));
+                                s.restore_doc(source,0,w,cx);
+                                s.finish(cx);
+                            }
+                            13=>{
+                                assert_eq!(s.formulas.captions.get("tab:results").unwrap().number,"表 1");
+                                s.splice_doc(0..0,"| 新表 |\n|---|\n| 1 |\n\n",w,cx);
+                            }
+                            14=>{
+                                assert_eq!(s.formulas.captions.get("tab:results").unwrap().number,"表 2");
+                                s.jump_label("ref:tab:results",w,cx);
+                            }
+                            15=>assert!(s.sheet.offset().y<px(-150.)),
                             _ => {
                                 assert_eq!(
                                     s.formulas.numbers.values().copied().collect::<Vec<_>>(),

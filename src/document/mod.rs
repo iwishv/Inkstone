@@ -58,6 +58,7 @@ pub struct Block {
     pub maths: Vec<(Range<usize>, String, bool)>,
     pub math_sources: Vec<Range<usize>>,
     pub references: Vec<(Range<usize>, String)>,
+    pub ref_sources: Vec<(Range<usize>, String)>,
     pub source: Range<usize>,
     pub text: String,
     pub heading: u8,
@@ -428,10 +429,15 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                 after_br = true;
             }
             Event::SoftBreak if skip_break => {}
-            Event::Text(t) if !block.code && t.contains(r"\eqref{") => {
-                for (start, _) in t.match_indices(r"\eqref{") {
-                    let from = start + 7;
+            Event::Text(t) if !block.code && t.contains("ref{") => {
+                for (start, _) in t.match_indices('\\') {
+                    let caption = t[start..].starts_with(r"\ref{");
+                    if !caption && !t[start..].starts_with(r"\eqref{") {
+                        continue;
+                    }
+                    let from = start + if caption { 5 } else { 7 };
                     if let Some((key, _)) = t[from..].split_once('}')
+                        && (!caption || key.starts_with("fig:") || key.starts_with("tab:"))
                         && !key.is_empty()
                         && !key.contains(['{', '\n'])
                         && !doc
@@ -439,9 +445,20 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                             .is_some_and(|before| before.ends_with('\\'))
                     {
                         let offset = block.text.len();
-                        block
-                            .references
-                            .push((offset + start..offset + from + key.len() + 1, key.into()));
+                        if caption {
+                            let span = range.start + start..range.start + from + key.len() + 1;
+                            if doc.get(span.clone()) == t.get(start..from + key.len() + 1) {
+                                block.ref_sources.push((span, key.to_owned()));
+                            }
+                        }
+                        block.references.push((
+                            offset + start..offset + from + key.len() + 1,
+                            if caption {
+                                format!("ref:{key}")
+                            } else {
+                                key.into()
+                            },
+                        ));
                     }
                 }
                 piece.push_str(&t);

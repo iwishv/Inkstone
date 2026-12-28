@@ -5,6 +5,7 @@ mod monitor;
 mod plugins;
 pub(crate) use monitor::{first_frame, start_clock};
 mod panel;
+mod publishing;
 pub(crate) mod shortcuts;
 mod writing;
 use super::*;
@@ -59,6 +60,8 @@ impl Paper {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub(super) struct Values {
+    publishing: export::Options,
+    custom_style: Option<publishing::Style>,
     palettes: [Option<[u32; 3]>; 2],
     disabled: Vec<String>,
     mode: Mode,
@@ -77,6 +80,8 @@ pub(super) struct Values {
 impl Default for Values {
     fn default() -> Self {
         Self {
+            publishing: Default::default(),
+            custom_style: None,
             palettes: Default::default(),
             disabled: vec![],
             mode: Mode::System,
@@ -134,6 +139,9 @@ impl Values {
         self.zoom == other.zoom && self.metrics == other.metrics && self.fonts == other.fonts
     }
     fn clamp_metrics(&mut self) {
+        self.publishing.paper %= export::PAPERS.len();
+        self.publishing.template %= export::TEMPLATES.len();
+        self.publishing.margins = self.publishing.margins.map(|m| m.clamp(15, 45));
         self.zoom = self.zoom.clamp(60, 200);
         self.dim = self.dim.clamp(10, 85);
         self.line_position = self.line_position.clamp(35, 65);
@@ -282,6 +290,8 @@ impl Values {
     }
 }
 pub(super) struct Settings {
+    running: bool,
+    page_text: [Entity<InputState>; 2],
     extras: extras::Extras,
     pub open: bool,
     pub values: Values,
@@ -343,6 +353,14 @@ impl Settings {
             .detach();
         let s = Self {
             extras: Default::default(),
+            running: false,
+            page_text: [
+                ("页眉（可选）", values.publishing.header.clone()),
+                ("页脚（可选）", values.publishing.footer.clone()),
+            ]
+            .map(|(hint, text)| {
+                cx.new(|cx| InputState::new(w, cx).placeholder(hint).default_value(text))
+            }),
             values,
             open: false,
             #[cfg(target_os = "macos")]

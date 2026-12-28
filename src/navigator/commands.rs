@@ -63,6 +63,10 @@ const COMMANDS: &[Command] = &[
     }),
     ("插入文献引用", "cite", "", || Box::new(Citations)),
     ("插入公式引用", "eqref", "", || Box::new(EquationRef)),
+    ("导出 PDF", "pdf", "", || Box::new(ExportPdf)),
+    ("导出 Word", "docx", "", || Box::new(ExportWord)),
+    ("导出 LaTeX", "tex", "", || Box::new(ExportTex)),
+    ("插入图表引用", "figref", "", || Box::new(CaptionRef)),
     ("生成参考文献 · GB/T 7714", "gbt", "", || {
         Box::new(BibGB)
     }),

@@ -42,6 +42,11 @@ endif
 	plutil -replace CFBundleVersion -string "$(VERSION)" "$(APP)/Contents/Info.plist"
 	install -m 755 target/release/moyink "$(APP)/Contents/MacOS/moyink"
 	install -m 755 target/tectonic "$(APP)/Contents/MacOS/tectonic"
+ifeq ($(MOYINK_LOCAL_EXPORT),1)
+	install -m 755 target/pandoc target/typst "$(APP)/Contents/MacOS/"
+	codesign --force --sign - "$(APP)/Contents/MacOS/pandoc"
+	codesign --force --sign - "$(APP)/Contents/MacOS/typst"
+endif
 	mkdir -p "$(APP)/Contents/Resources"
 	install -m 644 target/Moyink.icns "$(APP)/Contents/Resources/Moyink.icns"
 	ditto target/tex-cache "$(APP)/Contents/Resources/tex-cache"

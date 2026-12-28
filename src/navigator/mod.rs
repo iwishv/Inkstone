@@ -186,6 +186,7 @@ pub(super) enum Mode {
     Language,
     Cite,
     Equation,
+    Caption,
     Doi,
     Open,
     Link,
@@ -397,6 +398,27 @@ impl Editor {
             self.nav.filter(cx);
             return;
         }
+        if mode == Mode::Caption {
+            let index = crate::captions::Index::new(&blocks(&self.nav.source), &self.nav.source);
+            self.nav.items = index
+                .entries
+                .iter()
+                .filter(|item| index.get(&item.key).is_some())
+                .map(|item| Choice {
+                    caption: format!("{}  {}", item.number, item.title),
+                    detail: item.key.clone(),
+                    path: None,
+                    insert: Some(format!(r"\ref{{{}}}", item.key)),
+                })
+                .collect();
+            if self.nav.items.is_empty() {
+                self.nav.status =
+                    "暂无可引用图表；重名时可在图表前一行写 <!-- fig:名称 --> 或 <!-- tab:名称 -->"
+                        .into();
+            }
+            self.nav.filter(cx);
+            return;
+        }
         if mode == Mode::Equation {
             self.nav.items = self
                 .formulas
@@ -573,7 +595,12 @@ impl Editor {
         }
         if matches!(
             mode,
-            Mode::Link | Mode::Insert | Mode::Cite | Mode::Language | Mode::Equation
+            Mode::Link
+                | Mode::Insert
+                | Mode::Cite
+                | Mode::Language
+                | Mode::Equation
+                | Mode::Caption
         ) {
             let Some(content) = item.insert else {
                 return;
@@ -653,6 +680,12 @@ impl Editor {
         self.navigate(mode, None, w, cx);
     }
     pub(crate) fn equation_reference(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reference_menu(Mode::Equation, w, cx);
+    }
+    pub(crate) fn caption_reference(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reference_menu(Mode::Caption, w, cx);
+    }
+    fn reference_menu(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
         if self.pending || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
             return;
         }
@@ -662,7 +695,7 @@ impl Editor {
             .map_or(self.nav.source.len(), |r| r.end);
         self.nav.range = at..at;
         self.schedule_math(cx);
-        self.navigate(Mode::Equation, None, w, cx);
+        self.navigate(mode, None, w, cx);
     }
     pub(super) fn cite(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.nav.source = self.snapshot(cx);
@@ -696,6 +729,7 @@ impl Editor {
             Mode::Open => "快速打开",
             Mode::Cite => "插入文献引用",
             Mode::Equation => "插入公式引用",
+            Mode::Caption => "插入图表引用",
             Mode::Doi => "通过 DOI 导入文献",
             Mode::Link => "链接笔记",
             Mode::Insert => "插入内容",

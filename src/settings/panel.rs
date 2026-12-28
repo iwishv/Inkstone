@@ -25,6 +25,9 @@ impl Editor {
             return;
         }
         self.close_extra(w, cx);
+        if self.settings.open {
+            self.save_page_text(cx);
+        }
         self.settings.open = !self.settings.open;
         self.settings.picker = None;
         self.settings.keys_open = false;
@@ -346,6 +349,7 @@ impl Editor {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .child(self.publishing_panel(cx))
             .child(
                 row()
                     .child("编辑快捷键")

@@ -108,7 +108,7 @@ fn read_files(paths: &[PathBuf]) -> io::Result<Vec<Vec<u8>>> {
     Ok(images)
 }
 
-fn image_path(note: Option<&std::path::Path>, url: &str) -> Option<PathBuf> {
+pub(crate) fn image_path(note: Option<&std::path::Path>, url: &str) -> Option<PathBuf> {
     if url.starts_with("file://") {
         let parsed = reqwest::Url::parse(url).ok()?;
         if parsed.host_str().is_some() {

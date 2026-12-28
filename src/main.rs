@@ -1,7 +1,9 @@
 mod agent;
 mod app;
+mod captions;
 mod document;
 mod editor;
+mod export;
 mod live;
 mod math;
 mod media;
@@ -36,6 +38,9 @@ actions!(
     moyink,
     [
         Save,
+        ExportPdf,
+        ExportWord,
+        ExportTex,
         Assistant,
         AskSelection,
         RewriteSelection,
@@ -67,6 +72,7 @@ actions!(
         BibIEEE,
         BibAPA,
         EquationRef,
+        CaptionRef,
         NoteLinks,
         SplitRight,
         SplitBelow,

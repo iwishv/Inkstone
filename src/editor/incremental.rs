@@ -17,6 +17,9 @@ fn shift(b: &mut Block, delta: isize) {
     for r in &mut b.math_sources {
         offset(r);
     }
+    for (r, _) in &mut b.ref_sources {
+        offset(r);
+    }
     for size in b.sizes.iter_mut().flatten() {
         offset(&mut size.marker);
     }
