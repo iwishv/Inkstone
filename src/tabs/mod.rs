@@ -719,8 +719,17 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             assert!(bounds.size.width >= px(185.) && bounds.size.height <= px(40.));
                             assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(TITLE_HEIGHT));
                             assert_eq!(s.snapshot(cx), "x");
+                            let original = s.tabs.index;
+                            let drag = s.tab_drag(original, "未保存".into());
+                            s.drop_tab(&drag, 0, cx);
+                            assert_eq!(s.tabs.index, 0);
+                            assert_eq!(s.snapshot(cx), "x");
+                            let drag = s.tab_drag(0, "未保存".into());
+                            s.drop_tab(&drag, original, cx);
+                            s.open_split(None, 2, w, cx);
                         }
                         5 => {
+                            assert!(cx.windows().len() >= 2);
                             assert_eq!(s.path.as_ref(), Some(&a));
                             assert!(s.tabs.has_dirty());
                         }

@@ -81,7 +81,7 @@ impl Editor {
             let active = s.recording == Some(i);
             let key = b.key(&s.values);
             list = list.child(
-                row().pr_2().child(b.label).child(
+                s.highlight(b.label, cx).pr_2().child(b.label).child(
                     div()
                         .id(("shortcut", i))
                         .min_w(px(108.))
@@ -290,12 +290,15 @@ impl Editor {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .when(s.category == Buttons, |d| {
+                    d.child(self.title_preferences(cx))
+                })
                 .when(s.category == Publishing, |d| {
                     d.child(self.publishing_panel(cx))
                 })
                 .when(s.category == Writing, |d| {
                     d.child(
-                        row().child("沉浸模式").child(
+                        s.highlight("沉浸模式", cx).child("沉浸模式").child(
                             button(if self.tools.writing.focus {
                                 "退出沉浸"
                             } else {
@@ -307,7 +310,7 @@ impl Editor {
                         ),
                     )
                     .child(
-                        row().child("打字机模式").child(
+                        s.highlight("打字机模式", cx).child("打字机模式").child(
                             button(if self.tools.writing.typewriter {
                                 "已开启"
                             } else {
@@ -318,31 +321,35 @@ impl Editor {
                         ),
                     )
                     .child(
-                        row().child("选中文字显示工具栏").child(
-                            button(if v.toolbar { "已开启" } else { "已关闭" })
-                                .id("toggle-toolbar")
-                                .on_click(cx.listener(|s, _, w, cx| {
-                                    s.settings.values.toolbar = !s.settings.values.toolbar;
-                                    s.apply_settings(w, cx);
-                                })),
-                        ),
+                        s.highlight("选中文字显示工具栏", cx)
+                            .child("选中文字显示工具栏")
+                            .child(
+                                button(if v.toolbar { "已开启" } else { "已关闭" })
+                                    .id("toggle-toolbar")
+                                    .on_click(cx.listener(|s, _, w, cx| {
+                                        s.settings.values.toolbar = !s.settings.values.toolbar;
+                                        s.apply_settings(w, cx);
+                                    })),
+                            ),
                     )
                     .child(section("写作体验"))
                     .child(self.writing_options(cx))
                 })
                 .when(s.category == Maintenance, |d| {
                     d.child(section("维护"))
-                        .child(row().child("本地诊断日志 · 最多 10 份").child(
-                            button("打开目录").on_click(cx.listener(|s, _, _, cx| {
-                                match crate::app::diagnostics::directory() {
-                                    Ok(path) => cx.open_with_system(&path),
-                                    Err(e) => {
-                                        s.message = format!("打开诊断目录失败：{e}");
-                                        cx.notify();
+                        .child(
+                            s.highlight("本地诊断日志 · 最多 10 份", cx)
+                                .child("本地诊断日志 · 最多 10 份")
+                                .child(button("打开目录").on_click(cx.listener(|s, _, _, cx| {
+                                    match crate::app::diagnostics::directory() {
+                                        Ok(path) => cx.open_with_system(&path),
+                                        Err(e) => {
+                                            s.message = format!("打开诊断目录失败：{e}");
+                                            cx.notify();
+                                        }
                                     }
-                                }
-                            })),
-                        ))
+                                }))),
+                        )
                         .child(
                             row()
                                 .child("图片与公式缓存")
@@ -356,14 +363,16 @@ impl Editor {
                         )
                         .child(section("应用更新"))
                         .child(
-                            row().child("启动时检查更新").child(
-                                button(if v.updates { "已开启" } else { "已关闭" })
-                                    .id("toggle-updates")
-                                    .on_click(cx.listener(|s, _, w, cx| {
-                                        s.settings.values.updates = !s.settings.values.updates;
-                                        s.apply_settings(w, cx);
-                                    })),
-                            ),
+                            s.highlight("启动时检查更新", cx)
+                                .child("启动时检查更新")
+                                .child(
+                                    button(if v.updates { "已开启" } else { "已关闭" })
+                                        .id("toggle-updates")
+                                        .on_click(cx.listener(|s, _, w, cx| {
+                                            s.settings.values.updates = !s.settings.values.updates;
+                                            s.apply_settings(w, cx);
+                                        })),
+                                ),
                         )
                         .child(self.update_panel(cx))
                 })
@@ -373,11 +382,13 @@ impl Editor {
                         .child(section("写作背景"))
                         .child(papers)
                         .child(self.background_settings(cx))
-                        .child(row().child("自定义背景与文字").child(
-                            button("编辑配色  ›").on_click(cx.listener(|s, _, w, cx| {
-                                s.open_extra(super::extras::Tool::Theme, w, cx)
-                            })),
-                        ))
+                        .child(
+                            s.highlight("自定义背景与文字", cx)
+                                .child("自定义背景与文字")
+                                .child(button("编辑配色  ›").on_click(cx.listener(
+                                    |s, _, w, cx| s.open_extra(super::extras::Tool::Theme, w, cx),
+                                ))),
+                        )
                 })
                 .when(s.category == Fonts, |d| {
                     d.child(section("字体")).child(
@@ -400,7 +411,7 @@ impl Editor {
         if s.category == Fonts {
             for (i, label) in ROLES.iter().enumerate() {
                 body = body.child(
-                    row().child(*label).child(
+                    s.highlight(label, cx).child(*label).child(
                         div()
                             .id(("role", i))
                             .rounded_md()
@@ -436,19 +447,22 @@ impl Editor {
                         }))
                 };
                 body = body.child(
-                    row().id(("setting", i)).child(label).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(stepper("−", -step, cx))
-                            .child(div().w(px(78.)).text_center().child(if i == 1 {
-                                format!("{:.2} 倍", value as f32 / 100.)
-                            } else {
-                                format!("{value} px")
-                            }))
-                            .child(stepper("+", step, cx)),
-                    ),
+                    s.highlight(label, cx)
+                        .id(("setting", i))
+                        .child(label)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(stepper("−", -step, cx))
+                                .child(div().w(px(78.)).text_center().child(if i == 1 {
+                                    format!("{:.2} 倍", value as f32 / 100.)
+                                } else {
+                                    format!("{value} px")
+                                }))
+                                .child(stepper("+", step, cx)),
+                        ),
                 );
             }
         }

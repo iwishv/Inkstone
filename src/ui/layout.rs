@@ -232,6 +232,7 @@ impl Render for Editor {
                 MouseButton::Left,
                 cx.listener(|s, _, w, cx| {
                     s.stop_panels(cx);
+                    s.grid_state.resizing = None;
                     s.resize_end(w, cx)
                 }),
             )
@@ -312,7 +313,7 @@ impl Render for Editor {
                 .when(self.nav.mode.is_some(), |d| {
                     d.child(self.nav_view(window, cx))
                 })
-                .children(self.picture_preview(cx))
+                .children(self.picture_preview(window, cx))
                 .into_any_element();
         }
         let mut header = (!focused || reveal == Some(Top)).then(|| {
@@ -357,26 +358,34 @@ impl Render for Editor {
                                 .child(self.tab_strip(cx))
                                 // Keep a draggable area even when tabs overflow.
                                 .child(div().w(px(28.)).h(px(30.)).flex_shrink_0())
-                                .child(tool("search", "查找", self.tools.open).on_click(
-                                    cx.listener(|s, _, w, cx| s.show_search(false, w, cx)),
-                                ))
-                                .child(
-                                    tool("code", if self.raw { "预览" } else { "源码" }, self.raw)
+                                .children(prefs.visible_actions().map(|a| {
+                                    use settings::title::TitleAction as T;
+                                    match a {
+                                        T::Find => tool("search", "查找", self.tools.open)
+                                            .on_click(cx.listener(|s, _, w, cx| {
+                                                s.show_search(false, w, cx)
+                                            })),
+                                        T::Source => tool(
+                                            "code",
+                                            if self.raw { "预览" } else { "源码" },
+                                            self.raw,
+                                        )
                                         .on_click(
                                             cx.listener(|s, _, w, cx| s.toggle(&Toggle, w, cx)),
                                         ),
-                                )
-                                .child(
-                                    tool("folder", "打开", false)
-                                        .on_click(cx.listener(|s, _, w, cx| s.open(&Open, w, cx))),
-                                )
-                                .child(
-                                    tool("save", "保存", self.dirty)
-                                        .on_click(cx.listener(|s, _, w, cx| s.save(&Save, w, cx))),
-                                )
-                                .child(tool("agent", "AI", self.ai_open()).on_click(
-                                    cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx)),
-                                ))
+                                        T::Open => tool("folder", "打开", false).on_click(
+                                            cx.listener(|s, _, w, cx| s.open(&Open, w, cx)),
+                                        ),
+                                        T::Save => tool("save", "保存", self.dirty).on_click(
+                                            cx.listener(|s, _, w, cx| s.save(&Save, w, cx)),
+                                        ),
+                                        T::Agent => tool("agent", "AI", self.ai_open()).on_click(
+                                            cx.listener(|s, _, w, cx| {
+                                                s.toggle_ai(false, false, w, cx)
+                                            }),
+                                        ),
+                                    }
+                                }))
                                 .child(
                                     tool("prefs", "设置", self.settings.window.is_some()).on_click(
                                         cx.listener(|s, _, w, cx| s.toggle_settings(w, cx)),
@@ -564,6 +573,9 @@ impl Render for Editor {
                                             .on_scroll_wheel(cx.listener(Self::wheel))
                                             .min_h_0()
                                             .on_drop(cx.listener(|s, t: &tabs::DragTab, w, cx| {
+                                                if !s.valid_drag(t) {
+                                                    return;
+                                                }
                                                 let pos = w.mouse_position();
                                                 let below = pos.y > w.viewport_size().height * 0.72;
                                                 s.open_split(Some(t.0), usize::from(below), w, cx);
@@ -701,7 +713,7 @@ impl Render for Editor {
             .when(self.nav.mode.is_some(), |d| {
                 d.child(self.nav_view(window, cx))
             })
-            .children(self.picture_preview(cx))
+            .children(self.picture_preview(window, cx))
             .when_some(self.moving_panel(), |d, vertical| {
                 d.child(
                     div()

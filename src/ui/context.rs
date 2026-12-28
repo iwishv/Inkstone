@@ -15,6 +15,7 @@ enum Cmd {
     Code,
     Latex,
     Image,
+    CropImage,
     ResetImage,
     Width(u32),
     AlignImage(pulldown_cmark::Alignment),
@@ -71,6 +72,13 @@ fn options(
                 ("图片宽度 · 480 px", Width(480)),
                 ("图片宽度 · 720 px", Width(720)),
             ]);
+            if media::image_path(None, &b.images[0]).is_some()
+                && source
+                    .get(meta.marker.end.saturating_sub(b.source.start)..)
+                    .is_some_and(|t| t.starts_with(&format!("]({}", b.images[0])))
+            {
+                v.push(("裁剪图片…", CropImage));
+            }
             if meta.width.is_some() {
                 v.push(("恢复图片默认尺寸", ResetImage));
             }
@@ -281,7 +289,7 @@ impl Target {
                 let end = r.start + text.trim_end_matches(['\r', '\n']).len();
                 s.splice_doc(end..end, &insert, w, cx);
             }
-            Code | Image | Latex | ResetImage | Width(_) | AlignImage(_) => {
+            Code | Image | Latex | CropImage | ResetImage | Width(_) | AlignImage(_) => {
                 let parsed = blocks(text);
                 let Some(b) = parsed.first() else {
                     return;
@@ -297,6 +305,14 @@ impl Target {
                             .join("\n"),
                         cx,
                     ),
+                    CropImage => {
+                        if let Some(Some(meta)) = b.sizes.first()
+                            && let Some(url) = b.images.first()
+                        {
+                            let start = r.start + meta.marker.end + 2;
+                            s.start_crop(url, start..start + url.len(), w, cx);
+                        }
+                    }
                     ResetImage | Width(_) | AlignImage(_) => {
                         if let Some(Some(meta)) = b.sizes.first()
                             && b.images.len() == 1

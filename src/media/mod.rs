@@ -1,4 +1,5 @@
 use super::*;
+mod crop;
 pub(super) mod figures;
 use std::{
     cell::Cell,
@@ -10,6 +11,7 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Media {
+    crop: Option<crop::Crop>,
     preview: Option<(ImageSource, FocusHandle)>,
     figures: Rc<figures::Figures>,
     pub centers: Vec<Pixels>,
@@ -59,6 +61,17 @@ fn format(bytes: &[u8]) -> io::Result<&'static str> {
 }
 
 pub(crate) fn attachments(note: &Path, images: &[Vec<u8>]) -> io::Result<Vec<String>> {
+    let files = stage_images(note, images)?;
+    files
+        .into_iter()
+        .map(|file| {
+            let (_, path) = file.keep()?;
+            Ok(format!("![](assets/{})", workspace::label(&path)))
+        })
+        .collect()
+}
+
+fn stage_images(note: &Path, images: &[Vec<u8>]) -> io::Result<Vec<tempfile::NamedTempFile>> {
     let formats = images
         .iter()
         .map(|b| format(b))
@@ -83,13 +96,7 @@ pub(crate) fn attachments(note: &Path, images: &[Vec<u8>]) -> io::Result<Vec<Str
         file.as_file().sync_all()?;
         files.push(file);
     }
-    files
-        .into_iter()
-        .map(|file| {
-            let (_, path) = file.keep()?;
-            Ok(format!("![](assets/{})", workspace::label(&path)))
-        })
-        .collect()
+    Ok(files)
 }
 
 fn read_files(paths: &[PathBuf]) -> io::Result<Vec<Vec<u8>>> {
@@ -172,6 +179,7 @@ impl Editor {
         cx.notify();
     }
     fn dismiss_picture(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.media.crop = None;
         self.media.preview = None;
         w.focus(&self.focus);
         cx.notify();
@@ -182,14 +190,20 @@ impl Editor {
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |s, _, w, cx| {
+                cx.listener(move |s, e: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
+                    if e.click_count < 2 {
+                        return;
+                    }
                     s.enlarge(source.clone(), w, cx);
                 }),
             )
     }
-    pub(crate) fn picture_preview(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn picture_preview(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let (source, focus) = self.media.preview.as_ref()?;
+        if self.media.crop.is_some() {
+            return Some(self.crop_view(window, source.clone(), focus, cx));
+        }
         Some(
             div()
                 .absolute()
@@ -535,12 +549,26 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..8 {
+            let mut initial = String::new();
+            for i in 0..12 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(420))
                     .await;
+                if i == 10 {
+                    for _ in 0..250 {
+                        if !cx
+                            .update(|_, cx| editor.read(cx).media.crop.is_some())
+                            .unwrap()
+                        {
+                            break;
+                        }
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(100))
+                            .await;
+                    }
+                }
                 cx.update(|w, cx| {
-                    if i == 2 || i == 3 {
+                    if i == 2 || i == 3 || i == 11 {
                         w.dispatch_keystroke(Keystroke::parse("cmd-z").unwrap(), cx);
                     }
                     if i == 4 {
@@ -614,6 +642,35 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                     .unwrap()
                                 );
                             }
+                            8 => {
+                                let url = blocks(&text)[0].images[0].clone();
+                                let start = text.find(&url).unwrap();
+                                initial = text;
+                                s.start_crop(&url, start..start + url.len(), w, cx);
+                                assert!(s.media.crop.is_some());
+                            }
+                            9 => s.save_crop(w, cx),
+                            10 => {
+                                assert_ne!(
+                                    initial,
+                                    text,
+                                    "{} pending={}",
+                                    s.message,
+                                    s.media.crop.is_some()
+                                );
+                                let old = image_path(Some(&note), &blocks(&initial)[0].images[0])
+                                    .unwrap();
+                                assert_eq!(
+                                    fs::read(old).unwrap(),
+                                    fs::read("assets/icons/Moyink.png").unwrap()
+                                );
+                                assert!(
+                                    image_path(Some(&note), &blocks(&text)[0].images[0])
+                                        .unwrap()
+                                        .is_file()
+                                );
+                            }
+                            11 => assert_eq!(initial, text),
                             _ => assert!(text.is_empty()),
                         }
                     });

@@ -66,6 +66,7 @@ pub(crate) fn menu(
                         };
                         match rewrite(&text, b, row, col, action, s.newline) {
                             Ok(next) => {
+                                s.grid_state.reindex(index, col, shape.1, action);
                                 s.splice_doc(b.source.clone(), &next, w, cx);
                                 s.finish(cx);
                                 s.follow = false;
@@ -229,6 +230,16 @@ fn rewrite(
 mod tests {
     use super::{Center, Edit, blocks, rewrite};
     #[test]
+    fn width_follows_moved_column() {
+        let mut state = super::GridState::default();
+        state.widths.insert((4, 0), 210.);
+        state.widths.insert((4, 1), 120.);
+        state.reindex(4, 0, 3, Edit::Move(true, 2));
+        assert_eq!(state.widths.get(&(4, 2)), Some(&210.));
+        assert_eq!(state.widths.get(&(4, 0)), Some(&120.));
+        assert!(!state.widths.contains_key(&(4, 1)));
+    }
+    #[test]
     fn move_and_expand() {
         let text = "| a | b |\n| :--- | ---: |\n| c | d |\n| e | f |";
         let apply = |s: &str, edit| rewrite(s, &blocks(s)[0], 1, 0, edit, "\n").unwrap();
@@ -277,6 +288,36 @@ mod tests {
 pub(crate) struct GridState {
     pub widths: std::collections::HashMap<(usize, usize), f32>,
     pub resizing: Option<(usize, usize, Pixels, f32)>,
+}
+impl GridState {
+    fn reindex(&mut self, index: usize, col: usize, count: usize, edit: Edit) {
+        if !matches!(
+            edit,
+            Edit::Move(true, _) | Edit::Column(_) | Edit::DuplicateColumn | Edit::RemoveColumn
+        ) {
+            return;
+        }
+        let mut sizes = (0..count)
+            .map(|i| self.widths.remove(&(index, i)))
+            .collect::<Vec<_>>();
+        match edit {
+            Edit::Move(true, to) => {
+                let size = sizes.remove(col);
+                sizes.insert(to, size);
+            }
+            Edit::Column(offset) => sizes.insert(col + offset, None),
+            Edit::DuplicateColumn => sizes.insert(col + 1, sizes[col]),
+            Edit::RemoveColumn => {
+                sizes.remove(col);
+            }
+            _ => return,
+        }
+        for (i, width) in sizes.into_iter().enumerate() {
+            if let Some(v) = width {
+                self.widths.insert((index, i), v);
+            }
+        }
+    }
 }
 #[derive(Clone)]
 pub(crate) struct Handle(pub EntityId, pub usize, pub bool, pub usize);
@@ -358,6 +399,7 @@ impl Editor {
         };
         match rewrite(&text, b, row, col, action, self.newline) {
             Ok(next) => {
+                self.grid_state.reindex(index, col, b.align.len(), action);
                 self.splice_doc(b.source.clone(), &next, w, cx);
                 self.finish(cx);
                 self.follow = false;

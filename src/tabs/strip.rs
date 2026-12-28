@@ -5,6 +5,29 @@ use gpui_component::{
     menu::{ContextMenuExt, PopupMenuItem},
 };
 impl Editor {
+    fn tab_id(&self, i: usize) -> Option<&split::Buffer> {
+        if i == self.tabs.index {
+            Some(&self.buffer_id)
+        } else {
+            self.tabs
+                .parked
+                .get(i - usize::from(i > self.tabs.index))
+                .map(|t| &t.id)
+        }
+    }
+    pub(super) fn tab_drag(&self, i: usize, name: String) -> DragTab {
+        DragTab(i, name, self.tab_id(i).unwrap().clone())
+    }
+    pub(crate) fn valid_drag(&self, d: &DragTab) -> bool {
+        !self.pending && self.tab_id(d.0).is_some_and(|id| id.same(&d.2))
+    }
+    pub(super) fn drop_tab(&mut self, d: &DragTab, to: usize, cx: &mut Context<Self>) {
+        if self.valid_drag(d) && (d.0 < self.tabs.pinned) == (to < self.tabs.pinned) {
+            self.tabs.reorder(d.0, to);
+            self.persist(cx);
+            cx.notify();
+        }
+    }
     pub(crate) fn tab_strip(&self, cx: &mut Context<Self>) -> Div {
         let mut list = div()
             .id("tabs")
@@ -28,7 +51,7 @@ impl Editor {
                 .as_ref()
                 .map(|p| label(p))
                 .unwrap_or_else(|| format!("未命名 {}", i + 1));
-            let drag = DragTab(i, name.clone());
+            let drag = self.tab_drag(i, name.clone());
             let full_name = name.clone();
             list = list.child(
                 div()
@@ -56,7 +79,17 @@ impl Editor {
                     .tooltip(move |w, cx| {
                         gpui_component::tooltip::Tooltip::new(full_name.clone()).build(w, cx)
                     })
-                    .drag_over::<DragTab>(|d, _, _, _| d.bg(ink::active()))
+                    .drag_over::<DragTab>(move |d, t, _, _| {
+                        if t.0 == i {
+                            return d;
+                        }
+                        let d = d.bg(ink::active()).border_color(ink::accent());
+                        if t.0 < i {
+                            d.border_r_2()
+                        } else {
+                            d.border_l_2()
+                        }
+                    })
                     .when(!current, |d| {
                         d.drag_over::<editor::smart::DragBlock>(|d, _, _, _| {
                             d.bg(ink::active()).border_b_2().border_color(ink::accent())
@@ -69,7 +102,7 @@ impl Editor {
                     })
                     .on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone()))
                     .on_drag_move(cx.listener(move |s, e: &DragMoveEvent<DragTab>, w, cx| {
-                        if e.drag(cx).0 != i {
+                        if e.drag(cx).0 != i || !s.valid_drag(e.drag(cx)) {
                             return;
                         }
                         let p = e.event.position;
@@ -85,11 +118,7 @@ impl Editor {
                         }
                     }))
                     .on_drop(cx.listener(move |s, t: &DragTab, _, cx| {
-                        if !s.pending && (t.0 < s.tabs.pinned) == (i < s.tabs.pinned) {
-                            s.tabs.reorder(t.0, i);
-                            s.persist(cx);
-                            cx.notify();
-                        }
+                        s.drop_tab(t, i, cx);
                     }))
                     .child(
                         div()
@@ -127,6 +156,7 @@ impl Editor {
                                     "固定标签"
                                 },
                             ),
+                            (3, "在独立窗口编辑"),
                             (1, "关闭其他标签"),
                             (2, "重新打开关闭的标签"),
                         ] {
@@ -136,6 +166,7 @@ impl Editor {
                                     let _ = weak.update(cx, |s, cx| match action {
                                         0 => s.pin_tab(i, cx),
                                         1 => s.close_others(i, w, cx),
+                                        3 => s.open_split(Some(i), 2, w, cx),
                                         _ => s.reopen_tab(w, cx),
                                     });
                                 }));
@@ -163,7 +194,7 @@ impl Editor {
     }
 }
 #[derive(Clone)]
-pub(crate) struct DragTab(pub usize, String);
+pub(crate) struct DragTab(pub usize, String, split::Buffer);
 impl Render for DragTab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()

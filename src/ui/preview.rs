@@ -306,6 +306,13 @@ pub(super) fn table(
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                    if e.click_count >= 2 {
+                                        s.grid_state.widths.remove(&(index, i));
+                                        s.grid_state.resizing = None;
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                        return;
+                                    }
                                     s.grid_state.resizing =
                                         Some((index, i, e.position.x, measured.get()));
                                     cx.stop_propagation();

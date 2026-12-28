@@ -11,11 +11,12 @@ pub(super) enum Category {
     Publishing,
     Keys,
     Ai,
+    Buttons,
     Maintenance,
 }
 use Category::*;
 impl Category {
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Appearance => "外观与背景",
             Fonts => "字体与排版",
@@ -23,6 +24,7 @@ impl Category {
             Publishing => "出版与导出",
             Keys => "快捷键",
             Ai => "AI 与模型",
+            Buttons => "自定义工具栏",
             Maintenance => "更新与维护",
         }
     }
@@ -80,6 +82,9 @@ impl Editor {
     }
     fn finish_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.leave_category(w, cx);
+        self.settings
+            .search
+            .update(cx, |v, cx| v.set_value("", w, cx));
         self.settings.window = None;
         self.settings.category = Appearance;
         cx.notify();
@@ -131,7 +136,12 @@ impl Editor {
                         let _ = editor.update(cx, |s, cx| s.finish_settings(w, cx));
                         true
                     });
+                    let search = owner.read(cx).settings.search.clone();
                     let view = cx.new(|cx| {
+                        cx.subscribe(&search, |_: &mut SettingsWindow, _, _: &InputEvent, cx| {
+                            cx.notify()
+                        })
+                        .detach();
                         cx.observe(&owner, |_, _, cx| cx.notify()).detach();
                         cx.observe_release_in(&owner, win, |_, _, w, _| w.remove_window())
                             .detach();
@@ -185,14 +195,17 @@ impl Editor {
             .bg(ink::sidebar())
             .border_r_1()
             .border_color(ink::line());
-        for (cat, tool) in [Appearance, Fonts, Writing, Keys, Publishing, Ai]
-            .into_iter()
-            .map(|c| (c, None))
-            .chain(extras::TOOLS.into_iter().map(|t| (Appearance, Some(t))))
-            .chain([(Maintenance, None)])
-        {
+        let q = s.filter(cx);
+        nav = nav.child(div().py_2().child(Input::new(&s.search).w_full()));
+        let mut count = 0;
+        for (cat, tool) in search::destinations() {
+            let Some(term) = search::hit(cat, tool, &q) else {
+                continue;
+            };
+            count += 1;
             let label = tool.map(Tool::name).unwrap_or(cat.label());
-            if tool == Some(Tool::Plugins) {
+            if !q.is_empty() {
+            } else if tool == Some(Tool::Plugins) {
                 nav = nav.child(section("扩展与同步"));
             } else if tool.is_none() && cat == Appearance {
                 nav = nav.child(section("偏好设置"));
@@ -213,6 +226,15 @@ impl Editor {
                             .font_weight(FontWeight::SEMIBOLD)
                     })
                     .child(label)
+                    .when(!q.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(ink::accent())
+                                .bg(ink::active())
+                                .child(term),
+                        )
+                    })
                     .on_click(cx.listener(move |s, _, w, cx| {
                         if label != current || s.settings.picker.is_some() {
                             s.select_settings(cat, tool, w, cx);
@@ -230,7 +252,7 @@ impl Editor {
             .on_action(cx.listener(|s, _: &Finish, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|s, _: &CloseNote, w, cx| s.toggle_settings(w, cx)))
             .on_action(cx.listener(|_, _: &Preferences, w, _| w.activate_window()))
-            .child(nav)
+            .child(nav.when(count == 0, |d| d.child("没有匹配的设置")))
             .child(
                 div()
                     .flex()

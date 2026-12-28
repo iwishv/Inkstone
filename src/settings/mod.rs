@@ -9,7 +9,9 @@ mod plugins;
 pub(crate) use monitor::{Timing, first_frame, start_clock};
 mod panel;
 mod publishing;
+mod search;
 pub(crate) mod shortcuts;
+pub(crate) mod title;
 mod window;
 mod writing;
 use super::*;
@@ -80,6 +82,7 @@ pub(super) struct Values {
     pub fonts: [String; 3],
     metrics: [i32; 4],
     pub toolbar: bool,
+    title_actions: Vec<(title::TitleAction, bool)>,
     pub updates: bool,
     pub shortcuts: std::collections::BTreeMap<String, String>,
 }
@@ -109,6 +112,7 @@ impl Default for Values {
             .map(String::from),
             metrics: [17, 175, 12, 820],
             toolbar: true,
+            title_actions: title::defaults(),
             updates: true,
             shortcuts: Default::default(),
         }
@@ -305,6 +309,7 @@ pub(super) struct Settings {
     extras: extras::Extras,
     pub window: Option<AnyWindowHandle>,
     main: AnyWindowHandle,
+    search: Entity<InputState>,
     category: window::Category,
     pub values: Values,
     names: Vec<String>,
@@ -329,6 +334,20 @@ impl Settings {
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
         // Keep saved choices until the picker actually needs the full catalogue.
+        let mut seen = Vec::new();
+        values.title_actions.retain(|(a, _)| {
+            if seen.contains(a) {
+                false
+            } else {
+                seen.push(*a);
+                true
+            }
+        });
+        values.title_actions.extend(
+            title::defaults()
+                .into_iter()
+                .filter(|(a, _)| !seen.contains(a)),
+        );
         values.clamp_metrics();
         let reset = shortcuts::chord(&Keystroke::parse("secondary-0").unwrap());
         values.shortcuts.retain(|_, key| key != &reset);
@@ -352,6 +371,30 @@ impl Settings {
                 return;
             };
             let settings = &editor.read(cx).settings;
+            if event.keystroke.key == "enter"
+                && settings.window == Some(w.window_handle())
+                && settings.search.read(cx).focus_handle(cx).is_focused(w)
+            {
+                let field = settings.search.clone();
+                if field.update(cx, |v, cx| v.marked_text_range(w, cx).is_some()) {
+                    return;
+                }
+                cx.stop_propagation();
+                w.prevent_default();
+                let q = editor.read(cx).settings.filter(cx);
+                if !q.is_empty()
+                    && let Some((cat, tool)) =
+                        search::destinations().find(|&(c, t)| search::hit(c, t, &q).is_some())
+                {
+                    editor.update(cx, |s, cx| {
+                        if cat != s.settings.category || tool != s.settings.extras.tool {
+                            s.select_settings(cat, tool, w, cx);
+                        }
+                        w.focus(&s.settings.focus);
+                    });
+                }
+                return;
+            }
             if settings.recording.is_none() || !settings.focus.is_focused(w) {
                 return;
             }
@@ -376,6 +419,7 @@ impl Settings {
             values,
             window: None,
             main: w.window_handle(),
+            search: cx.new(|cx| InputState::new(w, cx).placeholder("搜索设置…")),
             category: Default::default(),
             #[cfg(target_os = "macos")]
             names: Vec::new(),
@@ -519,7 +563,11 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         assert!(handle == editor.read(cx).settings.window);
                     }
                     let check = |w: &mut Window, cx: &mut App| {
+                        if i == 4 {
+                            w.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+                        }
                         if i == 5 {
+                            assert!(editor.read(cx).settings.category == window::Category::Buttons);
                             w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
                         }
                         if (8..19).contains(&i) {
@@ -572,6 +620,10 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                     s.settings.values.mode = Mode::Light;
                                     s.settings.values.paper = Paper::Classic;
                                     s.apply_settings(w, cx);
+                                    s.settings.search.update(cx, |v, cx| {
+                                        v.set_value("工具栏", w, cx);
+                                        v.focus(w, cx);
+                                    });
                                 }
                                 4 => assert!(!ink::dark()),
                                 5 => assert!(s.settings.window.is_none()),
