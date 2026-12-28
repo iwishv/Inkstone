@@ -44,7 +44,11 @@ impl Values {
         }
         self.fonts = Values::default().fonts;
         self.custom_enabled = false;
-        self.mode = Mode::Light;
+        let plain = if self.mode == Mode::Light {
+            Paper::White
+        } else {
+            Paper::Classic
+        };
         (self.paper, self.metrics) = match i {
             0 => {
                 self.fonts[0] = if cfg!(windows) {
@@ -56,10 +60,10 @@ impl Values {
                 }
                 .into();
                 self.fonts[1] = "Times New Roman".into();
-                (Paper::White, [18, 180, 10, 840])
+                (plain, [18, 180, 10, 840])
             }
             1 => (Paper::Ivory, [19, 190, 18, 720]),
-            _ => (Paper::White, [16, 150, 16, 980]),
+            _ => (plain, [16, 150, 16, 980]),
         };
     }
 }

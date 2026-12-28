@@ -7,6 +7,11 @@ use std::{
 };
 
 type Key = (String, bool);
+#[derive(Clone, Copy, PartialEq)]
+enum ReferenceKind {
+    Equation,
+    Caption,
+}
 #[derive(Default)]
 pub(crate) struct Book {
     pub(crate) captions: crate::captions::Index,
@@ -297,17 +302,23 @@ impl Editor {
         .detach();
     }
 
-    fn jump_label(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
+    fn jump_label(
+        &mut self,
+        key: &str,
+        kind: ReferenceKind,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.finish(cx);
         self.tools.close();
         self.follow = false;
         self.schedule_math(cx);
-        if let Some(label) = key.strip_prefix("ref:") {
-            if let Some(item) = self.formulas.captions.get(label) {
+        if kind == ReferenceKind::Caption {
+            if let Some(item) = self.formulas.captions.get(key) {
                 self.tools.jump = Some(item.block);
                 self.message = format!("{} · {}", item.number, item.title);
             } else {
-                self.message = format!("图表标签缺失或重复：{label}");
+                self.message = format!("图表标签缺失或重复：{key}");
             }
         } else if let Some((n, index)) = self.formulas.target(key) {
             self.tools.jump = Some(index);
@@ -322,9 +333,9 @@ impl Editor {
         w.focus(&self.focus);
         cx.notify();
     }
-    fn reference(&self, key: String, cx: &mut Context<Self>) -> Div {
-        let target = if let Some(label) = key.strip_prefix("ref:") {
-            self.formulas.captions.get(label).map(|v| v.number.clone())
+    fn reference(&self, key: String, kind: ReferenceKind, cx: &mut Context<Self>) -> Div {
+        let target = if kind == ReferenceKind::Caption {
+            self.formulas.captions.get(&key).map(|v| v.number.clone())
         } else {
             self.formulas.target(&key).map(|(n, _)| format!("({n})"))
         };
@@ -342,7 +353,7 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |s, _, w, cx| {
                     cx.stop_propagation();
-                    s.jump_label(&key, w, cx);
+                    s.jump_label(&key, kind, w, cx);
                 }),
             )
     }
@@ -383,7 +394,12 @@ impl Editor {
             }
             pos = range.end;
             if let Some(name) = label {
-                line = line.child(self.reference(name.clone(), cx));
+                let kind = if b.text[range].starts_with(r"\ref{") {
+                    ReferenceKind::Caption
+                } else {
+                    ReferenceKind::Equation
+                };
+                line = line.child(self.reference(name.clone(), kind, cx));
                 continue;
             }
             let i = math.unwrap();
@@ -430,15 +446,15 @@ impl Editor {
                         MouseButton::Left,
                         cx.listener(move |s, _, w, cx| {
                             cx.stop_propagation();
-                            s.jump_label(&key, w, cx);
+                            s.jump_label(&key, ReferenceKind::Equation, w, cx);
                         }),
                     );
                 } else if !refs.is_empty() {
                     view = view.child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .children(refs.into_iter().map(|k| self.reference(k, cx))),
+                        div().flex().gap_2().children(
+                            refs.into_iter()
+                                .map(|k| self.reference(k, ReferenceKind::Equation, cx)),
+                        ),
                     );
                 }
             }
@@ -616,7 +632,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             3 => s.splice_doc(0..0, "$$a$$\n\n", w, cx),
                             4 => {
                                 assert_eq!(s.formulas.target("last"), Some((3, 28)));
-                                s.jump_label("last", w, cx);
+                                s.jump_label("last",ReferenceKind::Equation, w, cx);
                             }
                             5 => assert!(s.sheet.offset().y < px(-150.)),
                             6 => {
@@ -643,7 +659,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             }
                             14=>{
                                 assert_eq!(s.formulas.captions.get("tab:results").unwrap().number,"表 2");
-                                s.jump_label("ref:tab:results",w,cx);
+                                s.jump_label("tab:results",ReferenceKind::Caption,w,cx);
                             }
                             15=>assert!(s.sheet.offset().y<px(-150.)),
                             _ => {

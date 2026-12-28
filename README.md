@@ -324,6 +324,8 @@ $$
 
 导出工具在本机运行。需要 [Pandoc](https://pandoc.org/installing.html)；PDF 另需 [Typst](https://github.com/typst/typst/releases)。验证版本为 Pandoc 3.8.2.1 和 Typst 0.14.2。可将工具放在应用可执行文件旁，或设置绝对路径 `MOYINK_PANDOC` 和 `MOYINK_TYPST`。macOS 本地构建可把两者放在 `target/` 后执行 `make app MOYINK_LOCAL_EXPORT=1`。常规构建不附带这两个工具。
 
+Pandoc（GPL-2.0-or-later）和 Typst（Apache-2.0）是独立的命令行工具。如需分发包含它们的应用，请遵守各自的许可条款，包括适用的版权声明和源码提供要求。
+
 ### 论文与引用
 
 - ⌘O 打开 PDF，左侧阅读、右侧写笔记。「栏宽」切换 35%、45%、55%。选中文字后可添加黄、绿、蓝三色高亮、划线或批注，在「批注列表」点击条目定位。批注和阅读位置独立保存在本机，原 PDF 不变。更名、移动或改动原文件后可能无法恢复关联；需要携带批注时用「另存」导出新 PDF。扫描件需要先做 OCR 才能选字。

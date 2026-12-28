@@ -451,14 +451,9 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                                 block.ref_sources.push((span, key.to_owned()));
                             }
                         }
-                        block.references.push((
-                            offset + start..offset + from + key.len() + 1,
-                            if caption {
-                                format!("ref:{key}")
-                            } else {
-                                key.into()
-                            },
-                        ));
+                        block
+                            .references
+                            .push((offset + start..offset + from + key.len() + 1, key.into()));
                     }
                 }
                 piece.push_str(&t);

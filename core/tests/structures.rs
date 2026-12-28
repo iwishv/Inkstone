@@ -1,4 +1,12 @@
 use moyink_core::blocks;
+
+#[test]
+fn caption_names_do_not_overlap_equation_labels() {
+    let doc = blocks(r"见 \eqref{ref:fig:a} 和 \ref{fig:a}。");
+    let refs = &doc[0].references;
+    assert_eq!(refs[0].1, "ref:fig:a");
+    assert_eq!(refs[1].1, "fig:a");
+}
 #[test]
 fn pasted_cells() {
     assert_eq!(
