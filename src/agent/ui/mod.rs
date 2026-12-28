@@ -60,6 +60,56 @@ pub(super) fn changed_ranges(old: &str, new: &str) -> (Range<usize>, Range<usize
 }
 
 impl Editor {
+    pub(crate) fn begin_model_preferences(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let a = self.agent.get_or_insert_with(|| Agent::new(w, cx));
+        if a.running.is_none()
+            && a.change.is_none()
+            && a.plan.is_none()
+            && !a.work.inline
+            && a.loading_files.is_none()
+        {
+            if !a.setup {
+                a.configure(a.config.provider, w, cx);
+            }
+            a.menu = None;
+        }
+    }
+    pub(crate) fn leave_model_preferences(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(a) = self
+            .agent
+            .as_mut()
+            .filter(|a| a.setup && a.running.is_none())
+        {
+            a.stop();
+            a.key.update(cx, |v, cx| v.set_value("", w, cx));
+            a.setup = a.config.profile().models.is_empty();
+            a.status.clear();
+        }
+    }
+    pub(crate) fn model_preferences(&self, cx: &mut Context<Self>) -> Div {
+        let a = self.agent.as_ref().unwrap();
+        if a.setup {
+            return stack()
+                .flex_1()
+                .min_h_0()
+                .child(self.ai_setup(cx))
+                .child(a.status.clone());
+        }
+        if a.running.is_some()
+            || a.change.is_some()
+            || a.plan.is_some()
+            || a.work.inline
+            || a.loading_files.is_some()
+        {
+            return div().child("请先完成当前 AI 请求或处理待确认的修改。");
+        }
+        div().child(
+            button("配置模型与账号").on_click(cx.listener(|s, _, w, cx| {
+                s.begin_model_preferences(w, cx);
+                cx.notify();
+            })),
+        )
+    }
     pub(crate) fn ai_panel(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();
         let busy = a.running.is_some();
@@ -103,10 +153,7 @@ impl Editor {
                         cx.notify();
                     })))
                     .child(action("配置", false).on_click(cx.listener(|s, _, w, cx| {
-                        let i = s.ai().config.provider;
-                        s.ai().menu = None;
-                        s.ai().configure(i, w, cx);
-                        cx.notify();
+                        s.open_model_settings(w, cx);
                     })))
                 },
             )
@@ -116,7 +163,10 @@ impl Editor {
                     .on_click(cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx))),
             );
         let body = if a.setup {
-            self.ai_setup(cx)
+            div().flex_1().child(
+                button("打开 AI 设置")
+                    .on_click(cx.listener(|s, _, w, cx| s.open_model_settings(w, cx))),
+            )
         } else if a.work.drawer {
             self.work_panel(cx)
         } else {

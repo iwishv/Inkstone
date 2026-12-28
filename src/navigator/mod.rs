@@ -340,9 +340,6 @@ impl Editor {
         if self.library.open {
             self.close_library(w, cx);
         }
-        if self.settings.open {
-            self.toggle_settings(w, cx);
-        }
         self.tools.close();
         self.cancel_ai_hint();
         self.nav.mode = Some(mode);

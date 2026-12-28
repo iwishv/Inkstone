@@ -336,7 +336,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             }
                             4 => {
                                 assert!(ink::dark());
-                                s.toggle_settings(w, cx);
+                                assert!(s.settings.window.is_some());
                                 s.load_background(dir.path().join("missing"), true, w, cx);
                             }
                             5 => {

@@ -170,8 +170,16 @@ impl Editor {
                                             .apply(&text[r.clone()])
                                             .replace("\r\n", "\n")
                                             .replace('\n', s.newline);
+                                        let buffer = s.buffer_id.clone();
                                         s.toggle_settings(w, cx);
-                                        s.splice_doc(r, &next, w, cx);
+                                        s.with_main(cx, move |s, w, cx| {
+                                            if buffer.same(&s.buffer_id)
+                                                && text == s.snapshot(cx)
+                                                && !s.pending
+                                            {
+                                                s.splice_doc(r, &next, w, cx);
+                                            }
+                                        });
                                     }),
                                 ))
                             }),

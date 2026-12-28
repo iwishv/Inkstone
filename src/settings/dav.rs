@@ -213,10 +213,7 @@ impl Editor {
                                     }],
                                 };
                                 match s.commit_files(&batch, false, w, cx) {
-                                    Ok(()) => {
-                                        w.focus(&s.settings.focus);
-                                        "已写入本地".into()
-                                    }
+                                    Ok(()) => "已写入本地".into(),
                                     Err(e) => e,
                                 }
                             } else {

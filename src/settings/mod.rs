@@ -10,6 +10,7 @@ pub(crate) use monitor::{Timing, first_frame, start_clock};
 mod panel;
 mod publishing;
 pub(crate) mod shortcuts;
+mod window;
 mod writing;
 use super::*;
 use gpui_component::theme::{Theme, ThemeMode};
@@ -302,12 +303,13 @@ pub(super) struct Settings {
     running: bool,
     page_text: [Entity<InputState>; 2],
     extras: extras::Extras,
-    pub open: bool,
+    pub window: Option<AnyWindowHandle>,
+    main: AnyWindowHandle,
+    category: window::Category,
     pub values: Values,
     names: Vec<String>,
     file: Option<PathBuf>,
     picker: Option<usize>,
-    keys_open: bool,
     recording: Option<usize>,
     key_notice: Option<String>,
     query: Entity<InputState>,
@@ -372,14 +374,15 @@ impl Settings {
                 cx.new(|cx| InputState::new(w, cx).placeholder(hint).default_value(text))
             }),
             values,
-            open: false,
+            window: None,
+            main: w.window_handle(),
+            category: Default::default(),
             #[cfg(target_os = "macos")]
             names: Vec::new(),
             #[cfg(not(target_os = "macos"))]
             names,
             file,
             picker: None,
-            keys_open: false,
             recording: None,
             key_notice: None,
             query,
@@ -500,123 +503,143 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     });
     w.to_async(cx)
         .spawn(async move |cx| {
-            for i in 0..25 {
+            for i in 0..27 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(480))
                     .await;
                 cx.update(|w, cx| {
-                    if i == 0 || i == 6 {
+                    if matches!(i, 0 | 6 | 19) {
                         w.dispatch_keystroke(Keystroke::parse("cmd-,").unwrap(), cx);
                     }
-                    if i == 5 {
-                        w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+                    if matches!(i, 0 | 6 | 19) {
+                        return;
                     }
-                    if (8..19).contains(&i) {
-                        let key = [
-                            "cmd-s",
-                            "cmd-2",
-                            "cmd-7",
-                            "escape",
-                            "cmd-1",
-                            "cmd-7",
-                            "cmd-2",
-                            "cmd-shift-0",
-                            "cmd-shift-8",
-                            "cmd-shift-8",
-                            "cmd-z",
-                        ][i - 8];
-                        w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                    let handle = editor.read(cx).settings.window;
+                    if i == 1 {
+                        assert!(handle != Some(w.window_handle()));
+                        editor.update(cx, |s, cx| s.toggle_settings(w, cx));
+                        assert!(handle == editor.read(cx).settings.window);
                     }
-                    if i == 2 {
-                        w.resize(size(px(640.), px(430.)));
-                    }
-                    editor.update(cx, |s, cx| {
-                        eprintln!(
-                            "settings {i} open={} dark={} fonts={}",
-                            s.settings.open,
-                            ink::dark(),
-                            s.settings.names.len()
-                        );
-                        match i {
-                            0 => assert!(s.settings.open),
-                            1 => {
-                                s.settings.values.mode = Mode::Dark;
-                                s.settings.values.paper = Paper::Mist;
-                                s.settings.values.metrics = [21, 190, 18, 720];
-                                s.settings.values.fonts[1] = "Georgia".into();
-                                s.apply_settings(w, cx);
-                            }
-                            2 => {
-                                assert!(ink::dark());
-                                assert_eq!(s.settings.values.height(0), 40.);
-                                s.settings.picker = Some(0);
-                                cx.notify();
-                            }
-                            3 => {
-                                assert_eq!(
-                                    s.settings.values,
-                                    serde_json::from_slice::<Values>(&fs::read(&file).unwrap())
-                                        .unwrap()
-                                );
-                                s.settings.values.mode = Mode::Light;
-                                s.settings.values.paper = Paper::Classic;
-                                s.apply_settings(w, cx);
-                            }
-                            4 => assert!(!ink::dark()),
-                            5 => assert!(!s.settings.open),
-                            6 => {
-                                assert!(s.settings.open);
-                                s.settings.values = Values::default();
-                                s.apply_settings(w, cx);
-                            }
-                            7 => {
-                                assert_eq!(s.snapshot(cx), sample);
-                                assert!(!s.dirty);
-                                s.settings.keys_open = true;
-                                s.settings.recording = Some(0);
-                                cx.notify();
-                            }
-                            8 | 9 => assert!(
-                                s.settings.recording == Some(0) && s.settings.key_notice.is_some()
-                            ),
-                            10 => {
-                                assert!(s.settings.recording.is_none());
-                                let saved: Values =
-                                    serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-                                assert_eq!(saved.shortcuts["h1"], "cmd-7");
-                            }
-                            11 | 12 | 15 | 17 => assert_eq!(s.snapshot(cx), sample),
-                            13 => assert!(s.snapshot(cx).contains("\n# 中文")),
-                            14 => assert!(s.snapshot(cx).contains("\n## 中文")),
-                            16 | 18 => assert!(s.snapshot(cx).contains("\n- 中文")),
-                            19 => {
-                                s.toggle_settings(w, cx);
-                                s.open_extra(extras::Tool::Theme, w, cx);
-                            }
-                            20 => {
-                                assert_eq!(s.settings.extras.fields.len(), 3);
-                                s.open_extra(extras::Tool::Dav, w, cx);
-                            }
-                            21 => {
-                                assert_eq!(s.settings.extras.fields.len(), 4);
-                                s.tree = None;
-                                s.open_extra(extras::Tool::Git, w, cx);
-                            }
-                            22 => {
-                                assert_eq!(s.settings.extras.fields.len(), 1);
-                                s.open_extra(extras::Tool::Monitor, w, cx);
-                            }
-                            23 => {
-                                assert!(!s.settings.extras.samples.is_empty());
-                                s.open_extra(extras::Tool::Plugins, w, cx);
-                            }
-                            24 => {
-                                assert!(!s.settings.extras.plugins.is_empty());
-                                s.close_extra(w, cx);
-                            }
-                            _ => unreachable!(),
+                    let check = |w: &mut Window, cx: &mut App| {
+                        if i == 5 {
+                            w.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
                         }
-                    })
+                        if (8..19).contains(&i) {
+                            let key = [
+                                "cmd-s",
+                                "cmd-2",
+                                "cmd-7",
+                                "escape",
+                                "cmd-1",
+                                "cmd-7",
+                                "cmd-2",
+                                "cmd-shift-0",
+                                "cmd-shift-8",
+                                "cmd-shift-8",
+                                "cmd-z",
+                            ][i - 8];
+                            w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                        }
+                        if i == 2 {
+                            w.resize(size(px(640.), px(430.)));
+                        }
+                        editor.update(cx, |s, cx| {
+                            eprintln!(
+                                "settings {i} open={} dark={} fonts={}",
+                                s.settings.window.is_some(),
+                                ink::dark(),
+                                s.settings.names.len()
+                            );
+                            match i {
+                                1 => {
+                                    s.select_settings(window::Category::Fonts, None, w, cx);
+                                    s.settings.values.mode = Mode::Dark;
+                                    s.settings.values.paper = Paper::Mist;
+                                    s.settings.values.metrics = [21, 190, 18, 720];
+                                    s.settings.values.fonts[1] = "Georgia".into();
+                                    s.apply_settings(w, cx);
+                                }
+                                2 => {
+                                    assert!(ink::dark());
+                                    assert_eq!(s.settings.values.height(0), 40.);
+                                    s.settings.picker = Some(0);
+                                    cx.notify();
+                                }
+                                3 => {
+                                    assert_eq!(
+                                        s.settings.values,
+                                        serde_json::from_slice::<Values>(&fs::read(&file).unwrap())
+                                            .unwrap()
+                                    );
+                                    s.settings.values.mode = Mode::Light;
+                                    s.settings.values.paper = Paper::Classic;
+                                    s.apply_settings(w, cx);
+                                }
+                                4 => assert!(!ink::dark()),
+                                5 => assert!(s.settings.window.is_none()),
+                                7 => {
+                                    s.settings.values = Values::default();
+                                    s.apply_settings(w, cx);
+                                    assert_eq!(s.snapshot(cx), sample);
+                                    assert!(!s.dirty);
+                                    s.select_settings(window::Category::Keys, None, w, cx);
+                                    s.settings.recording = Some(0);
+                                    cx.notify();
+                                }
+                                8 | 9 => assert!(
+                                    s.settings.recording == Some(0)
+                                        && s.settings.key_notice.is_some()
+                                ),
+                                10 => {
+                                    assert!(s.settings.recording.is_none());
+                                    let saved: Values =
+                                        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+                                    assert_eq!(saved.shortcuts["h1"], "cmd-7");
+                                }
+                                11 | 12 | 15 | 17 => assert_eq!(s.snapshot(cx), sample),
+                                13 => assert!(s.snapshot(cx).contains("\n# 中文")),
+                                14 => assert!(s.snapshot(cx).contains("\n## 中文")),
+                                16 | 18 => assert!(s.snapshot(cx).contains("\n- 中文")),
+                                20 => {
+                                    s.open_extra(extras::Tool::Theme, w, cx);
+                                }
+                                21 => {
+                                    assert_eq!(s.settings.extras.fields.len(), 3);
+                                    s.open_extra(extras::Tool::Dav, w, cx);
+                                }
+                                22 => {
+                                    assert_eq!(s.settings.extras.fields.len(), 4);
+                                    s.tree = None;
+                                    s.open_extra(extras::Tool::Git, w, cx);
+                                }
+                                23 => {
+                                    assert_eq!(s.settings.extras.fields.len(), 1);
+                                    s.open_extra(extras::Tool::Monitor, w, cx);
+                                }
+                                24 => {
+                                    assert!(!s.settings.extras.samples.is_empty());
+                                    s.open_extra(extras::Tool::Plugins, w, cx);
+                                }
+                                25 => {
+                                    assert!(!s.settings.extras.plugins.is_empty());
+                                    s.close_extra(w, cx);
+                                }
+                                26 => {
+                                    s.toggle_settings(w, cx);
+                                    assert!(s.settings.window.is_none());
+                                }
+                                _ => unreachable!(),
+                            }
+                        })
+                    };
+                    if matches!(i,1..=5|7..=11|20..=26) {
+                        handle
+                            .unwrap()
+                            .update(cx, |_, win, cx| check(win, cx))
+                            .unwrap();
+                    } else {
+                        check(w, cx);
+                    }
                 })
                 .unwrap();
             }

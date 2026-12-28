@@ -520,9 +520,6 @@ impl Editor {
             cx.notify();
             return;
         }
-        if self.settings.open {
-            self.toggle_settings(w, cx);
-        }
         if selection && self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
             return;
         }

@@ -1,4 +1,4 @@
-use super::panel::{row, section};
+use super::panel::section;
 use super::*;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tool {
@@ -68,7 +68,7 @@ impl Editor {
         let root = self.tree.as_ref().map(|t| t.root.clone());
         let target = self.path.clone();
         let e = &mut self.settings.extras;
-        e.window = Some(w.window_handle());
+        e.window = Some(self.settings.main);
         e.tool = Some(tool);
         e.root = root;
         e.target = target;
@@ -134,13 +134,6 @@ impl Editor {
             .min_h_0()
             .flex_1()
             .gap_2()
-            .child(
-                row()
-                    .child(
-                        button("‹ 返回").on_click(cx.listener(|s, _, w, cx| s.close_extra(w, cx))),
-                    )
-                    .child(tool.name()),
-            )
             .when(!e.notice.is_empty(), |d| {
                 d.child(
                     div()

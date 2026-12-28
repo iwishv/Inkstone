@@ -180,6 +180,7 @@ impl Editor {
                             let a = s.ai();
                             a.menu = None;
                             a.configure(NEXUS, w, cx);
+                            s.open_model_settings(w, cx);
                             cx.notify();
                         })),
                     )),

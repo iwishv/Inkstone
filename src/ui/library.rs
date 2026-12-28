@@ -452,9 +452,6 @@ impl Editor {
         if self.pending {
             return;
         }
-        if self.settings.open {
-            self.toggle_settings(w, cx);
-        }
         self.tools.close();
         let p = &mut self.library;
         p.open = true;

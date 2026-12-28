@@ -14,7 +14,7 @@ pub(super) fn marked_line(text: &str, range: Range<usize>, added: bool) -> Style
 impl Editor {
     pub(crate) fn inline_review(&self, cx: &mut Context<Self>) -> Option<Div> {
         let a = self.agent.as_ref()?;
-        if !a.open || a.setup || a.work.drawer || self.settings.open {
+        if !a.open || a.setup || a.work.drawer {
             return None;
         }
         if !a.work.inline && a.change.is_none() {

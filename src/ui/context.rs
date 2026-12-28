@@ -187,7 +187,6 @@ impl Editor {
                 let editor = owner.read(cx);
                 if !editor.sheet.bounds().contains(&w.mouse_position())
                     || editor.nav.mode.is_some()
-                    || editor.settings.open
                     || editor.library.open
                 {
                     return menu;

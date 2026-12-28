@@ -117,8 +117,10 @@ impl Editor {
                     a.refresh_catalog(cx);
                 }
             } else {
-                a.configure(a.config.provider, w, cx);
+                self.open_model_settings(w, cx);
             }
+        } else {
+            self.open_model_settings(w, cx);
         }
         cx.notify();
     }

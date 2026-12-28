@@ -20,38 +20,13 @@ pub(super) fn row() -> Div {
     div().flex().items_center().justify_between().gap_2().py_1()
 }
 impl Editor {
-    pub(crate) fn toggle_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.pending {
-            return;
-        }
-        self.close_extra(w, cx);
-        if self.settings.open {
-            self.save_page_text(cx);
-        }
-        self.settings.open = !self.settings.open;
-        self.settings.picker = None;
-        self.settings.keys_open = false;
-        self.settings.recording = None;
-        self.settings.key_notice = None;
-        if self.settings.open {
-            if self.settings.names.is_empty() {
-                let mut names = cx.text_system().all_font_names();
-                names.retain(|n| !n.starts_with('.') || n == ".SystemUIFont");
-                names.sort_by_cached_key(|n| n.to_lowercase());
-                self.settings.values.normalize(&names);
-                self.settings.names = names;
-            }
-            w.focus(&self.settings.focus);
-        } else if self.active.is_some() && self.live.is_none() {
-            self.entry.update(cx, |field, cx| field.focus(w, cx));
-        } else {
-            w.focus(&self.focus);
-        }
-        cx.notify();
-    }
     pub(super) fn apply_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let s = &mut self.settings;
-        s.values.normalize(&s.names);
+        if s.names.is_empty() {
+            s.values.clamp_metrics();
+        } else {
+            s.values.normalize(&s.names);
+        }
         s.apply_theme(w, cx);
         s.error = s
             .file
@@ -147,16 +122,6 @@ impl Editor {
             .min_h_0()
             .gap_2()
             .child(
-                row()
-                    .child(button("‹ 返回").on_click(cx.listener(|s, _, _, cx| {
-                        s.settings.keys_open = false;
-                        s.settings.recording = None;
-                        s.settings.key_notice = None;
-                        cx.notify();
-                    })))
-                    .child("编辑快捷键"),
-            )
-            .child(
                 div()
                     .text_xs()
                     .text_color(ink::muted())
@@ -240,43 +205,18 @@ impl Editor {
     pub(crate) fn preferences_panel(&self, cx: &mut Context<Self>) -> Div {
         let s = &self.settings;
         let v = &s.values;
-        let top = row()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("设置"),
-            )
-            .child(
-                button("完成")
-                    .bg(ink::active())
-                    .on_click(cx.listener(|s, _, w, cx| s.toggle_settings(w, cx))),
-            );
-        let pane = div()
-            .absolute()
-            .right_0()
-            .top(px(TITLE_HEIGHT))
-            .bottom_0()
-            .w(px(344.))
-            .occlude()
-            .track_focus(&s.focus)
-            .flex()
-            .flex_col()
-            .p_4()
-            .text_sm()
-            .bg(ink::paper())
-            .text_color(ink::text())
-            .border_l_1()
-            .border_color(ink::line())
-            .shadow_lg()
-            .child(top);
+        use super::window::Category::*;
+        let pane = div().flex().flex_col().min_h_0().flex_1();
         if let Some(tool) = s.extras.tool {
             return pane.child(self.extra_panel(tool, cx));
         }
         if let Some(i) = s.picker {
             return pane.child(self.font_list(i, cx));
         }
-        if s.keys_open {
+        if s.category == Ai {
+            return pane.child(self.model_preferences(cx));
+        }
+        if s.category == Keys {
             return pane.child(self.shortcut_panel(cx));
         }
         let mut modes = div().flex().p_1().gap_1().rounded_lg().bg(ink::sidebar());
@@ -344,162 +284,176 @@ impl Editor {
                     })),
             );
         }
-        let mut body = div()
-            .id("preferences-body")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(self.publishing_panel(cx))
-            .child(
-                row()
-                    .child("编辑快捷键")
-                    .child(button("自定义  ›").on_click(cx.listener(|s, _, w, cx| {
-                        s.settings.keys_open = true;
-                        w.focus(&s.settings.focus);
-                        cx.notify();
-                    }))),
-            )
-            .child(
-                row().child("选中文字显示工具栏").child(
-                    button(if v.toolbar { "已开启" } else { "已关闭" })
-                        .id("toggle-toolbar")
-                        .on_click(cx.listener(|s, _, w, cx| {
-                            s.settings.values.toolbar = !s.settings.values.toolbar;
-                            s.apply_settings(w, cx);
-                        })),
-                ),
-            )
-            .child(section("写作体验"))
-            .child(self.writing_options(cx))
-            .child(section("扩展与工具"))
-            .children(super::extras::TOOLS.into_iter().map(|tool| {
-                row().child(tool.name()).child(
-                    button("打开  ›")
-                        .id(tool.name())
-                        .on_click(cx.listener(move |s, _, w, cx| s.open_extra(tool, w, cx))),
-                )
-            }))
-            .child(section("维护"))
-            .child(
-                row()
-                    .child("本地诊断日志 · 最多 10 份")
-                    .child(button("打开目录").on_click(cx.listener(|s, _, _, cx| {
-                        match crate::app::diagnostics::directory() {
-                            Ok(path) => cx.open_with_system(&path),
-                            Err(e) => {
-                                s.message = format!("打开诊断目录失败：{e}");
-                                cx.notify();
-                            }
-                        }
-                    }))),
-            )
-            .child(
-                row()
-                    .child("图片与公式缓存")
-                    .child(button("清理缓存").on_click(cx.listener(|s, _, _, cx| {
-                        s.clear_figures();
-                        s.math_cache.clear();
-                        s.formulas = Default::default();
-                        s.message = "已清理缓存，当前可见内容将按需加载".into();
-                        cx.notify();
-                    }))),
-            )
-            .child(section("应用更新"))
-            .child(
-                row().child("启动时检查更新").child(
-                    button(if v.updates { "已开启" } else { "已关闭" })
-                        .id("toggle-updates")
-                        .on_click(cx.listener(|s, _, w, cx| {
-                            s.settings.values.updates = !s.settings.values.updates;
-                            s.apply_settings(w, cx);
-                        })),
-                ),
-            )
-            .child(self.update_panel(cx))
-            .child(section("外观"))
-            .child(modes)
-            .child(section("写作背景"))
-            .child(papers)
-            .child(self.background_settings(cx))
-            .child(
-                row()
-                    .child("自定义背景与文字")
-                    .child(button("编辑配色  ›").on_click(
-                        cx.listener(|s, _, w, cx| s.open_extra(super::extras::Tool::Theme, w, cx)),
-                    )),
-            )
-            .child(section("字体"))
-            .child(
-                div()
-                    .rounded_lg()
-                    .p_3()
-                    .bg(v.page_color())
-                    .text_size(px(v.size()))
-                    .line_height(px(v.height(0)))
-                    .child(v.text("墨页 · Moyink".into(), vec![], false, false))
+        let mut body =
+            div()
+                .id(("preferences-body", s.category as usize))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .when(s.category == Publishing, |d| {
+                    d.child(self.publishing_panel(cx))
+                })
+                .when(s.category == Writing, |d| {
+                    d.child(
+                        row().child("沉浸模式").child(
+                            button(if self.tools.writing.focus {
+                                "退出沉浸"
+                            } else {
+                                "进入沉浸"
+                            })
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.with_main(cx, |s, w, cx| s.immersive(w, cx))
+                            })),
+                        ),
+                    )
                     .child(
+                        row().child("打字机模式").child(
+                            button(if self.tools.writing.typewriter {
+                                "已开启"
+                            } else {
+                                "已关闭"
+                            })
+                            .id("writer-mode")
+                            .on_click(cx.listener(|s, _, _, cx| s.typewriter(cx))),
+                        ),
+                    )
+                    .child(
+                        row().child("选中文字显示工具栏").child(
+                            button(if v.toolbar { "已开启" } else { "已关闭" })
+                                .id("toggle-toolbar")
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    s.settings.values.toolbar = !s.settings.values.toolbar;
+                                    s.apply_settings(w, cx);
+                                })),
+                        ),
+                    )
+                    .child(section("写作体验"))
+                    .child(self.writing_options(cx))
+                })
+                .when(s.category == Maintenance, |d| {
+                    d.child(section("维护"))
+                        .child(row().child("本地诊断日志 · 最多 10 份").child(
+                            button("打开目录").on_click(cx.listener(|s, _, _, cx| {
+                                match crate::app::diagnostics::directory() {
+                                    Ok(path) => cx.open_with_system(&path),
+                                    Err(e) => {
+                                        s.message = format!("打开诊断目录失败：{e}");
+                                        cx.notify();
+                                    }
+                                }
+                            })),
+                        ))
+                        .child(
+                            row()
+                                .child("图片与公式缓存")
+                                .child(button("清理缓存").on_click(cx.listener(|s, _, _, cx| {
+                                    s.clear_figures();
+                                    s.math_cache.clear();
+                                    s.formulas = Default::default();
+                                    s.message = "已清理缓存，当前可见内容将按需加载".into();
+                                    cx.notify();
+                                }))),
+                        )
+                        .child(section("应用更新"))
+                        .child(
+                            row().child("启动时检查更新").child(
+                                button(if v.updates { "已开启" } else { "已关闭" })
+                                    .id("toggle-updates")
+                                    .on_click(cx.listener(|s, _, w, cx| {
+                                        s.settings.values.updates = !s.settings.values.updates;
+                                        s.apply_settings(w, cx);
+                                    })),
+                            ),
+                        )
+                        .child(self.update_panel(cx))
+                })
+                .when(s.category == Appearance, |d| {
+                    d.child(section("外观"))
+                        .child(modes)
+                        .child(section("写作背景"))
+                        .child(papers)
+                        .child(self.background_settings(cx))
+                        .child(row().child("自定义背景与文字").child(
+                            button("编辑配色  ›").on_click(cx.listener(|s, _, w, cx| {
+                                s.open_extra(super::extras::Tool::Theme, w, cx)
+                            })),
+                        ))
+                })
+                .when(s.category == Fonts, |d| {
+                    d.child(section("字体")).child(
                         div()
-                            .text_sm()
-                            .font_family(v.fonts[2].clone())
+                            .rounded_lg()
+                            .p_3()
+                            .bg(v.page_color())
+                            .text_size(px(v.size()))
+                            .line_height(px(v.height(0)))
+                            .child(v.text("墨页 · Moyink".into(), vec![], false, false))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_family(v.fonts[2].clone())
+                                    .text_color(ink::accent())
+                                    .child("let page = 1;"),
+                            ),
+                    )
+                });
+        if s.category == Fonts {
+            for (i, label) in ROLES.iter().enumerate() {
+                body = body.child(
+                    row().child(*label).child(
+                        div()
+                            .id(("role", i))
+                            .rounded_md()
+                            .hover(|d| d.bg(ink::hover()))
+                            .cursor_pointer()
+                            .px_2()
+                            .py_1()
+                            .max_w(px(208.))
+                            .truncate()
                             .text_color(ink::accent())
-                            .child("let page = 1;"),
+                            .child(format!("{}  ›", font_label(&v.fonts[i])))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.settings.picker = Some(i);
+                                s.settings.query.update(cx, |q, cx| {
+                                    q.set_value("", w, cx);
+                                    q.focus(w, cx);
+                                });
+                                cx.notify();
+                            })),
                     ),
-            );
-        for (i, label) in ROLES.iter().enumerate() {
-            body = body.child(
-                row().child(*label).child(
-                    div()
-                        .id(("role", i))
-                        .rounded_md()
-                        .hover(|d| d.bg(ink::hover()))
-                        .cursor_pointer()
-                        .px_2()
-                        .py_1()
-                        .max_w(px(208.))
-                        .truncate()
-                        .text_color(ink::accent())
-                        .child(format!("{}  ›", font_label(&v.fonts[i])))
+                );
+            }
+            body = body.child(section("排版"));
+            for (i, (label, min, max, step)) in SCALES.iter().copied().enumerate() {
+                let value = v.metrics[i];
+                let stepper = |symbol: &'static str, delta: i32, cx: &mut Context<Self>| {
+                    button(symbol)
+                        .bg(ink::sidebar())
+                        .when(!(min..=max).contains(&(value + delta)), |d| d.opacity(0.4))
                         .on_click(cx.listener(move |s, _, w, cx| {
-                            s.settings.picker = Some(i);
-                            s.settings.query.update(cx, |q, cx| {
-                                q.set_value("", w, cx);
-                                q.focus(w, cx);
-                            });
-                            cx.notify();
-                        })),
-                ),
-            );
-        }
-        body = body.child(section("排版"));
-        for (i, (label, min, max, step)) in SCALES.iter().copied().enumerate() {
-            let value = v.metrics[i];
-            let stepper = |symbol: &'static str, delta: i32, cx: &mut Context<Self>| {
-                button(symbol)
-                    .bg(ink::sidebar())
-                    .when(!(min..=max).contains(&(value + delta)), |d| d.opacity(0.4))
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.settings.values.metrics[i] += delta;
-                        s.apply_settings(w, cx);
-                    }))
-            };
-            body = body.child(
-                row().id(("setting", i)).child(label).child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(stepper("−", -step, cx))
-                        .child(div().w(px(78.)).text_center().child(if i == 1 {
-                            format!("{:.2} 倍", value as f32 / 100.)
-                        } else {
-                            format!("{value} px")
+                            s.settings.values.metrics[i] += delta;
+                            s.apply_settings(w, cx);
                         }))
-                        .child(stepper("+", step, cx)),
-                ),
-            );
+                };
+                body = body.child(
+                    row().id(("setting", i)).child(label).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(stepper("−", -step, cx))
+                            .child(div().w(px(78.)).text_center().child(if i == 1 {
+                                format!("{:.2} 倍", value as f32 / 100.)
+                            } else {
+                                format!("{value} px")
+                            }))
+                            .child(stepper("+", step, cx)),
+                    ),
+                );
+            }
         }
-        pane.child(
-            body.child(
+        pane.child(body.when(s.category == Maintenance, |d| {
+            d.child(
                 row()
                     .mt_3()
                     .border_t_1()
@@ -517,8 +471,8 @@ impl Editor {
                             .text_color(ink::muted())
                             .child("更改即时生效"),
                     ),
-            ),
-        )
+            )
+        }))
         .when_some(s.error.clone(), |d, e| {
             d.child(div().text_color(ink::danger()).child(e))
         })

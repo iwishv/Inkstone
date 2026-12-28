@@ -532,7 +532,7 @@ impl Editor {
             bar = bar.child(btn(11, "放弃批注并关闭").text_color(ink::danger()));
         }
         let translated = !pdf.translation.borrow().is_empty();
-        let hidden = self.settings.open || self.library.open || self.nav.mode.is_some();
+        let hidden = self.library.open || self.nav.mode.is_some();
         if hidden {
             pdf.hide();
         }

@@ -199,7 +199,6 @@ impl Render for Editor {
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
                 if s.tools.writing.focus
                     && e.pressed_button.is_none()
-                    && !s.settings.open
                     && !s.library.open
                     && s.nav.mode.is_none()
                     && s.naming.is_none()
@@ -316,7 +315,6 @@ impl Render for Editor {
                 .children(self.picture_preview(cx))
                 .into_any_element();
         }
-        let paragraph_focus = prefs.paragraph_focus;
         let mut header = (!focused || reveal == Some(Top)).then(|| {
             div()
                 .w_full()
@@ -380,7 +378,7 @@ impl Render for Editor {
                                     cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx)),
                                 ))
                                 .child(
-                                    tool("prefs", "设置", self.settings.open).on_click(
+                                    tool("prefs", "设置", self.settings.window.is_some()).on_click(
                                         cx.listener(|s, _, w, cx| s.toggle_settings(w, cx)),
                                     ),
                                 ),
@@ -499,10 +497,7 @@ impl Render for Editor {
                     cx.notify();
                     return;
                 }
-                if s.settings.open {
-                    s.toggle_settings(w, cx);
-                    return;
-                } else if s.tools.writing.focus {
+                if s.tools.writing.focus {
                     s.immersive(w, cx);
                     cx.notify();
                 } else if s.ai_open() {
@@ -662,19 +657,6 @@ impl Render for Editor {
                                 .truncate()
                                 .child(self.message.clone()),
                         )
-                        .when(
-                            matches!(
-                                self.updates,
-                                app::updates::Update::Available(_) | app::updates::Update::Ready(_)
-                            ),
-                            |d| {
-                                d.child(
-                                    button("有更新").py_0().text_xs().on_click(
-                                        cx.listener(|s, _, w, cx| s.toggle_settings(w, cx)),
-                                    ),
-                                )
-                            },
-                        )
                         .when(!focused && self.path.is_some(), |d| {
                             d.child(
                                 button("历史").py_0().text_xs().on_click(
@@ -692,34 +674,12 @@ impl Render for Editor {
                                 )))
                             },
                         )
-                        .child(
-                            button(if focused { "退出沉浸" } else { "沉浸" })
-                                .py_0()
-                                .px_1()
-                                .text_xs()
-                                .when(focused, |d| d.bg(ink::active()))
-                                .on_click(cx.listener(|s, _, w, cx| {
-                                    s.immersive(w, cx);
-                                })),
-                        )
-                        .when(!self.raw, |d| {
+                        .when(focused, |d| {
                             d.child(
-                                button("聚焦")
+                                button("退出沉浸")
                                     .py_0()
-                                    .px_1()
                                     .text_xs()
-                                    .when(paragraph_focus, |b| b.bg(ink::active()))
-                                    .on_click(cx.listener(|s, _, _, cx| s.paragraph_focus(cx))),
-                            )
-                            .child(
-                                button("打字机")
-                                    .py_0()
-                                    .px_1()
-                                    .text_xs()
-                                    .when(self.tools.writing.typewriter, |d| d.bg(ink::active()))
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.typewriter(cx);
-                                    })),
+                                    .on_click(cx.listener(|s, _, w, cx| s.immersive(w, cx))),
                             )
                         })
                         .when(!focused, |d| {
@@ -735,7 +695,6 @@ impl Render for Editor {
             })
             .when(!focused, |d| d.children(self.toolbar(window, cx)))
             .children(self.inline_review(cx))
-            .when(self.settings.open, |d| d.child(self.preferences_panel(cx)))
             .when(self.library.open, |d| {
                 d.child(self.library_panel(window, cx))
             })

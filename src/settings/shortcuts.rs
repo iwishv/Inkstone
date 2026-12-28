@@ -380,7 +380,6 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.pending
-            || self.settings.open
             || (!k.modifiers.platform && !k.modifiers.control)
             || self.live.as_ref().is_some_and(|l| l.marked.is_some())
         {
