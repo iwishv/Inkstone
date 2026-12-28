@@ -703,18 +703,41 @@ impl Editor {
                                             if a == i {
                                                 return;
                                             }
-                                            let base = &s.library.versions[a];
-                                            match compare_pair(base, file) {
-                                                Ok(pair) => {
-                                                    s.library.status = format!(
+                                            let base = s.library.versions[a].clone();
+                                            let file = file.clone();
+                                            s.library.status = "正在对比…".into();
+                                            s.library.task =
+                                                Some(cx.spawn(async move |editor, cx| {
+                                                    let labels = format!(
                                                         "A: {}   B: {}",
-                                                        versions::label(base),
-                                                        versions::label(file)
+                                                        versions::label(&base),
+                                                        versions::label(&file)
                                                     );
-                                                    s.library.preview = Some(pair);
-                                                }
-                                                Err(e) => s.library.status = e.to_string(),
-                                            }
+                                                    let result =
+                                                        cx.background_executor()
+                                                            .spawn(async move {
+                                                                compare_pair(&base, &file)
+                                                            })
+                                                            .await;
+                                                    let _ = editor.update(cx, |s, cx| {
+                                                        if !s.library.open
+                                                            || !s.library.history
+                                                            || s.library.compare != Some(a)
+                                                        {
+                                                            return;
+                                                        }
+                                                        match result {
+                                                            Ok(pair) => {
+                                                                s.library.status = labels;
+                                                                s.library.preview = Some(pair);
+                                                            }
+                                                            Err(e) => {
+                                                                s.library.status = e.to_string()
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                }));
                                             cx.notify();
                                             return;
                                         }
@@ -740,6 +763,7 @@ impl Editor {
                                     .on_click(cx.listener(
                                         move |s, _, _, cx| {
                                             let p = &mut s.library;
+                                            p.task = None;
                                             p.compare = (p.compare != Some(i)).then_some(i);
                                             p.status = if p.compare.is_some() {
                                                 format!(
