@@ -343,6 +343,8 @@ impl Editor {
             cache.range = range;
             self.formulas.refresh_visible();
         }
+        // Retain at most 24 extra text layouts for short reverse scrolls.
+        // Discard stale content and theme mismatches even inside the margin.
         cache.text.get_mut().retain(|&i, entry| {
             cache.range.start.saturating_sub(12) <= i
                 && i < cache.range.end.saturating_add(12)

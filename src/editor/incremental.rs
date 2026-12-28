@@ -26,7 +26,7 @@ fn shift(b: &mut Block, delta: isize) {
 }
 
 fn common_prefix(old: &str, next: &str) -> usize {
-    super::history::shared_bytes(old.as_bytes(),next.as_bytes(),false)
+    super::history::shared_bytes(old.as_bytes(), next.as_bytes(), false)
 }
 // Fast path for an isolated paragraph. Structural changes and reference
 // definitions can alter other blocks and must use the full Markdown parser.
@@ -91,7 +91,8 @@ fn patch_pair(old: &str, next: &str, parsed: &mut Vec<Block>, first: usize) -> O
                 .all(|c| c.is_alphanumeric() || c == ' ' || (!c.is_ascii() && !c.is_control()))
     };
     let delta = next.len() as isize - old.len() as isize;
-    let suffix=super::history::shared_bytes(&old.as_bytes()[first..],&next.as_bytes()[first..],true);
+    let suffix =
+        super::history::shared_bytes(&old.as_bytes()[first..], &next.as_bytes()[first..], true);
     for count in 1..=32 {
         let b = parsed.get(i + count - 1)?;
         let end = b.source.end;
