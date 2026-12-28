@@ -25,9 +25,6 @@ impl Editor {
             return Err("请先打开笔记目录".into());
         }
         if agent
-            && !prefs.task
-            && !prefs.rules
-            && !prefs.cite
             && a.attachments.is_empty()
             && !question.contains('@')
             && let Some(plan) = self.title_plan(&question, cx)?

@@ -142,7 +142,8 @@ impl Sources {
                 e.path = crate::platform::relative_name(&e.path);
             }
             let name = &e.path;
-            if name.chars().any(char::is_control)
+            if name.eq_ignore_ascii_case("MOYINK.md")
+                || name.chars().any(char::is_control)
                 || name
                     .split('/')
                     .any(|s| s.is_empty() || super::folder::excluded(s))

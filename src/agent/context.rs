@@ -57,6 +57,7 @@ mod tests {
 
 fn permitted(name: &str) -> bool {
     workspace::note(Path::new(name))
+        && !name.eq_ignore_ascii_case("MOYINK.md")
         && !name.chars().any(char::is_control)
         && !name
             .split('/')

@@ -9,7 +9,7 @@ pub(super) fn excluded(name: &str) -> bool {
     n.starts_with('.')
         || matches!(
             n.as_str(),
-            "node_modules" | "target" | "id_rsa" | "id_ed25519" | "moyink.md"
+            "node_modules" | "target" | "id_rsa" | "id_ed25519"
         )
         || ["password", "credential", "secret", "密码", "密钥", "私钥"]
             .iter()
@@ -399,7 +399,13 @@ pub(super) fn manifest(
                 break 'walk;
             }
             remaining -= 1;
-            if excluded(&entry.file_name().to_string_lossy()) {
+            if excluded(&entry.file_name().to_string_lossy())
+                || (dir == root
+                    && entry
+                        .file_name()
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case("MOYINK.md"))
+            {
                 continue;
             }
             let Ok(kind) = entry.file_type() else {
