@@ -99,6 +99,11 @@ impl Editor {
                     .hover(|d| d.opacity(1.).bg(ink::active()))
                     .child("⠿")
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
+                        if e.modifiers().shift {
+                            s.select_blocks_to(i, w, cx);
+                        }
+                    }))
                     .on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone())),
             )
             .drag_over::<smart::DragBlock>(move |d, drag, _, _| {

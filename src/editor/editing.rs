@@ -547,6 +547,15 @@ impl Editor {
             self.splice_doc(replace, &value, w, cx);
         }
     }
+    fn toolbar_format(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.raw
+            && self.multi.ranges.len() <= 1
+            && self.selection_range().is_some_and(|r| !r.is_empty())
+            && let Some(key) = settings::shortcuts::KEYS.iter().find(|k| k.id == id)
+        {
+            self.run_format(key, w, cx);
+        }
+    }
     pub(crate) fn toolbar(&self, w: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let l = self.live.as_ref()?;
         if !self.settings.values.toolbar
@@ -565,11 +574,11 @@ impl Editor {
             return None;
         }
         let multiple = self.multi.ranges.len() > 1;
-        let compact = bounds.size.width < px(440.);
+        let compact = bounds.size.width < px(460.);
         let x = (anchor.x - px(90.))
             .min(bounds.right() - px(if compact { 325. } else { 410. }))
             .max(bounds.left() + px(6.));
-        let bar_height = px(if compact { 84. } else { 46. });
+        let bar_height = px(if compact { 122. } else { 84. });
         let y = if anchor.y < bounds.top() + bar_height {
             anchor.y + px(44.)
         } else {
@@ -634,6 +643,53 @@ impl Editor {
         }
         if multiple {
             return Some(bar);
+        }
+        if !l.cell && l.part.is_none() {
+            let mut row = div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .w_full()
+                .border_t_1()
+                .border_color(rgb(0x386256))
+                .pt_1();
+            for (id, label) in [
+                ("paragraph", "¶"),
+                ("h1", "H1"),
+                ("h2", "H2"),
+                ("h3", "H3"),
+                ("quote", "❝"),
+                ("bullets", "• ≡"),
+                ("numbers", "1."),
+                ("task", "☑"),
+            ] {
+                let k = settings::shortcuts::KEYS
+                    .iter()
+                    .find(|k| k.id == id)
+                    .unwrap();
+                let hint = format!(
+                    "{} · {}",
+                    crate::locale::tr(k.label),
+                    settings::shortcuts::display(k.key(&self.settings.values))
+                );
+                row = row.child(
+                    button_base(label)
+                        .px_2()
+                        .text_color(rgb(0xf2f9f6))
+                        .hover(|d| d.bg(rgb(0x386256)))
+                        .tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                        })
+                        .on_click(cx.listener(move |s, _, w, cx| s.toolbar_format(id, w, cx))),
+                );
+            }
+            bar = bar.child(
+                button_base("AI")
+                    .px_2()
+                    .text_color(rgb(0xf2f9f6))
+                    .on_click(cx.listener(|s, _, w, cx| s.toggle_ai(true, true, w, cx))),
+            );
+            return Some(bar.w(px(if compact { 325. } else { 410. })).child(row));
         }
         Some(
             bar.child(
@@ -882,6 +938,15 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         17 => {
                             assert_eq!(s.snapshot(cx), "# 乙\n\n结尾\n\n# 甲\n\n段落");
                             assert!(s.tools.writing.folds.contains_key(&2));
+                            s.restore_doc("甲\n\n乙\n\n丙".into(), 0, w, cx);
+                            s.select_blocks_to(1, w, cx);
+                            s.move_block(1, 2, w, cx);
+                            assert_eq!(s.snapshot(cx), "丙\n\n甲\n\n乙");
+                            s.span = Some((0, 8));
+                            s.toolbar_format("h2", w, cx);
+                            assert_eq!(s.snapshot(cx), "## 丙\n\n## 甲\n\n乙");
+                            s.travel_edits(false, 2, w, cx);
+                            assert_eq!(s.snapshot(cx), "甲\n\n乙\n\n丙");
                         }
                         _ => {}
                     })

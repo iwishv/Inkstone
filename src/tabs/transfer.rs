@@ -71,11 +71,15 @@ impl Editor {
         {
             return;
         }
-        let end = if self.tools.writing.folds.contains_key(&from) {
-            crate::editor::writing::section_end(&parsed, from)
-        } else {
-            from + 1
+        let Some(group) = crate::editor::smart::drag_range(
+            &parsed,
+            from,
+            self.selection_range(),
+            &self.tools.writing.folds,
+        ) else {
+            return;
         };
+        let (from, end) = (group.start, group.end);
         let range = parsed[from].source.start..parsed[end - 1].source.end;
         let Some(t) = self
             .tabs
@@ -105,6 +109,11 @@ impl Editor {
             .as_ref()
             .map(|p| label(p))
             .unwrap_or_else(|| format!("未命名 {}", i + 1));
+        if w.modifiers().alt {
+            self.message = format!("已复制至 {name} 末尾");
+            cx.notify();
+            return;
+        }
         self.splice_doc(cut, "", w, cx);
         self.message = format!("已移至 {name} 末尾 · 两个标签可分别撤销");
         cx.notify();

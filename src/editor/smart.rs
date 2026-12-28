@@ -3,6 +3,17 @@ use super::*;
 mod tests {
     use super::{continuation, moved, reorder};
     #[test]
+    fn selected_blocks_copy_without_touching_source() {
+        let doc = "甲\r\n\r\n乙🌱\r\n\r\n丙";
+        let parsed = super::blocks(doc);
+        let r = super::drag_range(&parsed, 0, Some(0..3), &Default::default()).unwrap();
+        assert_eq!(r, 0..1);
+        let r = super::drag_range(&parsed, 1, Some(0..10), &Default::default()).unwrap();
+        assert_eq!(r, 0..2);
+        let (out, _) = super::duplicate(doc, &parsed, r, 2, "\r\n").unwrap();
+        assert_eq!(out, format!("{doc}\r\n\r\n甲\r\n\r\n乙🌱"));
+    }
+    #[test]
     fn move_numbered_branch() {
         let before = "1. 甲\n2. 乙\n   - [x] 子项\n3. 丙";
         let at = before.find('乙').unwrap();
@@ -241,7 +252,7 @@ impl Render for DragBlock {
             .rounded_md()
             .bg(ink::active())
             .text_color(ink::accent())
-            .child("移动内容块 · 拖到标签可移至文末")
+            .child("移动选中块 · ⌥ / Alt 拖动复制")
     }
 }
 #[cfg(test)]
@@ -292,7 +303,75 @@ fn reorder(doc: &str, from: usize, end: usize, to: usize, nl: &str) -> Option<(S
     out.push_str(&doc[d..]);
     Some((out, if to < from { before } else { after }))
 }
+pub(crate) fn drag_range(
+    parsed: &[Block],
+    from: usize,
+    selection: Option<Range<usize>>,
+    folds: &super::writing::Folds,
+) -> Option<Range<usize>> {
+    let mut r = from..from.checked_add(1)?;
+    parsed.get(from)?;
+    if let Some(sel) = selection.filter(|s| !s.is_empty()) {
+        let a = parsed.partition_point(|b| b.source.end <= sel.start);
+        let b = parsed.partition_point(|b| b.source.start < sel.end);
+        if (a..b).contains(&from) {
+            r = a..b;
+        }
+    }
+    for (&i, _) in folds.range(r.clone()) {
+        r.end = r.end.max(super::writing::section_end(parsed, i));
+    }
+    Some(r)
+}
+fn duplicate(
+    doc: &str,
+    parsed: &[Block],
+    r: Range<usize>,
+    to: usize,
+    nl: &str,
+) -> Option<(String, usize)> {
+    let line = |i: usize| {
+        let a = parsed.get(i)?.source.start;
+        let p = doc[..a].rfind('\n').map_or(0, |i| i + 1);
+        doc[p..a].trim().is_empty().then_some(p)
+    };
+    let body = doc.get(line(r.start)?..parsed.get(r.end - 1)?.source.end)?;
+    if body.trim().is_empty() {
+        return None;
+    }
+    let mut out = doc.to_owned();
+    let sep = nl.repeat(2);
+    let pos = if to < r.start {
+        let pos = line(to)?;
+        out.insert_str(pos, &format!("{body}{sep}"));
+        pos
+    } else {
+        let at = parsed.get(to)?.source.end;
+        if !doc[at..].split('\n').next()?.trim().is_empty() {
+            return None;
+        }
+        out.insert_str(at, &format!("{sep}{body}"));
+        at + sep.len()
+    };
+    Some((out, pos))
+}
 impl Editor {
+    pub(crate) fn select_blocks_to(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pending || self.raw || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+            return;
+        }
+        let anchor = self.active.unwrap_or(i);
+        let parsed = blocks(&self.snapshot(cx));
+        if parsed.len() != self.blocks.len() || i >= parsed.len() || anchor >= parsed.len() {
+            return;
+        }
+        self.span = Some((
+            parsed[anchor.min(i)].source.start,
+            parsed[anchor.max(i)].source.end,
+        ));
+        w.focus(&self.focus);
+        cx.notify();
+    }
     pub(crate) fn move_block(
         &mut self,
         from: usize,
@@ -325,12 +404,35 @@ impl Editor {
                 i + 1
             }
         };
+        let Some(range) = drag_range(
+            &parsed,
+            from,
+            self.selection_range(),
+            &self.tools.writing.folds,
+        ) else {
+            return;
+        };
+        let from = range.start;
+        let end = range.end;
+        if range.contains(&to) {
+            return;
+        }
         let target = if from < to { extent(to) - 1 } else { to };
-        if let Some((after, pos)) = reorder(&doc, from, extent(from), target, self.newline) {
+        if w.modifiers().alt {
+            if let Some((after, pos)) = duplicate(&doc, &parsed, range, target, self.newline) {
+                self.history.observe(&doc, &after);
+                self.restore_doc(after, pos, w, cx);
+            } else {
+                self.message = "无法安全复制该选区".into();
+                cx.notify();
+            }
+            return;
+        }
+        if let Some((after, pos)) = reorder(&doc, from, end, target, self.newline) {
             if doc == after {
                 return;
             }
-            let end = extent(from);
+
             let movement = crate::history::Move {
                 range: if target < from {
                     (target, from, end)
