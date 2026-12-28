@@ -55,7 +55,7 @@ fn load(path: &Path) -> Result<Arc<RenderImage>, &'static str> {
     Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
 }
 // Use the worst possible image pixel for the current text and paper.
-fn readable(paper: Rgba, text: Rgba, requested: i32) -> i32 {
+fn max_readable_opacity(paper: Rgba, text: Rgba, requested: i32, minimum: f64) -> i32 {
     let lum = |color: Rgba, amount: f32, pixel: f32| {
         let mix = |c: f32| ((c * (1. - amount) + pixel * amount) * 255.).round() as u32;
         extras::luminance((mix(color.r) << 16) | (mix(color.g) << 8) | mix(color.b))
@@ -67,17 +67,16 @@ fn readable(paper: Rgba, text: Rgba, requested: i32) -> i32 {
         .find(|n| {
             let bg = lum(paper, *n as f32 / 100., if dark { 1. } else { 0. });
             let (lighter, darker) = if dark { (fg, bg) } else { (bg, fg) };
-            (lighter + 0.05) / (darker + 0.05) >= 4.5
+            (lighter + 0.05) / (darker + 0.05) >= minimum
         })
         .unwrap_or(0)
 }
 impl Settings {
     fn effective_opacity(&self) -> i32 {
-        readable(
-            self.values.page_color(),
-            ink::text(),
-            self.values.wallpaper_opacity,
-        )
+        let paper = self.values.page_color();
+        let body = max_readable_opacity(paper, ink::text(), self.values.wallpaper_opacity, 4.5);
+        let links = max_readable_opacity(paper, ink::accent(), body, 3.);
+        max_readable_opacity(paper, ink::muted(), links, 3.)
     }
     pub(crate) fn background_layer(&self) -> Option<Div> {
         let image = self.background.picture.clone()?;
@@ -137,9 +136,6 @@ impl Editor {
                         b.attempted = Some(path.clone());
                         if selected {
                             s.settings.values.wallpaper = Some(path);
-                            if s.settings.values.wallpaper_opacity == 0 {
-                                s.settings.values.wallpaper_opacity = 10
-                            }
                             s.save_background(cx);
                         }
                     }
@@ -385,7 +381,16 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
 mod tests {
     #[test]
     fn wallpaper_contrast() {
-        use super::{readable, rgb};
+        use super::{max_readable_opacity, rgb};
+        let readable = |paper, text, n| max_readable_opacity(paper, text, n, 4.5);
+        assert_eq!(
+            max_readable_opacity(rgb(0xfffcf4), rgb(0x586c64), 10, 3.),
+            10
+        );
+        assert_eq!(
+            max_readable_opacity(rgb(0x191d20), rgb(0x8cdcc1), 10, 3.),
+            10
+        );
         assert_eq!(readable(rgb(0xffffff), rgb(0x23332f), 10), 10);
         assert_eq!(readable(rgb(0x191d20), rgb(0xe5eae7), 10), 10);
         assert!(readable(rgb(0xffffff), rgb(0x757575), 25) < 5);
@@ -393,6 +398,21 @@ mod tests {
     }
     use super::{Values, load};
     use std::fs;
+    #[test]
+    fn wallpaper_local_formats_and_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        for ext in ["jpg", "webp", "png"] {
+            let path = tmp.path().join(format!("picture.{ext}"));
+            image::RgbImage::new(16, 16).save(&path).unwrap();
+            assert!(load(&path).is_ok());
+        }
+        let large = tmp.path().join("large.png");
+        fs::File::create(&large)
+            .unwrap()
+            .set_len(24 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(matches!(load(&large), Err("请选择不超过 24 MB 的图片")));
+    }
     #[test]
     fn wallpaper_survives_restart_and_missing_file() {
         let tmp = tempfile::tempdir().unwrap();
