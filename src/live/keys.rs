@@ -1,6 +1,28 @@
 use super::*;
 
 impl Editor {
+    pub(crate) fn travel_edits(
+        &mut self,
+        forward: bool,
+        steps: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.raw || self.pending || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
+            return;
+        }
+        let current = self.snapshot(cx);
+        if let Some((doc, at)) =
+            self.history
+                .travel(forward, steps, &current, &mut self.tools.writing.folds)
+        {
+            self.restore_doc(doc, at, w, cx);
+            self.message = format!("{} {steps} 步", if forward { "已重做" } else { "已撤销" });
+        } else {
+            self.message = "无可用记录或正文已变化".into();
+        }
+        cx.notify();
+    }
     fn doc_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
@@ -8,13 +30,7 @@ impl Editor {
             return false;
         }
         if m.secondary() && key == "z" {
-            let current = self.snapshot(cx);
-            if let Some((s, at)) =
-                self.history
-                    .step_with_folds(m.shift, &current, &mut self.tools.writing.folds)
-            {
-                self.restore_doc(s, at, w, cx);
-            }
+            self.travel_edits(m.shift, 1, w, cx);
             return true;
         }
         if m.secondary() && key == "a" && self.live.as_ref().is_none_or(|l| l.part.is_none()) {

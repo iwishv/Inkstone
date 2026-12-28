@@ -45,7 +45,7 @@ pub struct History {
 
 // Skip equal spans in bulk, then inspect only the first differing chunk.
 // Byte indices are rounded to UTF-8 boundaries by the caller.
-fn shared_bytes(a: &[u8], b: &[u8], reverse: bool) -> usize {
+pub(super) fn shared_bytes(a: &[u8], b: &[u8], reverse: bool) -> usize {
     let mut n = 0;
     let len = a.len().min(b.len());
     while n < len {
@@ -177,37 +177,86 @@ impl History {
     pub fn step(&mut self, forward: bool, current: &str) -> Option<(String, usize)> {
         self.step_with_folds(forward, current, &mut Folds::new())
     }
+    pub(crate) fn entries(&self, forward: bool) -> Vec<String> {
+        let label = |d: &Change| {
+            let text = if d.after.is_empty() {
+                &d.before
+            } else {
+                &d.after
+            };
+            let kind = if d.movement.is_some() {
+                "移动"
+            } else if d.after.is_empty() {
+                "删除"
+            } else if d.before.is_empty() {
+                "插入"
+            } else {
+                "修改"
+            };
+            format!(
+                "{kind} · {}",
+                text.chars()
+                    .take(44)
+                    .collect::<String>()
+                    .replace(['\n', '\r'], " ")
+            )
+        };
+        if forward {
+            self.redo.iter().rev().map(label).collect()
+        } else {
+            self.undo.iter().rev().map(label).collect()
+        }
+    }
+    #[cfg(test)]
     pub(crate) fn step_with_folds(
         &mut self,
         forward: bool,
         current: &str,
         folds: &mut Folds,
     ) -> Option<(String, usize)> {
-        if self.baseline.as_ref()? != current {
+        self.travel(forward, 1, current, folds)
+    }
+    pub(crate) fn travel(
+        &mut self,
+        forward: bool,
+        steps: usize,
+        current: &str,
+        folds: &mut Folds,
+    ) -> Option<(String, usize)> {
+        let available = if forward {
+            self.redo.len()
+        } else {
+            self.undo.len()
+        };
+        if steps == 0 || steps > available || self.baseline.as_ref()? != current {
             return None;
         }
-        let change = if forward {
-            self.redo.pop()?
-        } else {
-            self.undo.pop_back()?
-        };
-        let (remove, insert) = if forward {
-            (&change.before, &change.after)
-        } else {
-            (&change.after, &change.before)
-        };
         let mut result = current.to_owned();
-        result.replace_range(change.at..change.at + remove.len(), insert);
-        let pos = if let Some(m) = change.movement {
-            m.apply(folds, forward);
-            m.caret[usize::from(forward)]
-        } else {
-            change.at + insert.len()
-        };
-        if forward {
-            self.undo.push_back(change);
-        } else {
-            self.redo.push(change);
+        let mut pos = 0;
+        for _ in 0..steps {
+            let change = if forward {
+                self.redo.pop()?
+            } else {
+                self.undo.pop_back()?
+            };
+            let (remove, insert) = if forward {
+                (&change.before, &change.after)
+            } else {
+                (&change.after, &change.before)
+            };
+
+            result.replace_range(change.at..change.at + remove.len(), insert);
+            pos = if let Some(m) = change.movement {
+                m.apply(folds, forward);
+                m.caret[usize::from(forward)]
+            } else {
+                change.at + insert.len()
+            };
+            if forward {
+                self.undo.push_back(change);
+            } else {
+                self.redo.push(change);
+            }
         }
         self.live = None;
         self.baseline = Some(Rope::from_str(&result));
@@ -218,6 +267,31 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn continuous_changes_keep_redo_and_reject_stale_text() {
+        let mut h = History::default();
+        let mut folds = Default::default();
+        let steps = [
+            "标题\n\n原文",
+            "## 标题\n\n原文",
+            "## 标题\n\n|a|\n|---|",
+            "## 标题\n\n|a|\n|---|\n\n![](p.png)",
+            "## 标题\n\n|新|\n|---|\n\n![](p.png)",
+        ];
+        for p in steps.windows(2) {
+            h.observe(p[0], p[1]);
+        }
+        assert!(h.travel(false, 4, "手动改动", &mut folds).is_none());
+        assert_eq!(
+            h.travel(false, 4, steps[4], &mut folds).unwrap().0,
+            steps[0]
+        );
+        assert_eq!(h.travel(true, 4, steps[0], &mut folds).unwrap().0, steps[4]);
+        assert!(h.travel(false, 5, steps[4], &mut folds).is_none());
+        assert_eq!(h.step(false, steps[4]).unwrap().0, steps[3]);
+        h.observe(steps[3], "保留手改");
+        assert!(h.step(true, "保留手改").is_none());
+    }
     #[test]
     fn live_utf8_undo_and_switch() {
         let mut h = History::default();

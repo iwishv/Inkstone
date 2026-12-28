@@ -19,6 +19,9 @@ fn estimated_lines(text: &str, width: f32, size: f32) -> usize {
     }
     text.split('\n')
         .map(|line| {
+            if line.is_ascii() {
+                return line.len().div_ceil(columns * 2).max(1);
+            }
             let units: usize = line.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
             units.div_ceil(columns * 2).max(1)
         })
@@ -65,6 +68,7 @@ impl Layout {
         self.pad
     }
     pub(crate) fn invalidate_from(&mut self, first: usize) {
+        self.range = 0..0;
         self.heights.truncate(first);
         self.starts.truncate(first + 1);
         self.text.get_mut().retain(|&i, _| i < first);
@@ -166,7 +170,18 @@ impl Layout {
         self.start(anchor) - before
     }
     pub fn needs_refresh(&self, y: f32) -> bool {
-        self.range != self.visible(y, self.viewport_height)
+        !self.covers(y, self.viewport_height)
+    }
+    // Keep the current mount while there is still a safety margin on both sides.
+    fn covers(&self, y: f32, h: f32) -> bool {
+        if self.range.is_empty() || self.range.end > self.heights.len() {
+            return false;
+        }
+        let h = h.max(240.);
+        let guard = (h * 0.18).max(64.);
+        self.range.start <= self.index(y - guard)
+            && self.range.end > self.index(y + h + guard)
+            && self.range.len() <= self.visible(y, h).len().saturating_mul(2)
     }
 }
 impl Editor {
@@ -310,7 +325,11 @@ impl Editor {
         } else if matches!(resume, Some(Reading::End)) {
             y = (cache.start(n) - h + pad).max(0.);
         }
-        let mut range = cache.visible(y, h);
+        let mut range = if resume.is_none() && cache.covers(y, h) {
+            cache.range.clone()
+        } else {
+            cache.visible(y, h)
+        };
         let target = self
             .tools
             .jump
@@ -325,7 +344,9 @@ impl Editor {
             self.formulas.refresh_visible();
         }
         cache.text.get_mut().retain(|&i, entry| {
-            cache.range.contains(&i)
+            cache.range.start.saturating_sub(12) <= i
+                && i < cache.range.end.saturating_add(12)
+                && i < self.blocks.len()
                 && entry.dark == ink::dark()
                 && self.blocks[i]
                     .inline
@@ -458,6 +479,10 @@ mod tests {
         c.rebuild(0);
         c.range = c.visible(1000., 400.);
         assert!(!c.needs_refresh(1000.));
+        assert!(
+            !c.needs_refresh(1060.),
+            "small scroll stays within overscan"
+        );
         assert!(c.needs_refresh(1500.));
     }
     #[test]
