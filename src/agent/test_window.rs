@@ -8,7 +8,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", socket.local_addr().unwrap());
     let mock = std::thread::spawn(move || {
-        for i in 0..12 {
+        for i in 0..13 {
             let (mut conn, _) = socket.accept().unwrap();
             let mut data = vec![0; 8192];
             let mut read = 0;
@@ -19,7 +19,14 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 if let Some(at) = data[..read].windows(4).position(|w| w == b"\r\n\r\n")
                     && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data[at + 4..read])
                 {
-                    if i == 11 {
+                    if i >= 11 {
+                        assert!(!v.to_string().contains("目录测试正文"));
+                        assert!(!v.to_string().contains("保留专有名词"));
+                        if i == 11 {
+                            assert!(v.to_string().contains("生成开场"));
+                            assert!(!v.to_string().contains("测试附件正文"));
+                            break;
+                        }
                         assert!(v.to_string().contains("三种备选"));
                         assert!(!v.to_string().contains("保留专有名词"));
                         assert!(!v.to_string().contains("fixture.md"));
@@ -66,9 +73,8 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
             )
             .unwrap();
-            if i == 11 {
-                let event =
-                    serde_json::json!({"choices":[{"delta":{"content":"甲\n乙↵第二段\n丙"}}]});
+            if i >= 11 {
+                let event = serde_json::json!({"choices":[{"delta":{"content":if i==11 {"开场🌱é"} else {"甲\n乙↵第二段\n丙"}}}]});
                 write!(conn, "data: {event}\n\ndata: [DONE]\n\n").unwrap();
                 continue;
             }
@@ -509,7 +515,29 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     s.restore_doc("".into(), 0, w, cx);
                     s.toggle_ai(true, true, w, cx);
                     assert!(s.ai().pinned.as_ref().is_some_and(|p| p.range.is_empty()));
-                    s.ai().end_inline();
+                    s.ai()
+                        .prompt
+                        .update(cx, |v, cx| v.set_value("生成开场", w, cx));
+                    s.submit_prompt(w, cx);
+                })
+            })
+            .unwrap();
+            for _ in 0..150 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if cx
+                    .update(|_, cx| editor.read(cx).agent.as_ref().unwrap().change.is_some())
+                    .unwrap()
+                {
+                    break;
+                }
+            }
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    assert_eq!(s.snapshot(cx), "");
+                    s.decide(true, w, cx);
+                    assert_eq!(s.snapshot(cx), "开场🌱é");
                     s.restore_doc("续写".into(), 6, w, cx);
                     s.prediction.extended = true;
                     s.replace_text_in_range(None, "：", w, cx);
@@ -533,6 +561,10 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     s.cycle_hint(false, cx);
                     assert_eq!(s.hint(), Some("乙↵第二段"));
                     assert_eq!(s.snapshot(cx), "续写：");
+                    s.accept_hint(true, w, cx);
+                    assert_eq!(s.hint(), Some("↵第二段"));
+                    s.accept_hint(true, w, cx);
+                    assert_eq!(s.hint(), Some("第二段"));
                     s.accept_hint(false, w, cx);
                     assert_eq!(s.snapshot(cx), "续写：乙\n\n第二段");
                 });

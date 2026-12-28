@@ -43,6 +43,19 @@ impl Engine {
 }
 
 impl Editor {
+    pub(crate) fn resume_hint(&mut self, shown: String) {
+        if !shown.is_empty()
+            && let Some((block, text, at)) = self.prediction_position()
+        {
+            self.prediction.preview = Some(Preview {
+                block,
+                original: text.to_owned(),
+                at,
+                shown,
+                consumed: 0,
+            });
+        }
+    }
     pub(crate) fn cancel_ai_hint(&mut self) -> bool {
         self.prediction.cancel()
     }
@@ -213,8 +226,11 @@ impl Editor {
                         let mut choices = preview::candidates(&output, &p.original[p.at..]);
                         choices.retain(|s| s.starts_with(prefix) && s.len() > prefix.len());
                         if !choices.is_empty() {
-                            engine.selected =
-                                choices.iter().position(|v| v == &p.shown).unwrap_or(0);
+                            engine.selected = choices
+                                .iter()
+                                .position(|v| v == &p.shown)
+                                .or_else(|| choices.iter().position(|v| v.starts_with(&p.shown)))
+                                .unwrap_or(0);
                             p.shown.clone_from(&choices[engine.selected]);
                             engine.options = choices;
                         }

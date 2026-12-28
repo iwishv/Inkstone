@@ -431,8 +431,10 @@ impl Editor {
         };
         if self.prediction.extended && text.contains('↵') {
             if let Some(range) = self.selection_range().filter(|r| r.is_empty()) {
+                let tail = self.hint().unwrap()[text.len()..].to_owned();
                 self.cancel_ai_hint();
                 self.splice_doc(range, &text.replace('↵', &self.newline.repeat(2)), w, cx);
+                self.resume_hint(tail);
             }
             return;
         }
