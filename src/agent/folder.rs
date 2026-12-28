@@ -9,7 +9,7 @@ pub(super) fn excluded(name: &str) -> bool {
     n.starts_with('.')
         || matches!(
             n.as_str(),
-            "node_modules" | "target" | "id_rsa" | "id_ed25519"
+            "node_modules" | "target" | "id_rsa" | "id_ed25519" | "moyink.md"
         )
         || ["password", "credential", "secret", "密码", "密钥", "私钥"]
             .iter()

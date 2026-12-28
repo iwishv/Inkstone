@@ -161,7 +161,11 @@ impl Editor {
             }
         } else {
             panel = panel
-                .child("改写选区 · 仅发送以下原文和要求")
+                .child(if a.pinned.as_ref().is_some_and(|p| p.range.is_empty()) {
+                    "在光标处生成 · 仅发送要求"
+                } else {
+                    "改写选区 · 仅发送以下原文和要求"
+                })
                 .when_some(a.pinned.as_ref(), |d, target| {
                     let original = &target.text[target.range.clone()];
                     d.child(

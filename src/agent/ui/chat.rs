@@ -1,6 +1,28 @@
 use super::*;
 
 impl Editor {
+    fn source_cards(&self, a: &Agent, cx: &mut Context<Self>) -> Div {
+        let mut log = stack();
+        log = log.child(div().text_xs().child("本次检索原文 · 点击核对发送时的片段"));
+        for (j, (label, excerpt)) in a.evidence.iter().enumerate() {
+            log = log.child(
+                div()
+                    .id(("source", j))
+                    .cursor_pointer()
+                    .text_color(ink::accent())
+                    .child(format!("[{label}]"))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let a = s.ai();
+                        a.expanded = (a.expanded != Some(j)).then_some(j);
+                        cx.notify();
+                    })),
+            );
+            if a.expanded == Some(j) {
+                log = log.child(bubble("原文", excerpt));
+            }
+        }
+        log
+    }
     fn review_cards(
         &self,
         file: Option<usize>,
@@ -196,24 +218,7 @@ impl Editor {
         {
             log = log.child(bubble("你", q)).child(bubble("助手", r));
             if i + 1 == a.history.len() && !a.evidence.is_empty() {
-                log = log.child(div().text_xs().child("本次检索原文 · 点击核对发送时的片段"));
-                for (j, (label, excerpt)) in a.evidence.iter().enumerate() {
-                    log = log.child(
-                        div()
-                            .id(("source", j))
-                            .cursor_pointer()
-                            .text_color(ink::accent())
-                            .child(format!("[{label}]"))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                let a = s.ai();
-                                a.expanded = (a.expanded != Some(j)).then_some(j);
-                                cx.notify();
-                            })),
-                    );
-                    if a.expanded == Some(j) {
-                        log = log.child(bubble("原文", excerpt));
-                    }
-                }
+                log = log.child(self.source_cards(a, cx));
             }
             let mut links = line().justify_end().gap_3();
             if !busy && a.change.is_none() {
@@ -319,6 +324,9 @@ impl Editor {
         }
         if let Some(plan) = &a.plan {
             log = stack().w_full();
+            if !a.evidence.is_empty() {
+                log = log.child(self.source_cards(a, cx));
+            }
             for (i, f) in plan.files.iter().enumerate() {
                 if i != a.review_file {
                     continue;
@@ -544,7 +552,14 @@ impl Editor {
             format!(
                 "{} · {scope}",
                 if a.scope == Scope::Agent {
-                    "Agent"
+                    let opts = a.work.project.at(self.tree.as_ref().map(|t| &t.root));
+                    if opts.task {
+                        "任务"
+                    } else if opts.cite || opts.rules {
+                        "Agent+"
+                    } else {
+                        "Agent"
+                    }
                 } else if a.edit {
                     "改写"
                 } else {
@@ -697,6 +712,22 @@ impl Editor {
                     }))),
             )
             .when(a.scope != Scope::Agent, |d| d.child(scopes))
+            .when(a.scope==Scope::Agent,|d|{
+                let prefs=a.work.project.at(self.tree.as_ref().map(|t|&t.root));
+                let mut options=line().flex_wrap();
+                for (label,active) in [("多步骤任务",prefs.task),("智能引用",prefs.cite),("项目规则",prefs.rules)]{
+                    options=options.child(pill(label,active).on_click(cx.listener(move|s,_,_,cx|{
+                        if let Some(root)=s.tree.as_ref().map(|t|t.root.clone()){
+                            let p=s.ai().work.project.select(root);
+                            let flag=match label{"项目规则"=>&mut p.rules,"智能引用"=>&mut p.cite,_=>&mut p.task};
+                            *flag=!*flag;
+                            s.ai().status.clear();
+                        }else{s.ai().status="请先打开笔记目录".into();}
+                        cx.notify();
+                    })));
+                }
+                d.child(options).child(div().text_xs().text_color(ink::muted()).child("仅本目录 · 多步骤至少调用 3 次；引用最多附 6 段；仅为可信目录开启规则，会发送根目录 MOYINK.md（≤8 KiB）。"))
+            })
             .child(
                 div()
                     .text_xs()

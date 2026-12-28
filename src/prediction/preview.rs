@@ -62,6 +62,28 @@ impl Preview {
     }
 }
 
+pub(super) fn candidates(output: &str, suffix: &str) -> Vec<String> {
+    let mut choices = Vec::new();
+    for line in output.lines().take(8) {
+        let text = line.trim_end();
+        if text.is_empty() || text.starts_with("```") {
+            continue;
+        }
+        let text = &text[..text.char_indices().nth(120).map_or(text.len(), |(i, _)| i)];
+        let end = text
+            .char_indices()
+            .find(|(i, _)| suffix.starts_with(&text[*i..]))
+            .map_or(text.len(), |(i, _)| i);
+        let next = text[..end].trim_end_matches('↵').trim_end();
+        if !next.is_empty() && !choices.iter().any(|v| v == next) {
+            choices.push(next.to_string());
+        }
+        if choices.len() == 3 {
+            break;
+        }
+    }
+    choices
+}
 pub(crate) fn piece(s: &str) -> &str {
     let word = s.trim_start().split_word_bounds().next().unwrap_or("");
     &s[..s.len() - s.trim_start().len() + word.len()]
@@ -70,6 +92,12 @@ pub(crate) fn piece(s: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alternatives_keep_paragraph_breaks_out_of_ghost_text() {
+        let choices = candidates("第一句↵新段\n另一句\n另一句\n最后一句", "");
+        assert_eq!(choices, ["第一句↵新段", "另一句", "最后一句"]);
+        assert_eq!(candidates("动态场景\n背景场景", "场景"), ["动态", "背景"]);
+    }
     #[test]
     fn stable_overlap_and_reuse() {
         let mut p = Preview {

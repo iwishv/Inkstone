@@ -10,6 +10,9 @@ pub(crate) use preview::piece;
 pub(crate) struct Engine {
     pub model: Option<(usize, String, String)>,
     pub paper: bool,
+    pub extended: bool,
+    options: Vec<String>,
+    selected: usize,
     generation: u64,
     last_request: Option<Instant>,
     preview: Option<Preview>,
@@ -33,6 +36,8 @@ impl Engine {
     }
     fn cancel(&mut self) -> bool {
         self.stop_request();
+        self.options.clear();
+        self.selected = 0;
         self.preview.take().is_some()
     }
 }
@@ -68,6 +73,26 @@ impl Editor {
         (p.matches(i, text, pos) && !p.remaining().is_empty()).then(|| p.remaining())
     }
 
+    pub(crate) fn cycle_hint(&mut self, back: bool, cx: &mut Context<Self>) {
+        if self.hint().is_none() {
+            return;
+        }
+        let engine = &mut self.prediction;
+        let n = engine.options.len();
+        if n < 2 {
+            return;
+        }
+        engine.selected = (engine.selected + if back { n - 1 } else { 1 }) % n;
+        let p = engine.preview.as_mut().unwrap();
+        p.shown.clone_from(&engine.options[engine.selected]);
+        self.message = format!(
+            "补全 {}/{} · Tab 接受 · Shift+Tab 分步",
+            engine.selected + 1,
+            n
+        );
+        cx.notify();
+    }
+
     pub(crate) fn prediction_changed(&mut self, typed: bool, cx: &mut Context<Self>) {
         if self.prediction.model.is_none() {
             return;
@@ -88,6 +113,16 @@ impl Editor {
             && l.selection().is_empty()
             && p.advance(i, l.text(), l.cursor())
         {
+            let prefix = &p.shown[..p.consumed];
+            self.prediction
+                .options
+                .retain(|v| v.starts_with(prefix) && v.len() > prefix.len());
+            self.prediction.selected = self
+                .prediction
+                .options
+                .iter()
+                .position(|v| *v == p.shown)
+                .unwrap_or(0);
             if p.remaining().is_empty() && self.prediction.stop.is_none() {
                 self.cancel_ai_hint();
             }
@@ -126,10 +161,11 @@ impl Editor {
                 }
                 let context =
                     context::input(text, pos, s.prediction.paper.then_some((&s.blocks, i)));
-                let request = s
-                    .agent
-                    .as_ref()?
-                    .prediction_request(s.prediction.model.as_ref()?, &context);
+                let request = s.agent.as_ref()?.prediction_request(
+                    s.prediction.model.as_ref()?,
+                    &context,
+                    s.prediction.extended,
+                );
                 s.prediction.last_request = Some(Instant::now());
                 match request {
                     Ok((stop, rx)) => {
@@ -171,9 +207,30 @@ impl Editor {
                             .is_some_and(|p| p.matches(i, t, pos))
                     });
                     let engine = &mut s.prediction;
-                    let done = !valid
-                        || result.is_some()
-                        || engine.preview.as_mut().unwrap().extend(&output);
+                    let done = if valid && engine.extended {
+                        let p = engine.preview.as_mut().unwrap();
+                        let prefix = &p.shown[..p.consumed];
+                        let mut choices = preview::candidates(&output, &p.original[p.at..]);
+                        choices.retain(|s| s.starts_with(prefix) && s.len() > prefix.len());
+                        if !choices.is_empty() {
+                            engine.selected =
+                                choices.iter().position(|v| v == &p.shown).unwrap_or(0);
+                            p.shown.clone_from(&choices[engine.selected]);
+                            engine.options = choices;
+                        }
+                        result.is_some() || output.len() > 4096
+                    } else {
+                        !valid
+                            || result.is_some()
+                            || engine.preview.as_mut().unwrap().extend(&output)
+                    };
+                    if done && valid && engine.options.len() > 1 {
+                        s.message = format!(
+                            "补全 {}/{} · Ctrl+[ / Ctrl+] 切换 · Tab 接受",
+                            engine.selected + 1,
+                            engine.options.len()
+                        );
+                    }
                     if done {
                         engine.stop = None;
                         if !valid

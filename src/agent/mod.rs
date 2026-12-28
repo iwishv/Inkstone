@@ -4,6 +4,7 @@ mod references;
 mod request;
 mod review;
 mod vision;
+mod workflow;
 use config::{CHATGPT, Config, OPENAI_API, Profile, SERVICES};
 use std::time::Duration;
 mod accounts;
@@ -109,6 +110,7 @@ impl Agent {
         &self,
         (provider, model, base): &(usize, String, String),
         context: &str,
+        extended: bool,
     ) -> Result<
         (
             async_channel::Sender<()>,
@@ -127,7 +129,11 @@ impl Agent {
             model,
             claude,
             &[],
-            "在 JSON 的 before 和 after 之间补写一小段。仅输出插入文字，最多30字，单行，不重复左右原文，不加解释。标题和相邻段落仅供参考。",
+            if extended {
+                "在 JSON 的 before 和 after 间续写三种备选。每个候选一行，最多120字，跨段用符号↵代替空行，不要序号、解释或重复原文。"
+            } else {
+                "在 JSON 的 before 和 after 之间补写一小段。仅输出插入文字，最多30字，单行，不重复左右原文，不加解释。标题和相邻段落仅供参考。"
+            },
             context,
             false,
         );
@@ -543,7 +549,15 @@ impl Editor {
         {
             l.select(0..l.text().len());
         }
-        let range = self.selection_range().filter(|r| !r.is_empty());
+        let range = self.selection_range().filter(|r| {
+            !r.is_empty()
+                || (selection
+                    && edit
+                    && self
+                        .live
+                        .as_ref()
+                        .is_some_and(|l| l.part.is_none() && l.text().trim().is_empty()))
+        });
         let selected = range.is_some();
         let pinned = if selection && edit {
             range.map(|range| Target {

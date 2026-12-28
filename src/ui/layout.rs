@@ -252,10 +252,14 @@ impl Render for Editor {
                 !self.proposing() && self.hint().is_some() && self.focus.is_focused(window),
                 |d| {
                     d.key_context("GhostSuggestion")
+                        .on_action(cx.listener(|s, _: &PreviousHint, _, cx| s.cycle_hint(true, cx)))
+                        .on_action(cx.listener(|s, _: &NextHint, _, cx| s.cycle_hint(false, cx)))
                         .on_action(
-                            cx.listener(|s, _: &AcceptGhost, _, cx| s.accept_hint(false, cx)),
+                            cx.listener(|s, _: &AcceptGhost, w, cx| s.accept_hint(false, w, cx)),
                         )
-                        .on_action(cx.listener(|s, _: &AcceptPiece, _, cx| s.accept_hint(true, cx)))
+                        .on_action(
+                            cx.listener(|s, _: &AcceptPiece, w, cx| s.accept_hint(true, w, cx)),
+                        )
                 },
             )
             .when(self.proposing() && self.focus.is_focused(window), |d| {

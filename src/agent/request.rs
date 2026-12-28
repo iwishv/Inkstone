@@ -14,11 +14,20 @@ impl Editor {
             return Err("请输入你的需求".into());
         }
         let agent = a.scope == Scope::Agent;
+        let prefs = if agent {
+            a.work.project.at(self.tree.as_ref().map(|t| &t.root))
+        } else {
+            Default::default()
+        };
+        let mut flow = workflow::Flow::new(prefs.task);
         let knowledge = (a.scope == Scope::Knowledge).then(|| a.knowledge.clone());
         if (agent || knowledge.is_some()) && self.tree.is_none() {
             return Err("请先打开笔记目录".into());
         }
         if agent
+            && !prefs.task
+            && !prefs.rules
+            && !prefs.cite
             && a.attachments.is_empty()
             && !question.contains('@')
             && let Some(plan) = self.title_plan(&question, cx)?
@@ -115,6 +124,7 @@ impl Editor {
             .map(|t| t.root.clone());
         let (stop, cancel) = async_channel::bounded(1);
         let scanned_is_knowledge = knowledge.is_some();
+        let cache = a.knowledge.clone();
         let scan = root.as_ref().map(|dir| {
             let dir = dir.clone();
             let query = match a.history.last() {
@@ -145,8 +155,41 @@ impl Editor {
                     root: dir.clone(),
                     ..Default::default()
                 });
-                let extra = folder::scan(&dir, &query, current, budget, cancel, sources.as_mut());
-                (extra, sources, vec![])
+                let mut extra = match workflow::rules(&dir, prefs.rules) {
+                    Ok(text) if text.len() <= budget => text,
+                    result => {
+                        if let Some(s) = sources.as_mut() {
+                            s.error = Some(
+                                result
+                                    .err()
+                                    .unwrap_or_else(|| "项目规则超出上下文预算".into()),
+                            );
+                        }
+                        return (String::new(), sources, vec![]);
+                    }
+                };
+                let mut evidence = vec![];
+                if prefs.cite {
+                    let hits = knowledge::retrieve(
+                        &cache,
+                        &dir,
+                        &query,
+                        current.clone(),
+                        budget - extra.len(),
+                        &cancel,
+                        &mut evidence,
+                    );
+                    extra.push_str(&hits);
+                }
+                extra.push_str(&folder::scan(
+                    &dir,
+                    &query,
+                    current,
+                    budget - extra.len(),
+                    cancel,
+                    sources.as_mut(),
+                ));
+                (extra, sources, evidence)
             })
         });
         let a = self.ai();
@@ -197,7 +240,8 @@ impl Editor {
                     q.push_str(&extra);
                 }
             }
-            for round in 0..=3 {
+            let mut reads=0;
+            loop {
                 let Ok(Some(rx)) = editor.update(cx, |s, cx| {
                     let changed = root.is_some() && s.tree.as_ref().map(|t| &t.root) != root.as_ref();
                     let a = s.agent.as_mut()?;
@@ -205,7 +249,12 @@ impl Editor {
                     if scanned_is_knowledge{a.status="知识库 · 已附匹配片段".into();}
                     running.sources = sources.take();
                     let mut outgoing=payload.clone();
-                    a.usage.start(&payload,files.iter().any(|f|f.image()));
+                    if prefs.task{
+                        a.status=flow.status();
+                        if let Some(serde_json::Value::String(q))=outgoing["messages"].as_array_mut().and_then(|m|m.last_mut()).and_then(|v|v.get_mut("content")){q.push_str(&flow.prompt());}
+                        cx.notify();
+                    }
+                    a.usage.start(&outgoing,files.iter().any(|f|f.image()));
                     if provider == OPENAI_API {outgoing["stream_options"]=serde_json::json!({"include_usage":true});}
                     attachments::attach(&mut outgoing,&files,provider);
                     let result = if let Some(error) = running.sources.as_mut().and_then(|src|src.error.take()) {
@@ -261,6 +310,7 @@ impl Editor {
                     }
                     let finished = end.is_some();
                     let mut retry = None;
+                    let mut next_stage=false;
                     if editor
                         .update(cx, |s, cx| {
                             let Some(a) = s.agent.as_mut() else {
@@ -279,7 +329,8 @@ impl Editor {
                             }
                             if matches!(&end,Some(Ok(()))) && r.sources.is_some()
                                 && let Some(names)=context::requested(&r.reply) {
-                                if round < 3 {
+                                if reads < 3 && !matches!(flow,workflow::Flow::Checking(..)) {
+                                    reads+=1;
                                     a.status = format!("正在补读 {} 篇笔记…",names.len());
                                     retry = Some((r.sources.take().unwrap(),names));
                                     r.reply.clear();
@@ -287,6 +338,13 @@ impl Editor {
                                     return true;
                                 }
                                 end = Some(Err("已补读三轮，请缩小本次任务范围".into()));
+                            }
+                            if matches!(&end,Some(Ok(()))) && prefs.task{
+                                match flow.advance(&mut r.reply){
+                                    Ok(true)=>{sources=r.sources.take();next_stage=true;cx.notify();return true;}
+                                    Ok(false)=>{}
+                                    Err(e)=>end=Some(Err(e)),
+                                }
                             }
                             if let Some(result) = end {
                                 if result.is_ok() && !r.reply.trim().is_empty() && r.target.is_none() {
@@ -302,6 +360,7 @@ impl Editor {
                         })
                         .ok()
                         != Some(true) {return;}
+                    if next_stage{break;}
                     if let Some((mut src,names))=retry {
                         let (updated,more)=cx.background_executor().spawn(async move {
                             let more=src.supplement(names);

@@ -157,7 +157,7 @@ impl Editor {
             return;
         }
         if event.keystroke.key == "tab" && !self.proposing() && self.hint().is_some() {
-            self.accept_hint(event.keystroke.modifiers.shift, cx);
+            self.accept_hint(event.keystroke.modifiers.shift, w, cx);
             cx.stop_propagation();
             w.prevent_default();
             return;

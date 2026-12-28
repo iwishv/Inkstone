@@ -69,6 +69,8 @@ pub(crate) fn run() {
             KeyBinding::new("secondary-shift-i", RewriteSelection, None),
             KeyBinding::new("secondary-,", Preferences, None),
             KeyBinding::new("tab", CompleteMath, Some("MathChoices")),
+            KeyBinding::new("ctrl-[", PreviousHint, Some("GhostSuggestion")),
+            KeyBinding::new("ctrl-]", NextHint, Some("GhostSuggestion")),
             KeyBinding::new("tab", AcceptGhost, Some("GhostSuggestion")),
             KeyBinding::new("shift-tab", AcceptPiece, Some("GhostSuggestion")),
             KeyBinding::new("tab", NextField, Some("MoyinkField")),

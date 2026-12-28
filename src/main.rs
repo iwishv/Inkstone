@@ -97,7 +97,9 @@ actions!(
         Recent,
         CompleteMath,
         AcceptGhost,
-        AcceptPiece
+        AcceptPiece,
+        PreviousHint,
+        NextHint
     ]
 );
 #[derive(Clone, Copy)]

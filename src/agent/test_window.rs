@@ -8,7 +8,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", socket.local_addr().unwrap());
     let mock = std::thread::spawn(move || {
-        for i in 0..9 {
+        for i in 0..12 {
             let (mut conn, _) = socket.accept().unwrap();
             let mut data = vec![0; 8192];
             let mut read = 0;
@@ -19,12 +19,19 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 if let Some(at) = data[..read].windows(4).position(|w| w == b"\r\n\r\n")
                     && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data[at + 4..read])
                 {
+                    if i == 11 {
+                        assert!(v.to_string().contains("三种备选"));
+                        assert!(!v.to_string().contains("保留专有名词"));
+                        assert!(!v.to_string().contains("fixture.md"));
+                        break;
+                    }
                     assert_eq!(v["model"], if i >= 2 { "local-b" } else { "local-a" });
                     assert_eq!(
                         v.to_string().contains("nested/fixture.md"),
                         i == 1 || i >= 7
                     );
-                    assert_eq!(v.to_string().contains("目录测试正文"), i == 1 || i == 8);
+                    assert_eq!(v.to_string().contains("目录测试正文"), i == 1 || i >= 7);
+                    assert_eq!(v.to_string().contains("保留专有名词"), i >= 7);
                     if i == 7 {
                         assert!(v.to_string().contains("文件编辑 Agent"));
                     }
@@ -59,13 +66,30 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
             )
             .unwrap();
-            if i == 7 {
+            if i == 11 {
+                let event =
+                    serde_json::json!({"choices":[{"delta":{"content":"甲\n乙↵第二段\n丙"}}]});
+                write!(conn, "data: {event}\n\ndata: [DONE]\n\n").unwrap();
+                continue;
+            }
+            if i == 7 || i == 10 {
+                let text = if i == 7 {
+                    r#"{"steps":["检查目标","编辑并新建"]}"#
+                } else {
+                    r#"{"approved":true,"reason":"范围一致"}"#
+                };
+                let event = serde_json::json!({"choices":[{"delta":{"content":text}}]});
+                let usage = serde_json::json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2}});
+                write!(conn, "data: {event}\n\ndata: {usage}\n\ndata: [DONE]\n\n").unwrap();
+                continue;
+            }
+            if i == 8 {
                 let event = serde_json::json!({"choices":[{"delta":{"content":r#"{"read":["nested/fixture.md"]}"#}}]});
                 let usage = serde_json::json!({"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":7}});
                 write!(conn, "data: {event}\n\ndata: {usage}\n\ndata: [DONE]\n\n").unwrap();
                 continue;
             }
-            if i == 8 {
+            if i == 9 {
                 let plan = serde_json::json!({"summary":"修改并新建","edits":[
                     {"path":"nested/fixture.md","old":"目录测试正文","new":"新版正文\n\n不要的新增段落"},
                     {"path":"result.md","old":null,"new":"新笔记"}
@@ -98,6 +122,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
         }
     });
     let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("MOYINK.md"), "保留专有名词").unwrap();
     std::fs::create_dir(folder.path().join("nested")).unwrap();
     std::fs::write(folder.path().join("nested/fixture.md"), "目录测试正文").unwrap();
     editor.update(cx, |s, cx| {
@@ -349,6 +374,10 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 editor.update(cx, |s, cx| {
                     let a = s.ai();
                     a.new_chat(w, cx);
+                    let options = a.work.project.select(folder.path().canonicalize().unwrap());
+                    options.task = true;
+                    options.rules = true;
+                    options.cite = true;
                     a.open = true;
                     assert!(a.scope == Scope::Agent);
                     let dir = tempfile::tempdir().unwrap();
@@ -361,7 +390,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         attachments::Attachment::load(&img).unwrap(),
                     ];
                     a.prompt
-                        .update(cx, |v, cx| v.set_value("修改原文并新建笔记", w, cx));
+                        .update(cx, |v, cx| v.set_value("修改测试正文并新建笔记", w, cx));
                     s.submit_prompt(w, cx);
                 })
             })
@@ -388,8 +417,14 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     assert_eq!(s.ai().plan.as_ref().unwrap().files.len(), 2);
                     assert!(s.ai().attachments.is_empty());
                     let stats = &s.ai().usage;
-                    assert_eq!((stats.context, stats.input, stats.output), (72, 114, 27));
+                    assert_eq!((stats.context, stats.input, stats.output), (10, 134, 31));
                     assert!(!stats.estimated);
+                    assert!(
+                        s.ai()
+                            .evidence
+                            .iter()
+                            .any(|(label, _)| label == "nested/fixture.md:1")
+                    );
                     let parts = &mut s.ai().reviews[0];
                     assert_eq!(parts[0].old.as_deref(), Some("目录测试正文"));
                     assert_eq!(parts[0].new.as_deref(), Some("新版正文"));
@@ -466,6 +501,41 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     assert!(!a.prompt.read(cx).value().contains("@私密.md"));
                     eprintln!("PDF and note preview without automatic submission passed");
                 })
+            })
+            .unwrap();
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    s.ai().reset_document(w, cx);
+                    s.restore_doc("".into(), 0, w, cx);
+                    s.toggle_ai(true, true, w, cx);
+                    assert!(s.ai().pinned.as_ref().is_some_and(|p| p.range.is_empty()));
+                    s.ai().end_inline();
+                    s.restore_doc("续写".into(), 6, w, cx);
+                    s.prediction.extended = true;
+                    s.replace_text_in_range(None, "：", w, cx);
+                })
+            })
+            .unwrap();
+            for _ in 0..150 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if cx
+                    .update(|_, cx| editor.read(cx).hint() == Some("甲"))
+                    .unwrap()
+                {
+                    break;
+                }
+            }
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    assert_eq!(s.hint(), Some("甲"));
+                    s.cycle_hint(false, cx);
+                    assert_eq!(s.hint(), Some("乙↵第二段"));
+                    assert_eq!(s.snapshot(cx), "续写：");
+                    s.accept_hint(false, w, cx);
+                    assert_eq!(s.snapshot(cx), "续写：乙\n\n第二段");
+                });
             })
             .unwrap();
             mock.join().unwrap();

@@ -85,6 +85,7 @@ pub(crate) struct Pending {
 }
 #[derive(Default)]
 pub(super) struct Work {
+    pub(super) project: super::workflow::Project,
     pub(super) pending_call: Option<super::mcp::Call>,
     tool_result: Option<String>,
     tool_task: Option<Task<()>>,
@@ -457,6 +458,10 @@ impl Editor {
             }
             list = list
                 .child("智能补全 · 点击选择模型或再次点击关闭")
+                .child(button(if self.prediction.extended{"✓ 跨段与多候选"}else{"开启跨段与多候选"}).on_click(cx.listener(|s,_,_,cx|{
+                    s.cancel_ai_hint();s.prediction.extended=!s.prediction.extended;cx.notify();
+                })))
+                .when(self.prediction.extended,|d|d.child(div().text_xs().child("Ctrl+[ / Ctrl+] 切换 · ↵ 代表另起一段。每次最多 3 个候选，可能增加输出费用。")))
                 .child(div().text_xs().text_color(ink::muted()).child(
                 "发送光标前后最多 1200 字节，仅本次运行有效。Tab 全部接受，Shift+Tab 分步接受。",
             ));

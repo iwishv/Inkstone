@@ -421,7 +421,7 @@ impl Editor {
         .into();
         cx.notify();
     }
-    pub(super) fn accept_hint(&mut self, partial: bool, cx: &mut Context<Self>) {
+    pub(super) fn accept_hint(&mut self, partial: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self
             .hint()
             .map(|s| if partial { prediction::piece(s) } else { s })
@@ -429,6 +429,13 @@ impl Editor {
         else {
             return;
         };
+        if self.prediction.extended && text.contains('↵') {
+            if let Some(range) = self.selection_range().filter(|r| r.is_empty()) {
+                self.cancel_ai_hint();
+                self.splice_doc(range, &text.replace('↵', &self.newline.repeat(2)), w, cx);
+            }
+            return;
+        }
         let complete = self.hint() == Some(text.as_str());
         if let Some(l) = &mut self.live
             && l.selection().is_empty()
