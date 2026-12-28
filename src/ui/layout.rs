@@ -6,6 +6,7 @@ use super::preview::table;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_start = std::time::Instant::now();
         self.prepare_layout(window);
         let g = self.geometry(window);
         self.schedule_math(cx);
@@ -41,7 +42,10 @@ impl Render for Editor {
             .flex_col()
             .on_children_prepainted(move |items, w, cx| {
                 let items = &items[leading..leading + count];
-                entity.update(cx, |s, cx| s.page_layout(items, w, cx));
+                entity.update(cx, |s, cx| {
+                    s.page_layout(items, w, cx);
+                    s.timing.frame(render_start.elapsed());
+                });
                 #[cfg(feature = "layout-test")]
                 if std::env::var_os("MOYINK_LAYOUT_TEST").is_some() {
                     let width = items[0].size.width;

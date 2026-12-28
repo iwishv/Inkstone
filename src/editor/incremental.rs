@@ -76,49 +76,70 @@ fn patch(old: &str, next: &str, parsed: &mut [Block], first: usize) -> bool {
     true
 }
 
-// Split or join plain paragraphs, keeping both surrounding boundaries
-// intact. Refuse ambiguous Markdown (including indents and definitions).
+// Bound local reparsing to plain paragraphs between intact blank lines.
+// Anything which might affect Markdown structure goes through the full parser.
 fn patch_pair(old: &str, next: &str, parsed: &mut Vec<Block>, first: usize) -> Option<usize> {
     let i = parsed.partition_point(|b| b.source.end < first);
     let start = parsed.get(i)?.source.start;
-    if start > first || (start != 0 && !old[..start].ends_with("\n\n")) {
+    let blank = |s: &str| s.starts_with("\n\n") || s.starts_with("\r\n\r\n");
+    if start > first
+        || (start != 0 && !old[..start].ends_with("\n\n") && !old[..start].ends_with("\r\n\r\n"))
+    {
         return None;
     }
     let plain = |s: &str| {
         !s.is_empty()
             && s.trim() == s
             && s.chars()
-                .all(|c| c.is_alphanumeric() || " ，。！？、".contains(c))
+                .all(|c| c.is_alphanumeric() || c == ' ' || (!c.is_ascii() && !c.is_control()))
     };
-    for count in 1..=2 {
-        let group = parsed.get(i..i + count)?;
-        let end = group.last()?.source.end;
-        let Some(new_end) = end.checked_add_signed(next.len() as isize - old.len() as isize) else {
-            continue;
-        };
-        if first > new_end || next.get(new_end..) != Some(&old[end..]) {
-            continue;
-        }
-        if end != old.len() && !old[end..].starts_with("\n\n") {
+    let delta = next.len() as isize - old.len() as isize;
+    let suffix = old.as_bytes()[first..]
+        .iter()
+        .rev()
+        .zip(next.as_bytes()[first..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    for count in 1..=32 {
+        let b = parsed.get(i + count - 1)?;
+        let end = b.source.end;
+        if end - start > 65536 || b.inline.is_none() || !plain(&old[b.source.clone()]) {
             return None;
         }
-        let src = next.get(start..new_end)?;
-        let valid = |s: &str, n: usize| s.split("\n\n").count() == n && s.split("\n\n").all(plain);
-        if group.iter().any(|b| b.inline.is_none())
-            || !valid(&old[start..end], count)
-            || !valid(src, 3 - count)
+        if count > 1
+            && !matches!(
+                &old[parsed[i + count - 2].source.end..b.source.start],
+                "\n\n" | "\r\n\r\n"
+            )
         {
+            return None;
+        }
+        if end < old.len() - suffix {
             continue;
         }
+        if end != old.len() && !blank(&old[end..]) {
+            return None;
+        }
+        let src = next.get(start..end.checked_add_signed(delta)?)?;
+        if src.len() > 65536 {
+            return None;
+        }
+        let mut parts = src.split("\r\n\r\n").flat_map(|s| s.split("\n\n"));
+        let n = parts.clone().take(33).count();
+        if n > 32 || !parts.all(plain) {
+            return None;
+        }
         let mut fresh = blocks(src);
-        if fresh.len() != 3 - count || fresh.iter().any(|b| b.inline.is_none()) {
+        if fresh.len() != n || fresh.iter().any(|b| b.inline.is_none()) {
             return None;
         }
         for b in &mut fresh {
             shift(b, start as isize);
         }
-        for b in &mut parsed[i + count..] {
-            shift(b, new_end as isize - end as isize);
+        if delta != 0 {
+            for b in &mut parsed[i + count..] {
+                shift(b, delta);
+            }
         }
         parsed.splice(i..i + count, fresh);
         return Some(i);
@@ -131,11 +152,14 @@ impl Editor {
         if self.doc == next {
             return;
         }
+        let started = std::time::Instant::now();
         let first = common_prefix(&self.doc, &next);
         if !patch(&self.doc, &next, &mut self.blocks, first) {
             if let Some(i) = patch_pair(&self.doc, &next, &mut self.blocks, first) {
                 self.layout_cache.invalidate_from(i);
+                self.timing.local += 1;
             } else {
+                self.timing.full += 1;
                 let parsed = blocks(&next);
                 // Only carry measurements across matching Markdown boundaries.
                 let unchanged = self
@@ -149,7 +173,10 @@ impl Editor {
                 self.layout_cache.invalidate_from(unchanged);
                 self.blocks = parsed;
             }
+        } else {
+            self.timing.local += 1;
         }
+        self.timing.parse = started.elapsed();
         self.doc = next;
         self.formulas.invalidate();
     }
@@ -171,6 +198,26 @@ mod tests {
                 parsed.last().unwrap().inline.as_ref().unwrap()
             ));
             assert_eq!(format!("{parsed:?}"), format!("{:?}", blocks(&next)));
+        }
+    }
+    #[test]
+    fn performance_multiline_paste_reuses_surroundings() {
+        for sep in ["\n\n", "\r\n\r\n"] {
+            let doc = ["开头", "原段", "末尾"].join(sep);
+            let pasted = doc.replace("原段", &["第一段", "第二段🌱", "第三段e\u{301}"].join(sep));
+            for (before, after) in [(&doc, &pasted), (&pasted, &doc)] {
+                let mut parsed = blocks(before);
+                let tail = parsed.last().unwrap().inline.clone().unwrap();
+                assert_eq!(
+                    patch_pair(before, after, &mut parsed, common_prefix(before, after)),
+                    Some(1)
+                );
+                assert_eq!(format!("{parsed:?}"), format!("{:?}", blocks(after)));
+                assert!(std::rc::Rc::ptr_eq(
+                    &tail,
+                    parsed.last().unwrap().inline.as_ref().unwrap()
+                ));
+            }
         }
     }
     #[test]

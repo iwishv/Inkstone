@@ -5,6 +5,48 @@ use std::{
 };
 static START: OnceLock<Instant> = OnceLock::new();
 static FRAME: OnceLock<Duration> = OnceLock::new();
+#[derive(Default)]
+pub(crate) struct Timing {
+    frames: std::collections::VecDeque<f64>,
+    pub(crate) local: u64,
+    pub(crate) full: u64,
+    pub(crate) parse: Duration,
+}
+impl Timing {
+    pub(crate) fn frame(&mut self, elapsed: Duration) {
+        if self.frames.len() == 120 {
+            self.frames.pop_front();
+        }
+        self.frames.push_back(elapsed.as_secs_f64() * 1000.);
+    }
+    pub(crate) fn summary(&self) -> Option<(f64, f64)> {
+        let mut values: Vec<_> = self.frames.iter().copied().collect();
+        if values.is_empty() {
+            return None;
+        }
+        values.sort_unstable_by(f64::total_cmp);
+        let n = values.len();
+        Some((
+            values.iter().sum::<f64>() / n as f64,
+            values[(95 * n).div_ceil(100) - 1],
+        ))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Duration, Timing};
+    #[test]
+    fn performance_recent_frames_discard_old_stalls() {
+        let mut stats = Timing::default();
+        for _ in 0..120 {
+            stats.frame(Duration::from_millis(500));
+        }
+        for _ in 0..120 {
+            stats.frame(Duration::from_millis(4));
+        }
+        assert_eq!(stats.summary(), Some((4., 4.)));
+    }
+}
 pub(crate) fn start_clock() {
     START.get_or_init(Instant::now);
 }
@@ -97,7 +139,33 @@ impl Editor {
                     .text_xs()
                     .child("每 2 秒采样，最多显示最近 60 秒。离开即停止。"),
             )
+            .child(panel::section("编辑器 · 最近 120 帧"))
+            .child(self.timing.summary().map_or_else(
+                || "等待渲染".into(),
+                |(avg, p95)| format!("平均 {avg:.2} ms · P95 {p95:.2} ms"),
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .child("从构建界面到正文预绘制，不含 GPU 显示时间。"),
+            )
+            .child(format!(
+                "最近解析 {:.2} ms · 局部 {} 次 / 全量 {} 次",
+                self.timing.parse.as_secs_f64() * 1000.,
+                self.timing.local,
+                self.timing.full
+            ))
             .child(panel::section("当前文档"))
+            .child(format!(
+                "视窗及预加载 {} 块",
+                self.layout_cache.rows().len()
+            ))
+            .child(format!(
+                "公式复用 {} 次 · 编译 {} 次 · 预留 {}",
+                self.math_cache.hits,
+                self.math_cache.jobs,
+                mib(self.math_cache.bytes as u64)
+            ))
             .child(format!(
                 "{} 个内容块 · {} 个公式缓存",
                 self.blocks.len(),

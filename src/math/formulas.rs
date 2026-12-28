@@ -226,7 +226,7 @@ impl Editor {
             visible.chain(pinned.into_iter().flatten().filter(|item| item.3))
         {
             let key = (book.resolve(tex), display);
-            if let Some(pic) = self.math_cache.get(&key) {
+            if let Some(pic) = self.math_cache.lookup(&key) {
                 if editing && let Some(pic) = pic {
                     book.previous.insert(at, pic.clone());
                 }
@@ -252,13 +252,21 @@ impl Editor {
         let Some(key) = next else {
             return;
         };
-        if self.math_cache.len() >= 512 {
-            let used: HashSet<_> = self.formulas.keys.values().collect();
-            self.math_cache.retain(|k, _| used.contains(k));
-            if self.math_cache.len() >= 512 {
-                return;
-            }
+        if self.math_cache.len() >= 512
+            && self
+                .formulas
+                .keys
+                .values()
+                .collect::<HashSet<_>>()
+                .iter()
+                .filter(|k| self.math_cache.get(k).is_some())
+                .count()
+                >= 512
+        {
+            return;
         }
+        let epoch = self.math_cache.epoch;
+        self.math_cache.jobs += 1;
         self.busy = true;
         let (tex, display) = key.clone();
         let task = cx
@@ -269,32 +277,15 @@ impl Editor {
             let _ = s.update(cx, |s, cx| {
                 s.busy = false;
                 s.formulas.refresh_visible();
-                if s.formulas.keys.values().any(|k| k == &key) {
-                    if result.is_none() {
+                if epoch == s.math_cache.epoch {
+                    let used: HashSet<_> = s.formulas.keys.values().collect();
+                    if result.is_none() && used.contains(&key) {
                         s.message = "部分公式无法编译，已使用简化显示".into();
                     }
-                    use crate::editor::cache::FORMULAS as LIMIT;
-                    let incoming = result.as_ref().map_or(0, latex::Picture::bytes);
-                    let fits = |s: &Editor| {
-                        s.math_cache
-                            .values()
-                            .flatten()
-                            .map(latex::Picture::bytes)
-                            .sum::<usize>()
-                            + incoming
-                            <= LIMIT
-                    };
-                    if !fits(s) {
-                        let used: HashSet<_> = s.formulas.keys.values().collect();
-                        s.math_cache.retain(|k, _| used.contains(k));
-                    }
-                    let pic = if fits(s) {
-                        result
-                    } else {
+                    if !s.math_cache.insert(key.clone(), result, &used) && used.contains(&key) {
                         s.message = "公式缓存已满，部分公式使用简化显示".into();
-                        None
-                    };
-                    s.math_cache.insert(key, pic);
+                        s.math_cache.insert(key, None, &used);
+                    }
                 }
                 cx.notify();
             });

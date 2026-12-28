@@ -42,6 +42,7 @@ impl Editor {
             newline: "\n",
             sheet: ScrollHandle::new(),
             layout_cache: Default::default(),
+            timing: Default::default(),
             follow: false,
             math_cache: Default::default(),
             busy: false,

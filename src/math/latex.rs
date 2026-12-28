@@ -259,6 +259,13 @@ mod tests {
             (r"E=mc^2", true),
         ] {
             let picture = render(tex, display).unwrap_or_else(|e| panic!("{tex}: {e}"));
+            let mut cache = crate::math::cache::Cache::default();
+            let key = (tex.to_owned(), display);
+            assert!(cache.insert(key.clone(), Some(picture.clone()), &Default::default()));
+            let reused = cache.lookup(&key).unwrap().as_ref().unwrap();
+            assert!(Arc::ptr_eq(&picture.image, &reused.image));
+            assert_eq!(cache.hits, 1);
+            assert!(cache.lookup(&(tex.to_owned(), !display)).is_none());
             assert!(picture.w > 4. && picture.h > 4.);
             assert!(
                 picture

@@ -3,7 +3,7 @@ mod extras;
 mod git;
 mod monitor;
 mod plugins;
-pub(crate) use monitor::{first_frame, start_clock};
+pub(crate) use monitor::{Timing, first_frame, start_clock};
 mod panel;
 mod publishing;
 pub(crate) mod shortcuts;

@@ -100,9 +100,26 @@ impl Layout {
         }
         StyledText::new(label).with_runs(runs)
     }
+    // Fenwick tree: each node ends at i and spans its lowest set bit.
+    // A new measurement touches only the ancestors of that row.
+    fn start(&self, mut i: usize) -> f32 {
+        let mut y = 0.;
+        while i > 0 {
+            y += self.starts[i];
+            i &= i - 1;
+        }
+        y
+    }
     fn rebuild(&mut self, first: usize) {
-        for i in first..self.heights.len() {
-            self.starts[i + 1] = self.starts[i] + self.heights[i] + self.gap;
+        for i in first + 1..=self.heights.len() {
+            let base = i & (i - 1);
+            let mut sum = self.heights[i - 1] + self.gap;
+            let mut j = i - 1;
+            while j > base {
+                sum += self.starts[j];
+                j &= j - 1;
+            }
+            self.starts[i] = sum;
         }
     }
     fn visible(&self, y: f32, h: f32) -> Range<usize> {
@@ -112,30 +129,41 @@ impl Layout {
         let end = self.index(y + h + pad) + 1;
         start..end
     }
-    pub fn index(&self, y: f32) -> usize {
-        self.starts
-            .partition_point(|v| *v <= y)
-            .saturating_sub(1)
-            .min(self.shown.last().copied().unwrap_or(self.heights.len() - 1))
+    pub fn index(&self, mut y: f32) -> usize {
+        let n = self.heights.len();
+        let mut step = n.next_power_of_two();
+        let mut i = 0;
+        while step > 0 {
+            let next = i + step;
+            if next <= n && self.starts[next] <= y {
+                y -= self.starts[next];
+                i = next;
+            }
+            step >>= 1;
+        }
+        i.min(self.shown.last().copied().unwrap_or(n.saturating_sub(1)))
     }
     pub fn spacer(&self, r: Range<usize>) -> Div {
         div().flex_shrink_0().w_full().h(px(
-            (self.starts[r.end] - self.starts[r.start] - self.gap).max(0.)
+            (self.start(r.end) - self.start(r.start) - self.gap).max(0.)
         ))
     }
     pub fn measure(&mut self, rows: &[usize], items: &[Bounds<Pixels>], y: f32) -> f32 {
         let anchor = self.index(y);
-        let before = self.starts[anchor];
-        let mut first = self.heights.len();
+        let before = self.start(anchor);
         for (i, item) in rows.iter().copied().zip(items) {
             let height = f32::from(item.size.height);
-            if (self.heights[i] - height).abs() > 0.25 {
+            let delta = height - self.heights[i];
+            if delta.abs() > 0.25 {
                 self.heights[i] = height;
-                first = first.min(i);
+                let mut j = i + 1;
+                while j < self.starts.len() {
+                    self.starts[j] += delta;
+                    j += j & j.wrapping_neg();
+                }
             }
         }
-        self.rebuild(first);
-        self.starts[anchor] - before
+        self.start(anchor) - before
     }
     pub fn needs_refresh(&self, y: f32) -> bool {
         self.range != self.visible(y, self.viewport_height)
@@ -158,7 +186,7 @@ impl Editor {
         let i = cache.index(y);
         Some(Reading::Paragraph(
             i,
-            ((y - cache.starts[i]) / cache.heights[i].max(1.)).clamp(0., 1.),
+            ((y - cache.start(i)) / cache.heights[i].max(1.)).clamp(0., 1.),
         ))
     }
 
@@ -277,10 +305,10 @@ impl Editor {
             && i < n
             && !cache.hidden(i)
         {
-            y = cache.starts[i] + fraction.clamp(0., 1.) * cache.heights[i];
+            y = cache.start(i) + fraction.clamp(0., 1.) * cache.heights[i];
             self.sheet.set_offset(point(px(0.), px(-y - pad)));
         } else if matches!(resume, Some(Reading::End)) {
-            y = (cache.starts[n] - h + pad).max(0.);
+            y = (cache.start(n) - h + pad).max(0.);
         }
         let mut range = cache.visible(y, h);
         let target = self
@@ -288,7 +316,7 @@ impl Editor {
             .jump
             .or(if self.follow { self.active } else { None });
         if let Some(i) = target.filter(|i| *i < n && !range.contains(i)) {
-            y = cache.starts[i].min((cache.starts[n] - h).max(0.));
+            y = cache.start(i).min((cache.start(n) - h).max(0.));
             self.sheet.set_offset(point(px(0.), px(-y - pad + 16.)));
             range = cache.visible(y, h);
         }
@@ -341,6 +369,8 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         assert!(rows.len() < 50);
                         match step {
                             0 => {
+                                assert!(s.timing.summary().is_some());
+                                eprintln!("正文预绘制平均和 P95 毫秒: {:?}", s.timing.summary());
                                 assert!(
                                     rows.contains(&0) && s.formulas.names().any(|n| n == "far")
                                 );
@@ -363,6 +393,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             }
                             4 => {
                                 assert_eq!(s.doc, format!("追加{}", s.saved));
+                                assert!(s.timing.local > 0);
                                 s.doc = format!(
                                     "{}{}",
                                     "论文段落".repeat(1400),
@@ -374,7 +405,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                             }
                             5 => {
                                 s.sheet
-                                    .set_offset(point(px(0.), -px(s.layout_cache.starts[90])));
+                                    .set_offset(point(px(0.), -px(s.layout_cache.start(90))));
                             }
                             6 => {
                                 paragraph =
@@ -489,6 +520,29 @@ mod tests {
         );
     }
     #[test]
+    fn performance_anchor_after_many_height_changes() {
+        let mut c = Layout {
+            heights: vec![40.; 10000],
+            starts: vec![0.; 10001],
+            ..Default::default()
+        };
+        c.rebuild(0);
+        let mut y = 200000.;
+        for i in 0..1000 {
+            let row = if i % 2 == 0 { i } else { i + 5000 };
+            let delta = c.measure(
+                &[row],
+                &[Bounds::new(point(px(0.), px(0.)), size(px(100.), px(51.)))],
+                y,
+            );
+            y += delta;
+            assert_eq!(c.index(y), 5000);
+        }
+        assert_eq!(y, 205500.);
+        assert_eq!(c.start(10000), 411000.);
+        assert_eq!(c.index(411000.), 9999);
+    }
+    #[test]
     fn bounds_work_for_large_documents() {
         let mut c = Layout {
             heights: vec![46.; 10000],
@@ -511,7 +565,7 @@ mod tests {
             ),
             50.
         );
-        assert_eq!(c.starts[first + 1] - c.starts[first], 108.);
+        assert_eq!(c.start(first + 1) - c.start(first), 108.);
         assert_eq!(c.index(290050.), 5000);
     }
 }
