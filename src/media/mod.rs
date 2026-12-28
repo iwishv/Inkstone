@@ -554,11 +554,12 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(420))
                     .await;
-                if i == 10 {
+                if i == 9 || i == 10 {
                     for _ in 0..250 {
-                        if !cx
+                        if cx
                             .update(|_, cx| editor.read(cx).media.crop.is_some())
                             .unwrap()
+                            == (i == 9)
                         {
                             break;
                         }
@@ -647,9 +648,11 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 let start = text.find(&url).unwrap();
                                 initial = text;
                                 s.start_crop(&url, start..start + url.len(), w, cx);
-                                assert!(s.media.crop.is_some());
                             }
-                            9 => s.save_crop(w, cx),
+                            9 => {
+                                assert!(s.media.crop.is_some());
+                                s.save_crop(w, cx);
+                            }
                             10 => {
                                 assert_ne!(
                                     initial,

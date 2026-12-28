@@ -54,34 +54,55 @@ impl Editor {
         if before.get(target.clone()) != Some(url) || self.pending {
             return;
         }
-        let Ok(mut files) = read_files(std::slice::from_ref(&path)) else {
-            self.message = "无法读取本地图片".into();
-            cx.notify();
-            return;
-        };
-        let bytes = files.remove(0);
-        let Ok(reader) = image::ImageReader::new(io::Cursor::new(&bytes)).with_guessed_format()
-        else {
-            return;
-        };
-        let Ok(dimensions) = reader.into_dimensions() else {
-            return;
-        };
-        self.enlarge(path.into(), w, cx);
-        if self.media.preview.is_some() {
-            self.media.crop = Some(crop::Crop {
-                note,
-                buffer: self.buffer_id.clone(),
-                before,
-                target,
-                bytes: Arc::new(bytes),
-                dimensions,
-                start: [0.1, 0.1],
-                end: [0.9, 0.9],
-                busy: false,
-                dragging: false,
+        let buffer = self.buffer_id.clone();
+        let win = w.window_handle();
+        let job = cx.background_executor().spawn(async move {
+            let bytes = read_files(std::slice::from_ref(&path))?.remove(0);
+            let dimensions = image::ImageReader::new(io::Cursor::new(&bytes))
+                .with_guessed_format()?
+                .into_dimensions()
+                .map_err(io::Error::other)?;
+            Ok::<_, io::Error>((path, bytes, dimensions))
+        });
+        self.message = "正在准备裁剪…".into();
+        cx.notify();
+        cx.spawn(async move |owner, cx| {
+            let loaded = job.await;
+            let _ = win.update(cx, |_, w, cx| {
+                let _ = owner.update(cx, |s, cx| {
+                    if s.pending
+                        || s.media.preview.is_some()
+                        || !s.buffer_id.same(&buffer)
+                        || s.path.as_ref() != Some(&note)
+                        || s.snapshot(cx) != before
+                    {
+                        return;
+                    }
+                    let Ok((path, bytes, dimensions)) = loaded else {
+                        s.message = "无法读取本地图片".into();
+                        cx.notify();
+                        return;
+                    };
+                    s.message.clear();
+                    s.enlarge(path.into(), w, cx);
+                    if s.media.preview.is_some() {
+                        s.media.crop = Some(Crop {
+                            note,
+                            buffer,
+                            before,
+                            target,
+                            bytes: Arc::new(bytes),
+                            dimensions,
+                            start: [0.1, 0.1],
+                            end: [0.9, 0.9],
+                            busy: false,
+                            dragging: false,
+                        });
+                    }
+                });
             });
-        }
+        })
+        .detach();
     }
     pub(super) fn save_crop(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.media.crop.as_mut() else {

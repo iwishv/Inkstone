@@ -27,6 +27,7 @@ fn options(
     source: &str,
     selected: Option<&str>,
     fold: Option<bool>,
+    note: Option<&std::path::Path>,
 ) -> Vec<(&'static str, Cmd)> {
     if let Some(text) = selected {
         let mut v = vec![
@@ -72,7 +73,7 @@ fn options(
                 ("图片宽度 · 480 px", Width(480)),
                 ("图片宽度 · 720 px", Width(720)),
             ]);
-            if media::image_path(None, &b.images[0]).is_some()
+            if media::image_path(note, &b.images[0]).is_some()
                 && source
                     .get(meta.marker.end.saturating_sub(b.source.start)..)
                     .is_some_and(|t| t.starts_with(&format!("]({}", b.images[0])))
@@ -218,7 +219,13 @@ impl Target {
                 .get(i + 1)
                 .is_some_and(|next| next.heading == 0 || next.heading > b.heading))
         .then(|| s.tools.writing.folds.contains_key(&i));
-        let mut choices = options(b, src, target.selected_text.as_deref(), fold);
+        let mut choices = options(
+            b,
+            src,
+            target.selected_text.as_deref(),
+            fold,
+            s.path.as_deref(),
+        );
         if target.caret.is_some() {
             choices.insert(0, ("在光标处粘贴文本", Paste));
         }
@@ -348,11 +355,18 @@ mod tests {
         for (src, expected) in [
             ("普通段落", Prefix("# ")),
             ("![图|240](a.png)", ResetImage),
+            ("![标题|320:right](assets/original.png)", CropImage),
             ("$$x^2$$", Latex),
             ("~~~rust\nlet a=1;\n~~~", Code),
         ] {
             let b = blocks(src);
-            let menu = options(&b[0], src, None, None);
+            let menu = options(
+                &b[0],
+                src,
+                None,
+                None,
+                Some(std::path::Path::new("note.md")),
+            );
             assert!(
                 menu.iter().any(|(_, cmd)| *cmd == expected),
                 "{src}: {menu:?}"
@@ -363,7 +377,7 @@ mod tests {
     #[test]
     fn selection_has_priority() {
         let b = blocks("# 标题");
-        let menu = options(&b[0], "# 标题", Some("甲\n乙"), Some(false));
+        let menu = options(&b[0], "# 标题", Some("甲\n乙"), Some(false), None);
         assert!(menu.contains(&("剪切", Cut)));
         assert!(
             !menu
