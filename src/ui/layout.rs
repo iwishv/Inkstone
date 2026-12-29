@@ -318,7 +318,6 @@ impl Render for Editor {
                     d.child(self.nav_view(window, cx))
                 })
                 .children(self.picture_preview(window, cx))
-                .children(self.guide_panel(cx))
                 .into_any_element();
         }
         let mut header = (!focused || reveal == Some(Top)).then(|| {
@@ -743,6 +742,7 @@ impl Render for Editor {
                 d.child(self.nav_view(window, cx))
             })
             .children(self.picture_preview(window, cx))
+            .children(self.guide_panel(cx))
             .when_some(self.moving_panel(), |d, vertical| {
                 d.child(
                     div()
