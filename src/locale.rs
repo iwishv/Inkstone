@@ -58,6 +58,20 @@ pub(crate) fn english_label(s: &str) -> &str {
         "导出 Word…" => "Export Word…",
         "导出 LaTeX…" => "Export LaTeX…",
         "撤销与重做" => "Undo & Redo",
+        "排版检查" => "Typography Check",
+        "正在检查排版…" => "Checking typography…",
+        "仅提示 · 选择后跳转至所在段落 · 最多 256 项" => {
+            "Suggestions only · Select to jump to the paragraph · Up to 256"
+        }
+        "未发现排版问题" => "No typography issues found",
+        "标题跳级" => "Skipped heading level",
+        "中英文间距" => "Chinese–English spacing",
+        "重复文字" => "Possible repetition",
+        "中文标点" => "Chinese punctuation",
+        "与下一张图并排" => "Pair with next image",
+        "拆分并排图片" => "Separate images",
+        "与右侧合并" => "Merge right",
+        "拆分单元格" => "Split cell",
         "图片管理" => "Image Manager",
         "压缩副本" => "Compress Copy",
         "版本历史" => "Version History",
