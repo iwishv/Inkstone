@@ -29,6 +29,43 @@ pub(crate) fn menu(
     span: usize,
 ) -> PopupMenu {
     use Edit::*;
+    for (label, whole) in [
+        ("复制当前行（制表符分隔）", false),
+        ("复制表格 Markdown", true),
+    ] {
+        let weak = editor.clone();
+        menu = menu.item(
+            PopupMenuItem::new(crate::locale::tr(label)).on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |s, cx| {
+                    if s.pending || s.raw || index >= s.blocks.len() {
+                        return;
+                    }
+                    let start = s.block_start(index);
+                    let text = s.snapshot(cx);
+                    let parsed = blocks(&text);
+                    let Some(b) = parsed.iter().find(|b| {
+                        b.source.start == start && (b.rows.len(), b.align.len()) == shape
+                    }) else {
+                        return;
+                    };
+                    let value = if whole {
+                        text[b.source.clone()].to_owned()
+                    } else {
+                        let Some(fields) = b.fields.get(row * shape.1..(row + 1) * shape.1) else {
+                            return;
+                        };
+                        fields
+                            .iter()
+                            .map(|f| text[f.source.clone()].trim())
+                            .collect::<Vec<_>>()
+                            .join("\t")
+                    };
+                    cx.write_to_clipboard(ClipboardItem::new_string(value));
+                });
+            }),
+        );
+    }
+    menu = menu.separator();
     for (label, action, disabled) in [
         ("与右侧合并", Merge, col + span >= shape.1),
         ("拆分单元格", Split, span < 2),
@@ -44,7 +81,10 @@ pub(crate) fn menu(
         ("本列居中", Align(Center), false),
         ("本列右对齐", Align(Right), false),
     ] {
-        if matches!(action, Column(0) | Align(Left)) {
+        if disabled {
+            continue;
+        }
+        if matches!(action, Row(0) | Column(0) | Align(Left)) {
             menu = menu.separator();
         }
         let weak = editor.clone();

@@ -109,6 +109,9 @@ impl Live {
         let Some(ch) = input.chars().next().filter(|c| c.len_utf8() == input.len()) else {
             return false;
         };
+        if matches!(ch, '*' | '$' | '`') && crate::ui::code::language(self.text()).is_some() {
+            return false;
+        }
         let range = self.selection();
         let at = range.start;
         let before = &self.text()[..at];
@@ -184,11 +187,12 @@ impl Live {
         let first = text.lines().next().unwrap_or_default();
         let line = first.trim_start_matches(' ');
         let indent = &first[..first.len() - line.len()];
-        if indent.len() > 3 || !line.starts_with("```") {
+        if indent.len() > 3 || !(line.starts_with("```") || line.starts_with("~~~")) {
             return false;
         }
-        let language = line.trim_start_matches('`');
-        if language.contains('`') {
+        let marker = line.as_bytes()[0] as char;
+        let language = line.trim_start_matches(marker);
+        if marker == '`' && language.contains('`') {
             return false;
         }
         if at == text.len() && first == text {
@@ -204,7 +208,49 @@ impl Live {
         } else {
             // The live buffer can still belong to the original empty paragraph.
             // Do not let paragraph splitting insert two newlines inside code.
-            self.insert(None, nl, false, None);
+            let before = &text[..at];
+            let current = before.rsplit('\n').next().unwrap_or("");
+            let fence = &line[..line.len() - language.len()];
+            if before.contains('\n')
+                && before.split('\n').skip(1).any(|s| {
+                    let trim = s.trim();
+                    trim.starts_with(fence) && trim.trim_matches(marker).is_empty()
+                })
+            {
+                return false;
+            }
+            let base = &current[..current.len() - current.trim_start_matches([' ', '\t']).len()];
+            let trimmed = current.trim_end();
+            let opens = before.contains('\n')
+                && (trimmed.ends_with(['{', '[', '('])
+                    || (matches!(language.split_whitespace().next(), Some("py" | "python"))
+                        && trimmed.ends_with(':')));
+            let unit = if base.contains('\t') {
+                "\t"
+            } else if matches!(
+                language.trim(),
+                "json" | "yaml" | "javascript" | "typescript" | "js" | "ts"
+            ) {
+                "  "
+            } else {
+                "    "
+            };
+            let mut insert = format!("{nl}{base}");
+            if opens {
+                insert.push_str(unit);
+            }
+            let pos = at + insert.len();
+            if opens
+                && matches!(
+                    (trimmed.chars().last(), text[at..].chars().next()),
+                    (Some('{'), Some('}')) | (Some('['), Some(']')) | (Some('('), Some(')'))
+                )
+            {
+                insert.push_str(nl);
+                insert.push_str(base);
+            }
+            self.insert(None, &insert, false, None);
+            self.place(pos, false);
         }
         true
     }
@@ -396,6 +442,9 @@ impl Editor {
             .position(|f| f.editable && f.source.start <= pos && pos <= f.source.end);
         if part.is_some()
             || block.inline.is_some()
+            || (block.code
+                && block.source.len() <= 100_000
+                && crate::ui::code::language(&self.doc[block.source.clone()]).is_some())
             || !block.maths.is_empty()
             || !block.images.is_empty()
         {
@@ -599,6 +648,23 @@ mod tests {
             let mut l = Live::new(text.into());
             l.place(text.len(), false);
             assert!(!l.enter_code_block("\n"));
+        }
+    }
+    #[test]
+    fn code_indent_respects_pairs_and_fences() {
+        for (start, end, nl, expected) in [
+            ("~~~python\r\n  if 测试:", "\r\n~~~", "\r\n", "\r\n      "),
+            ("```rust\n\tfn f(){", "}\n```", "\n", "\n\t\t\n\t"),
+            ("```json\n  [", "]\n```", "\n", "\n    \n  "),
+        ] {
+            let mut l = Live::new(format!("{start}{end}"));
+            l.place(start.len(), false);
+            assert!(l.enter_code_block(nl));
+            assert_eq!(l.text(), format!("{start}{expected}{end}"));
+            assert_eq!(
+                l.cursor(),
+                start.len() + nl.len() + expected[nl.len()..].split(nl).next().unwrap().len()
+            );
         }
     }
     #[test]

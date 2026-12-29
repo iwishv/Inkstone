@@ -54,7 +54,12 @@ impl EntityInputHandler for Editor {
                 l.insert(r, text, false, None);
             }
             self.changed(cx);
-            if matches!(text, "[" | "/" | "[[" | "@") {
+            if matches!(text, "[" | "/" | "[[" | "@")
+                && self
+                    .live
+                    .as_ref()
+                    .is_none_or(|l| crate::ui::code::language(l.text()).is_none())
+            {
                 self.suggest_nav(w, cx);
             }
         }

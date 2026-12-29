@@ -243,7 +243,20 @@ impl Editor {
     }
 }
 #[derive(Clone)]
-pub(crate) struct DragBlock(pub usize, pub tabs::split::Buffer);
+pub(crate) struct DragBlock(
+    pub usize,
+    pub tabs::split::Buffer,
+    pub String,
+    pub std::rc::Rc<std::cell::Cell<Option<(usize, bool)>>>,
+);
+impl DragBlock {
+    pub fn after(&self, i: usize) -> bool {
+        self.3
+            .get()
+            .filter(|(n, _)| *n == i)
+            .map_or(self.0 < i, |(_, after)| after)
+    }
+}
 impl Render for DragBlock {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -252,7 +265,14 @@ impl Render for DragBlock {
             .rounded_md()
             .bg(ink::active())
             .text_color(ink::accent())
-            .child(crate::locale::tr("移动选中块 · ⌥ / Alt 拖动复制"))
+            .max_w(px(330.))
+            .child(div().truncate().text_sm().child(self.2.clone()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(ink::muted())
+                    .child(crate::locale::tr("移动选中块 · ⌥ / Alt 拖动复制")),
+            )
     }
 }
 #[cfg(test)]

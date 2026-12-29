@@ -193,7 +193,12 @@ impl Editor {
             w.prevent_default();
             return;
         }
-        if event.keystroke.modifiers.secondary()
+        let fenced = self
+            .live
+            .as_ref()
+            .is_some_and(|l| l.part.is_none() && crate::ui::code::language(l.text()).is_some());
+        if !fenced
+            && event.keystroke.modifiers.secondary()
             && event.keystroke.key == "v"
             && !event.keystroke.modifiers.shift
             && (self.paste_rich(w, cx) || (!self.embedded && self.paste_image(w, cx)))
@@ -203,7 +208,8 @@ impl Editor {
             return;
         }
         let key = &event.keystroke;
-        let smart = !key.modifiers.secondary()
+        let smart = !fenced
+            && !key.modifiers.secondary()
             && match key.key.as_str() {
                 "enter" if !key.modifiers.shift => self.list_key(None, w, cx),
                 "tab" if !key.modifiers.control && !key.modifiers.alt => {
@@ -352,7 +358,8 @@ impl Editor {
             }
             (true, "v") => {
                 if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
-                    let converted = if !m.shift
+                    let converted = if !fenced
+                        && !m.shift
                         && !self.raw
                         && l.part.is_none()
                         && !self.active.is_some_and(|i| self.blocks[i].code)

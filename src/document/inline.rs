@@ -52,6 +52,46 @@ impl Projection {
         self.text.len()
     }
 }
+// Escaped brackets and nested labels can contain a literal "](".
+fn label_end(token: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for (i, c) in token.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '[' => depth += 1,
+            ']' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return token[i..].starts_with("](").then_some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+#[cfg(test)]
+mod marker_tests {
+    #[test]
+    fn only_active_syntax_is_revealed() {
+        let s = "## **标题** 与 [说明](url)";
+        assert_eq!(super::project(s, None, 0..0, None).text, "标题 与 说明");
+        assert_eq!(
+            super::project(s, Some(5), 0..0, None).text,
+            "## **标题** 与 说明"
+        );
+        assert_eq!(
+            super::project(s, Some(s.len() - 1), 0..0, None).text,
+            "## 标题 与 [说明](url)"
+        );
+        assert_eq!(super::label_end("[a[b](c)](d)"), Some(8));
+    }
+}
 pub fn project(
     src: &str,
     caret: Option<usize>,
@@ -67,7 +107,7 @@ pub fn project(
         }
         let show = caret.is_some_and(|c| {
             if heading {
-                (whole.start..=body.start).contains(&c)
+                (whole.start..=body.end).contains(&c)
             } else {
                 c > whole.start && c < whole.end
             }
@@ -134,7 +174,7 @@ pub fn project(
                 continue;
             }
             Event::Start(Tag::Link { .. }) if token.starts_with('[') && token.ends_with(')') => {
-                if let Some(end) = token.find("](") {
+                if let Some(end) = label_end(token) {
                     delimit(r.clone(), r.start + 1..r.start + end, LINK, false);
                 }
                 continue;

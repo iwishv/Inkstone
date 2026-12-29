@@ -13,6 +13,8 @@ enum Cmd {
     Prefix(&'static str),
     Fold,
     Code,
+    Language,
+    EditMedia(bool),
     Latex,
     Image,
     CropImage,
@@ -52,8 +54,14 @@ fn options(
     let mut v = vec![];
     if b.code {
         v.push(("复制代码", Code));
+        if super::code::language(source).is_some() {
+            v.push(("切换代码语言…", Language));
+        }
     }
     if !b.images.is_empty() {
+        if b.images.len() == 1 && source.contains("![") {
+            v.push(("编辑图片说明", EditMedia(true)));
+        }
         v.push((
             if b.images.len() == 1 {
                 "复制图片地址"
@@ -87,6 +95,9 @@ fn options(
         }
     }
     if !b.maths.is_empty() {
+        if b.maths.len() == 1 {
+            v.push(("编辑公式", EditMedia(false)));
+        }
         v.push((
             if b.maths.len() == 1 {
                 "复制 LaTeX"
@@ -121,6 +132,8 @@ fn options(
             ("二级标题", Prefix("## ")),
             ("三级标题", Prefix("### ")),
             ("引用", Prefix("> ")),
+            ("无序列表", Prefix("- ")),
+            ("有序列表", Prefix("1. ")),
             ("待办事项", Prefix("- [ ] ")),
         ]);
     }
@@ -305,6 +318,38 @@ impl Target {
             cx.write_to_clipboard(ClipboardItem::new_string(v))
         };
         match cmd {
+            Language => {
+                if let Some((range, _)) = super::code::language(text) {
+                    s.choose_language(self.index, range, w, cx);
+                }
+            }
+            EditMedia(image) => {
+                let selection = if image {
+                    text.find("![").and_then(|at| {
+                        let start = at + 2;
+                        let label = text[start..].split_once("](")?.0;
+                        let len = label.split('|').next()?.len();
+                        Some(start..start + len)
+                    })
+                } else {
+                    blocks(text)
+                        .first()
+                        .and_then(|b| b.math_sources.first().cloned())
+                        .map(|r| {
+                            let raw = &text[r.clone()];
+                            let start = r.start + raw.len() - raw.trim_start_matches('$').len();
+                            start..start
+                        })
+                };
+                s.edit(self.index, false, w, cx);
+                if let (Some(live), Some(range)) = (&mut s.live, selection)
+                    && live.text() == text
+                    && live.text().get(range.clone()).is_some()
+                {
+                    live.select(range);
+                }
+                cx.notify();
+            }
             Copy => copy(text.into(), cx),
             Cut => {
                 copy(text.into(), cx);
@@ -405,6 +450,10 @@ mod tests {
     fn block_specific_commands() {
         for (src, expected) in [
             ("普通段落", Prefix("# ")),
+            ("普通段落", Prefix("1. ")),
+            ("![标题](a.png)", EditMedia(true)),
+            ("$$x^2$$", EditMedia(false)),
+            ("~~~rust\nfn f(){}\n~~~", Language),
             ("![图|240](a.png)", ResetImage),
             ("![标题|320:right](assets/original.png)", CropImage),
             ("$$x^2$$", Latex),

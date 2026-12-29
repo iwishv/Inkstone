@@ -6,6 +6,7 @@ pub(crate) struct Writing {
     pub focus: bool,
     pub reveal: Option<Reveal>,
     pub typewriter: bool,
+    pub scroll_tick: Option<std::time::Instant>,
     pub folds: Folds,
 }
 
@@ -88,7 +89,22 @@ impl Editor {
             return row.into_any_element();
         }
         let folded = self.tools.writing.folds.contains_key(&i);
-        let drag = smart::DragBlock(i, self.buffer_id.clone());
+        let source = if self.active == Some(i) {
+            self.live.as_ref().map(|l| l.text()).unwrap_or(&b.text)
+        } else {
+            &b.text
+        };
+        let preview = source.trim_start().chars().take(56).collect::<String>();
+        let drag = smart::DragBlock(
+            i,
+            self.buffer_id.clone(),
+            if preview.is_empty() {
+                format!("#{}", i + 1)
+            } else {
+                preview
+            },
+            Default::default(),
+        );
         let mut row = row
             .id(("block", i))
             .group("block")
@@ -113,12 +129,24 @@ impl Editor {
                     }))
                     .on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone())),
             )
+            .on_drag_move(
+                cx.listener(move |_, e: &DragMoveEvent<smart::DragBlock>, _, cx| {
+                    if e.bounds.contains(&e.event.position) {
+                        let after =
+                            e.event.position.y >= e.bounds.top() + e.bounds.size.height * 0.5;
+                        let next = Some((i, after));
+                        if e.drag(cx).3.replace(next) != next {
+                            cx.notify();
+                        }
+                    }
+                }),
+            )
             .drag_over::<smart::DragBlock>(move |d, drag, _, _| {
                 if drag.0 == i {
                     return d;
                 }
                 let d = d.border_color(ink::accent());
-                if drag.0 < i {
+                if drag.after(i) {
                     d.border_b_2()
                 } else {
                     d.border_t_2()
@@ -126,7 +154,19 @@ impl Editor {
             })
             .on_drop(cx.listener(move |s, b: &smart::DragBlock, w, cx| {
                 if s.buffer_id.same(&b.1) {
-                    s.move_block(b.0, i, w, cx)
+                    // move_block inserts after a downward target and before an upward target.
+                    let target = match (b.0.cmp(&i), b.after(i)) {
+                        (std::cmp::Ordering::Less, false) => {
+                            (0..i).rev().find(|&j| !s.layout_cache.hidden(j))
+                        }
+                        (std::cmp::Ordering::Greater, true) => {
+                            (i + 1..s.blocks.len()).find(|&j| !s.layout_cache.hidden(j))
+                        }
+                        _ => Some(i),
+                    };
+                    if let Some(to) = target {
+                        s.move_block(b.0, to, w, cx)
+                    }
                 }
             }));
         if b.heading > 0

@@ -203,8 +203,23 @@ impl Editor {
             return;
         }
         let text = self.doc[self.range()].to_owned();
-        if !raw && (block.inline.is_some() || !block.images.is_empty() || !block.maths.is_empty()) {
-            self.live = Some(live::Live::new(text));
+        if !raw
+            && (block.inline.is_some()
+                || (block.code
+                    && crate::ui::code::language(&text).is_some()
+                    && text.len() <= 100_000)
+                || !block.images.is_empty()
+                || !block.maths.is_empty())
+        {
+            let mut state = live::Live::new(text);
+            if block.code {
+                let at = state
+                    .text()
+                    .find('\n')
+                    .map_or(state.text().len(), |n| n + 1);
+                state.select(at..at);
+            }
+            self.live = Some(state);
             window.focus(&self.focus);
             cx.notify();
             return;

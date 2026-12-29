@@ -80,10 +80,19 @@ impl Editor {
         base.max(self.sheet.bounds().size.height * 0.5 - px(prefs.spacing() + 8.))
     }
 
-    pub(crate) fn inline_view(&self, i: usize, cx: &mut Context<Self>) -> Div {
-        self.field_view(i, None, cx)
+    pub(crate) fn inline_view(&self, i: usize, focused: bool, cx: &mut Context<Self>) -> Div {
+        self.projected_view(i, None, focused, cx)
     }
     pub(crate) fn field_view(&self, i: usize, part: Option<usize>, cx: &mut Context<Self>) -> Div {
+        self.projected_view(i, part, true, cx)
+    }
+    fn projected_view(
+        &self,
+        i: usize,
+        part: Option<usize>,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let active = self.active == Some(i) && self.live.as_ref().is_some_and(|l| l.part == part);
         let live = self.live.as_ref().filter(|_| active);
         if let Some(p) = part
@@ -122,7 +131,7 @@ impl Editor {
         let view = match live {
             Some(l) => Rc::new(project(
                 l.text(),
-                Some(l.state.cursor),
+                (focused || l.marked.is_some()).then_some(l.state.cursor),
                 selected.clone().unwrap_or_else(|| l.state.selection()),
                 l.marked.clone(),
             )),
@@ -142,6 +151,10 @@ impl Editor {
                 None => self.blocks[i].inline.as_ref().unwrap().clone(),
             },
         };
+        let lang = live
+            .filter(|l| l.part.is_none())
+            .and_then(|l| crate::ui::code::language(l.text()))
+            .map(|(_, lang)| lang);
         let prefs = &self.settings.values;
         let height = px(prefs.height(view.heading));
         let ghost = live.and_then(|l| self.hint().map(|g| (view.visible(l.cursor()), g)));
@@ -165,7 +178,13 @@ impl Editor {
             if label.is_empty() || label.ends_with('\n') {
                 label.push('\u{200b}');
             }
-            let mut marks = math_input::highlights(&view, live);
+            let mut marks = if let Some(lang) =
+                lang.filter(|_| view.runs.is_empty() && label.len() <= 100_000)
+            {
+                crate::ui::code::live_marks(&label, lang)
+            } else {
+                math_input::highlights(&view, live)
+            };
             for r in extras.iter().filter(|r| !r.is_empty()) {
                 marks.push((
                     view.visible(r.start)..view.visible(r.end),
@@ -206,7 +225,7 @@ impl Editor {
                 ));
                 marks.sort_by_key(|(r, _)| r.start);
             }
-            let runs = prefs.runs(&label, marks, view.heading > 0, false);
+            let runs = prefs.runs(&label, marks, view.heading > 0, lang.is_some());
             (SharedString::from(label), runs)
         };
         let text = if part.is_none() && !active && self.span.is_none() && extras.is_empty() {
@@ -238,6 +257,9 @@ impl Editor {
             .px_3()
             .py_2()
             .cursor_text()
+            .when(lang.is_some(), |d| {
+                d.pl(px(56.)).text_size(px(prefs.size() - 1.))
+            })
             .rounded_md()
             .line_height(height)
             .when(view.heading > 0, |d| {
@@ -330,11 +352,16 @@ impl Editor {
         }
         if let Some(l) = live {
             let cursor = l.state.cursor;
+            let gutter = lang.is_some();
             let caret = self.span.is_none();
             let focus = self.focus.clone();
             let entity = cx.entity();
             row = row
-                .bg(prefs.paragraph_color())
+                .bg(if lang.is_some() {
+                    ink::code()
+                } else {
+                    prefs.paragraph_color()
+                })
                 .when(prefs.show_marker() && self.span.is_none(), |row| {
                     row.relative().child(
                         div()
@@ -380,6 +407,39 @@ impl Editor {
                                 ElementInputHandler::new(bounds, entity.clone()),
                                 cx,
                             );
+                            if gutter {
+                                let viewport = entity.read(cx).sheet.bounds();
+                                let style = TextStyle {
+                                    color: ink::muted().into(),
+                                    ..Default::default()
+                                };
+                                for (n, (i, _)) in frame.view.text.match_indices('\n').enumerate() {
+                                    if i + 1 >= frame.view.text.len() {
+                                        break;
+                                    }
+                                    let y = frame.point(i + 1).y;
+                                    if y > viewport.bottom() {
+                                        break;
+                                    }
+                                    if y + height < viewport.top() {
+                                        continue;
+                                    }
+                                    let num = (n + 1).to_string();
+                                    let run = style.to_run(num.len());
+                                    let line = w.text_system().shape_line(
+                                        num.into(),
+                                        px(12.),
+                                        &[run],
+                                        None,
+                                    );
+                                    let _ = line.paint(
+                                        point(bounds.left() + px(44.) - line.width, y),
+                                        height,
+                                        w,
+                                        cx,
+                                    );
+                                }
+                            }
                             if caret && focus.is_focused(w) {
                                 let p = frame.point(cursor);
                                 w.paint_quad(fill(
@@ -406,7 +466,17 @@ impl Editor {
                                         && bounds.size.height > height
                                         && !s.live.as_ref().is_some_and(|l| l.drag)
                                     {
-                                        s.ease_to(s.sheet.offset().y + dy, w, cx);
+                                        // Never leave the caret off screen during a long animation.
+                                        let mut origin = s.sheet.offset();
+                                        let goal = origin.y + dy;
+                                        let correction = (bounds.top() - y).max(px(0.))
+                                            + (bounds.bottom() - height - y).min(px(0.));
+                                        if correction.abs() > px(0.75) {
+                                            origin.y = (origin.y + correction)
+                                                .clamp(-s.sheet.max_offset().height, px(0.));
+                                            s.sheet.set_offset(origin);
+                                        }
+                                        s.ease_to(goal, w, cx);
                                         cx.notify();
                                     }
                                 }
@@ -467,6 +537,14 @@ impl Editor {
                     row = row.child(preview);
                 }
             }
+        }
+        if let Some(l) = live.filter(|_| lang.is_some() && self.blocks[i].code) {
+            return div()
+                .w_full()
+                .bg(ink::code())
+                .rounded_md()
+                .child(self.code_header(l.text(), i, cx))
+                .child(row);
         }
         row
     }

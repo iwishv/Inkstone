@@ -16,7 +16,7 @@ pub(crate) const LANGUAGES: &[&str] = &[
     "toml",
     "yaml",
 ];
-fn language(src: &str) -> Option<(Range<usize>, &str)> {
+pub(crate) fn language(src: &str) -> Option<(Range<usize>, &str)> {
     let line = src.lines().next()?;
     let trimmed = line.trim_start_matches(' ');
     let marker = trimmed.chars().next()?;
@@ -31,6 +31,21 @@ fn language(src: &str) -> Option<(Range<usize>, &str)> {
     let start = line.len() - info.len();
     let name = info.split_whitespace().next().unwrap_or("");
     Some((start..start + name.len(), name))
+}
+pub(crate) fn live_marks(src: &str, lang: &str) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut at = 0;
+    let mut out = Vec::new();
+    for (i, line) in src.split_inclusive('\n').enumerate() {
+        if i > 0 {
+            out.extend(
+                marks(line, lang)
+                    .into_iter()
+                    .map(|(r, h)| (at + r.start..at + r.end, h)),
+            );
+        }
+        at += line.len();
+    }
+    out
 }
 fn marks(line: &str, lang: &str) -> Vec<(Range<usize>, HighlightStyle)> {
     use std::sync::LazyLock;
@@ -143,9 +158,7 @@ fn marks(line: &str, lang: &str) -> Vec<(Range<usize>, HighlightStyle)> {
 }
 
 impl Editor {
-    pub(super) fn code_view(&self, b: &Block, i: usize, cx: &mut Context<Self>) -> Div {
-        let prefs = &self.settings.values;
-        let source = &self.doc[b.source.clone()];
+    pub(crate) fn code_header(&self, source: &str, i: usize, cx: &mut Context<Self>) -> Div {
         let info = language(source);
         let lang = info.as_ref().map_or("", |v| v.1);
         let mut header = div().flex().items_center().justify_between().mb_1();
@@ -171,13 +184,29 @@ impl Editor {
         }
         header = header.child(button("复制代码").id(("code-copy", i)).text_xs().on_click(
             cx.listener(move |s, _, _, cx| {
-                if let Some(block) = s.blocks.get(i).filter(|b| b.code) {
+                let parsed = s
+                    .live
+                    .as_ref()
+                    .filter(|_| s.active == Some(i))
+                    .map(|l| blocks(l.text()));
+                if let Some(block) = parsed
+                    .as_ref()
+                    .map_or_else(|| s.blocks.get(i), |v| v.first())
+                    .filter(|b| b.code)
+                {
                     cx.write_to_clipboard(ClipboardItem::new_string(block.text.clone()));
                     s.message = "已复制代码".into();
                     cx.notify();
                 }
             }),
         ));
+        header
+    }
+    pub(super) fn code_view(&self, b: &Block, i: usize, cx: &mut Context<Self>) -> Div {
+        let prefs = &self.settings.values;
+        let source = &self.doc[b.source.clone()];
+        let lang = language(source).map_or("", |(_, name)| name);
+        let header = self.code_header(source, i, cx);
         let mut body = div()
             .w_full()
             .p_2()

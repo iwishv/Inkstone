@@ -264,7 +264,27 @@ pub(crate) fn smoke(editor: Entity<Editor>, window: &mut Window, cx: &mut App) {
                     assert_eq!(s.snapshot(cx), "```rust");
                     s.travel_edits(true, 1, w, cx);
                     assert_eq!(s.snapshot(cx), "```rust\n\n```");
+                    let doc = "```rust\nfn main() {}\n```";
+                    s.restore_doc(doc.into(), doc.find('}').unwrap(), w, cx);
                 });
+                w.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+                editor.update(cx, |s, cx| {
+                    assert_eq!(s.snapshot(cx), "```rust\nfn main() {\n    \n}\n```");
+                    s.replace_text_in_range(None, "*", w, cx);
+                    assert_eq!(s.snapshot(cx), "```rust\nfn main() {\n    *\n}\n```");
+                });
+            })
+            .unwrap();
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(450))
+                .await;
+            cx.update(|_, cx| {
+                let s = editor.read(cx);
+                assert_eq!(
+                    s.live.as_ref().unwrap().frame.as_ref().unwrap().view.text,
+                    s.snapshot(cx)
+                );
+                eprintln!("Code editing, indentation and literal star passed");
             })
             .unwrap();
             std::process::exit(0);

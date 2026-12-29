@@ -629,6 +629,7 @@ impl Editor {
     }
     pub(crate) fn ease_to(&mut self, goal: Pixels, w: &mut Window, cx: &mut Context<Self>) {
         if self.smooth.is_none() {
+            self.tools.writing.scroll_tick = Some(std::time::Instant::now());
             cx.on_next_frame(w, Self::animate_scroll);
         }
         self.smooth = Some((self.sheet.offset().y, goal));
@@ -647,11 +648,20 @@ impl Editor {
         if dy.abs() < px(1.) {
             offset.y = goal;
         } else {
-            let rate = if self.tools.writing.typewriter && dy.abs() < px(100.) {
-                0.23
+            // Decay by elapsed time, so 60 Hz and 120 Hz displays settle together.
+            let now = std::time::Instant::now();
+            let elapsed = self
+                .tools
+                .writing
+                .scroll_tick
+                .replace(now)
+                .map_or(1. / 60., |t| now.duration_since(t).as_secs_f32());
+            let tau = if self.tools.writing.typewriter && dy.abs() < px(100.) {
+                0.064
             } else {
-                0.32
+                0.043
             };
+            let rate = 1. - (-elapsed.clamp(0.004, 0.1) / tau).exp();
             offset.y += dy * rate;
             self.smooth = Some((offset.y, goal));
             cx.on_next_frame(w, Self::animate_scroll);

@@ -135,7 +135,7 @@ impl Render for Editor {
                 && ((b.inline.is_some() && b.references.is_empty())
                     || self.active == Some(i) && self.live.is_some())
             {
-                body = body.child(self.inline_view(i, cx));
+                body = body.child(self.inline_view(i, self.focus.is_focused(window), cx));
             } else if self.active == Some(i) || self.raw {
                 body = body.child(
                     div()
