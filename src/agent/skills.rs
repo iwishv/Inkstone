@@ -64,7 +64,7 @@ impl Editor {
                 }))),
         );
         if let Some(files) = &a.skills {
-            view=view.child(div().text_xs().child("添加 .md 后点击自定义 Skill 刷新。{{input}} 代表当前输入。点击名称填入，确认后再发送。"));
+            view=view.child(div().text_xs().child(crate::locale::tr("添加 .md 后点击自定义 Skill 刷新。{{input}} 代表当前输入。点击名称填入，确认后再发送。")));
             for (i, path) in files.iter().enumerate() {
                 let label = path.file_stem().unwrap().to_string_lossy().to_string();
                 let path = path.clone();

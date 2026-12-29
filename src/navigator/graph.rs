@@ -223,7 +223,7 @@ impl Editor {
             .flex()
             .items_center()
             .gap_2()
-            .child("关系图谱")
+            .child(crate::locale::tr("关系图谱"))
             .child(div().flex_1().child(Input::new(&n.input)));
         for (label, factor) in [("−", 0.8), ("＋", 1.25), ("复位", 0.)] {
             bar = bar.child(button(label).on_click(cx.listener(move |s, _, _, cx| {

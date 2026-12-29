@@ -398,10 +398,12 @@ impl Panel {
     pub fn new(w: &mut Window, cx: &mut Context<Editor>) -> Self {
         let query =
             cx.new(|cx| InputState::new(w, cx).placeholder(crate::locale::tr("搜索目录内的笔记")));
-        let replacement =
-            cx.new(|cx| InputState::new(w, cx).placeholder("替换为（留空删除匹配内容）"));
+        let replacement = cx.new(|cx| {
+            InputState::new(w, cx).placeholder(crate::locale::tr("替换为（留空删除匹配内容）"))
+        });
         let paths = cx.new(|cx| {
-            InputState::new(w, cx).placeholder("路径筛选（可选）  例如：论文/ .md -草稿")
+            InputState::new(w, cx)
+                .placeholder(crate::locale::tr("路径筛选（可选）  例如：论文/ .md -草稿"))
         });
         for input in [&query, &replacement, &paths] {
             cx.subscribe(input, |s, _, event: &InputEvent, cx| {

@@ -171,7 +171,9 @@ impl Editor {
         self.reader = Some(Rc::new(Reader {
             view,
             path,
-            note: cx.new(|cx| InputState::new(w, cx).placeholder("选中文字后输入批注…")),
+            note: cx.new(|cx| {
+                InputState::new(w, cx).placeholder(crate::locale::tr("选中文字后输入批注…"))
+            }),
             dirty: Cell::new(false),
             session: RefCell::new(state),
             storage,
@@ -554,16 +556,18 @@ impl Editor {
                         .bg(ink::hover())
                         .p_2()
                         .child(
-                            div().flex().justify_between().child("选区翻译").child(
-                                button("收起译文").text_xs().on_click(cx.listener(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .child(crate::locale::tr("选区翻译"))
+                                .child(button("收起译文").text_xs().on_click(cx.listener(
                                     |s, _, _, cx| {
                                         if let Some(p) = &s.reader {
                                             p.translation.borrow_mut().clear();
                                         }
                                         cx.notify();
                                     },
-                                )),
-                            ),
+                                ))),
                         )
                         .child(
                             div()
@@ -583,7 +587,7 @@ impl Editor {
                     .overflow_y_scroll()
                     .text_sm();
                 if state.marks.is_empty() {
-                    list = list.child("暂无批注");
+                    list = list.child(crate::locale::tr("暂无批注"));
                 }
                 for (i, m) in state.marks.iter().enumerate() {
                     let loc = m.location;

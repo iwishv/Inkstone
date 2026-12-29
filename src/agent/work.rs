@@ -129,7 +129,10 @@ impl Work {
         self.filter.clear();
         self.history_rows.take();
         self.history_input = self.drawer.then(|| {
-            cx.new(|cx| InputState::new(w, cx).placeholder("标题、模型、对话内容或新名称"))
+            cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(crate::locale::tr("标题、模型、对话内容或新名称"))
+            })
         });
     }
 
@@ -390,7 +393,9 @@ impl Editor {
             list = list
                 .child(self.task_list(cx))
                 .child(self.skill_list(cx))
-                .child("搜索笔记，或输入 MCP 服务名 [工具名 JSON参数]")
+                .child(crate::locale::tr(
+                    "搜索笔记，或输入 MCP 服务名 [工具名 JSON参数]",
+                ))
                 .child(Input::new(query).w_full())
                 .child(self.mcp_controls(cx))
                 .child(
@@ -459,11 +464,11 @@ impl Editor {
                 );
             }
             list = list
-                .child("智能补全 · 点击选择模型或再次点击关闭")
+                .child(crate::locale::tr("智能补全 · 点击选择模型或再次点击关闭"))
                 .child(button(if self.prediction.extended{"✓ 跨段与多候选"}else{"开启跨段与多候选"}).on_click(cx.listener(|s,_,_,cx|{
                     s.cancel_ai_hint();s.prediction.cache.clear();s.prediction.extended=!s.prediction.extended;cx.notify();
                 })))
-                .when(self.prediction.extended,|d|d.child(div().text_xs().child("Ctrl+[ / Ctrl+] 切换 · ↵ 代表另起一段。每次最多 3 个候选，可能增加输出费用。")))
+                .when(self.prediction.extended,|d|d.child(div().text_xs().child(crate::locale::tr("Ctrl+[ / Ctrl+] 切换 · ↵ 代表另起一段。每次最多 3 个候选，可能增加输出费用。"))))
                 .child(div().text_xs().text_color(ink::muted()).child(
                 "发送光标前后最多 1200 字节，仅本次运行有效。Tab 全部接受，Shift+Tab 分步接受。",
             ));
@@ -485,7 +490,9 @@ impl Editor {
                     div()
                         .text_xs()
                         .text_color(ink::muted())
-                        .child("开启后另附本文标题、章节和相邻段落片段，最多 1600 字节。"),
+                        .child(crate::locale::tr(
+                            "开启后另附本文标题、章节和相邻段落片段，最多 1600 字节。",
+                        )),
                 );
             let mut choices = Vec::new();
             for (i, p) in a.config.profiles.iter().enumerate() {
@@ -555,7 +562,7 @@ impl Editor {
                         }))),
                 )
                 .child(format!("{} 条会话 · 点标题恢复", ids.len()))
-                .child("上方输入框填写新名称后点重命名");
+                .child(crate::locale::tr("上方输入框填写新名称后点重命名"));
             for &i in ids {
                 let session = &work.sessions[i];
                 list = list.child(
@@ -684,11 +691,13 @@ impl Editor {
         let work = &self.agent.as_ref().unwrap().work;
         let mut view = div().flex().flex_col().gap_1().text_xs();
         if work.tool_task.is_some() {
-            return view.child("MCP 正在执行…");
+            return view.child(crate::locale::tr("MCP 正在执行…"));
         }
         if let Some(call) = &work.pending_call {
             return view
-                .child("仅确认可信程序。外部工具可能联网、修改文件，不能由墨页撤销。")
+                .child(crate::locale::tr(
+                    "仅确认可信程序。外部工具可能联网、修改文件，不能由墨页撤销。",
+                ))
                 .child(call.preview())
                 .child(
                     button("确认执行以上请求").on_click(cx.listener(|s, _, _, cx| {

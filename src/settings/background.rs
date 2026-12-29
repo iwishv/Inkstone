@@ -251,7 +251,7 @@ impl Editor {
                             div()
                                 .relative()
                                 .text_color(ink::text())
-                                .child("墨页 · 在这里写下你的想法。"),
+                                .child(crate::locale::tr("墨页 · 在这里写下你的想法。")),
                         ),
                 )
                 .child(
@@ -270,7 +270,9 @@ impl Editor {
             div()
                 .text_xs()
                 .text_color(ink::muted())
-                .child("PNG、JPEG、WebP · 仅保存本机路径，不随笔记导出"),
+                .child(crate::locale::tr(
+                    "PNG、JPEG、WebP · 仅保存本机路径，不随笔记导出",
+                )),
         )
     }
 }

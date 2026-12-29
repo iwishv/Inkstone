@@ -32,7 +32,10 @@ pub(crate) fn tr(s: &'static str) -> &'static str {
     }
     english_label(s)
 }
-pub(crate) fn english_label(s: &'static str) -> &'static str {
+pub(crate) fn display(s: &str) -> &str {
+    if ENGLISH.get() { english_label(s) } else { s }
+}
+pub(crate) fn english_label(s: &str) -> &str {
     match s {
         "设置…" => "Settings…",
         "退出墨页" => "Quit Moyink",
@@ -303,12 +306,311 @@ pub(crate) fn english_label(s: &'static str) -> &'static str {
         "智能引用" => "Sources",
         "项目规则" => "Rules",
         "保存当前字体、间距与配色为自定义" => "Save Custom Style",
+        "原标签已关闭或有冲突，停止同步。请复制内容后重开。" => {
+            "The original tab is closed or conflicted. Copy your text and reopen."
+        }
+        "墨页" => "Moyink",
+        "在图上拖动框选 · 保存为新图片，保留原图" => {
+            "Drag to crop · Save as a copy and keep the original"
+        }
+        "发布页 ↗" => "Releases ↗",
+        "重试" => "Retry",
+        "本篇插图缓存已满" => "Image cache full for this note",
+        "正在加载图像…" => "Loading image…",
+        "关闭  Esc ×" => "Close  Esc ×",
+        "仅支持本地图片和 ar5iv 论文插图" => {
+            "Only local images and ar5iv figures are supported"
+        }
+        "工作区快照" => "Workspace Snapshot",
+        "每个目录保留一份布局，不保存正文。恢复时保留其他标签。" => {
+            "One layout per folder. No note text is stored. Other tabs stay open."
+        }
+        "保存快照" => "Save Snapshot",
+        "恢复快照" => "Restore Snapshot",
+        "自动下载稳定版" => "Download stable updates automatically",
+        "语言 / Language" => "Language / 语言",
+        "手动同步单篇笔记 · 账号密码仅本次使用" => {
+            "Sync one note manually · Credentials last for this session only"
+        }
+        "比较本地与远端" => "Compare Local and Remote",
+        "服务器未返回强 ETag，不允许覆盖远端" => {
+            "No strong ETag. Remote overwrite blocked."
+        }
+        "标题、模型、对话内容或新名称" => "Title, model, conversation or new name",
+        "搜索笔记，或输入 MCP 服务名 [工具名 JSON参数]" => {
+            "Search notes or enter an MCP server [tool JSON]"
+        }
+        "搜索笔记" => "Search Notes",
+        "回复写入文件" => "Save Reply to File",
+        "智能补全 · 点击选择模型或再次点击关闭" => {
+            "Completion · Select a model or click again to disable"
+        }
+        "Ctrl+[ / Ctrl+] 切换 · ↵ 代表另起一段。每次最多 3 个候选，可能增加输出费用。" => {
+            "Ctrl+[ / Ctrl+] to cycle · ↵ starts a paragraph. Up to 3 candidates may increase cost."
+        }
+        "开启后另附本文标题、章节和相邻段落片段，最多 1600 字节。" => {
+            "Includes title, section and nearby excerpts (up to 1,600 bytes)."
+        }
+        "搜索会话" => "Search Chats",
+        "清空搜索" => "Clear Search",
+        "返回对话" => "Back to Chat",
+        "上方输入框填写新名称后点重命名" => {
+            "Enter a new name above and click Rename"
+        }
+        "删除会话" => "Delete Chat",
+        "MCP 正在执行…" => "Running MCP…",
+        "仅确认可信程序。外部工具可能联网、修改文件，不能由墨页撤销。" => {
+            "Only approve trusted tools. They can access the network and edit files beyond Moyink’s undo history."
+        }
+        "确认执行以上请求" => "Approve Request",
+        "取消调用" => "Cancel Call",
+        "预览 MCP 请求" => "Preview MCP Request",
+        "附到对话 · 不附目录" => "Attach to chat only",
+        "丢弃结果" => "Discard Result",
+        "目录状态" => "Folder Status",
+        "提交历史" => "Commit History",
+        "当前笔记 · 只操作保存到磁盘的版本" => "Current note · Saved version only",
+        "差异" => "Diff",
+        "暂存" => "Stage",
+        "取消暂存" => "Unstage",
+        "仅提交当前笔记到本地" => "Commit This Note Locally",
+        "输入需求，或拖入文本文件和图片…" => {
+            "Enter a request or drop text files and images…"
+        }
+        "模型 ID，多个用逗号分隔" => "Model IDs, comma-separated",
+        "留空保留原地址的密钥" => "Leave blank to keep the key for the existing endpoint",
+        "输入问题或修改要求…" => "Ask a question or describe an edit…",
+        "自定义 Skill" => "Custom Skills",
+        "添加 .md 后点击自定义 Skill 刷新。{{input}} 代表当前输入。点击名称填入，确认后再发送。" => {
+            "Add .md files, then click Custom Skills to refresh. {{input}} is your draft. Click a name to insert, then review and send."
+        }
+        "替换" => "Replace",
+        "先在正文选中文字，再执行命令。仅支持本地 JSON 模板，不执行脚本。" => {
+            "Select text first. Local JSON templates only; no scripts run."
+        }
+        "移动选中块 · ⌥ / Alt 拖动复制" => "Move blocks · Hold Alt or Option to copy",
+        "启动至首个窗口帧" => "Time to first frame",
+        "每 2 秒采样，最多显示最近 60 秒。离开即停止。" => {
+            "Samples every 2 seconds for up to 60 seconds. Stops when closed."
+        }
+        "编辑器 · 最近 120 帧" => "Editor · Last 120 frames",
+        "从构建界面到正文预绘制，不含 GPU 显示时间。" => {
+            "From layout to prepaint, excluding GPU presentation."
+        }
+        "本窗口最近 20 次 Agent 请求 · 不存正文" => {
+            "Last 20 Agent requests in this window · No document text"
+        }
+        "暂无任务记录" => "No tasks yet",
+        "墨页 · 在这里写下你的想法。" => "Moyink · Write your ideas here.",
+        "PNG、JPEG、WebP · 仅保存本机路径，不随笔记导出" => {
+            "PNG, JPEG, WebP · Local path only. Not included in exports."
+        }
+        "停止" => "Stop",
+        "保留原行" => "Keep Original Line",
+        "采用此行" => "Accept Line",
+        "采用剩余建议" => "Accept Remaining",
+        "取消改写" => "Cancel Rewrite",
+        "回车采用此行 · Esc 取消" => "Enter accepts this line · Esc cancels",
+        "继续调整" => "Refine",
+        "清空问答" => "Clear Conversation",
+        "输入名称或关键词…" => "Name or keyword…",
+        "选中文字后输入批注…" => "Select text and enter a comment…",
+        "选区翻译" => "Translate Selection",
+        "收起译文" => "Hide Translation",
+        "暂无批注" => "No annotations",
+        "替换为（留空删除匹配内容）" => "Replace with (blank to delete)",
+        "路径筛选（可选）  例如：论文/ .md -草稿" => {
+            "Path filter (optional) e.g. papers/ .md -draft"
+        }
+        "使用 Nexus 时，请求和附带的文档内容会经该平台转发。" => {
+            "Nexus forwards your requests and attached content."
+        }
+        "仅使用可信地址。本机 Ollama 可留空。更换地址后需要重新填写密钥。" => {
+            "Use trusted endpoints only. Local Ollama may not need a key. Re-enter your key when changing endpoints."
+        }
+        "登录官方平台获取 Key" => "Get an API Key",
+        "按 DeepSeek 开放平台 API 账户余额计费" => "Billed to your DeepSeek API balance",
+        "全部标签" => "All Tags",
+        "添加到本篇" => "Add to Note",
+        "本篇改名" => "Rename in Note",
+        "从本篇移除" => "Remove from Note",
+        "有可用更新" => "Update Available",
+        "本次检索原文 · 点击核对发送时的片段" => {
+            "Retrieved excerpts · Check what was sent"
+        }
+        "切换服务商后，继续对话会附带最近 6 轮记录" => {
+            "Continuing with a different provider sends the last 6 exchanges"
+        }
+        "引用：@笔记.md、@{选区}、@{#标题}、@{资料/}" => {
+            "References: @note.md, @{选区}, @{#heading}, @{folder/}"
+        }
+        "通过 Nexus 接入多种 AI 模型" => "Access multiple AI models via Nexus",
+        "配置 Nexus" => "Set Up Nexus",
+        "取消任务" => "Cancel Task",
+        "清空选择" => "Clear Selection",
+        "请在正文浮窗输入修改要求" => "Enter your edits in the inline panel",
+        "应用所选行" => "Apply Selected Lines",
+        "拒绝" => "Reject",
+        "操作历史" => "Action History",
+        "本次运行 · 最近操作优先" => "This session · Newest first",
+        "回滚" => "Roll Back",
+        "对话" => "Chat",
+        "改写" => "Rewrite",
+        "仅本目录 · 多步骤至少调用 3 次；引用最多附 6 段；仅为可信目录开启规则，会发送根目录 MOYINK.md（≤8 KiB）。" => {
+            "Folder only · Planning uses at least 3 requests. Up to 6 excerpts. Rules send MOYINK.md (≤8 KiB); enable only for trusted folders."
+        }
+        "手动引用 · @笔记.md　@{资料/}　@{选区}　@{#章节名}" => {
+            "References · @note.md　@{folder/}　@{选区}　@{#heading}"
+        }
+        "清除本地索引" => "Clear Local Index",
+        "关系图谱" => "Graph",
+        "访问 Nexus ↗" => "Visit Nexus ↗",
+        "请先完成当前 AI 请求或处理待确认的修改。" => {
+            "Finish the current AI request or review pending changes first."
+        }
+        "名称、搜索词或目标文件.md" => "Name, search term or target.md",
+        " · 仅本次有效" => " · This session only",
+        "请先保存全部标签并完成当前编辑" => {
+            "Save all tabs, close AI and PDF, and finish editing first."
+        }
+        "快照不可用，未更改当前工作区" => {
+            "Snapshot unavailable. Workspace unchanged."
+        }
+        "已恢复工作区布局" => "Workspace restored",
+        "已保存工作区布局" => "Workspace saved",
+        "正文预绘制" => "Document prepaint",
+        "最近解析" => "Last parse",
+        "局部" => "Local",
+        "全量" => "Full",
+        "本地草稿（含编辑中）" => "Local drafts (including active edits)",
+        "崩溃记录（新到旧）" => "Crashes (newest first)",
+        "诊断目录不可用" => "Diagnostics folder unavailable",
+        "新手引导" => "Getting Started",
+        "查看引导" => "Show Guide",
+        "诊断中心" => "Diagnostics",
+        "生成本地摘要" => "Generate Local Summary",
+        "复制摘要" => "Copy Summary",
+        "仅在本机查看，不上传正文和路径" => {
+            "Local only. No document text or paths are uploaded."
+        }
+        "欢迎使用墨页" => "Welcome to Moyink",
+        "打开 Markdown 文件或目录。笔记保留在原位置，按 ⌘S 保存。" => {
+            "Open a Markdown file or folder. Notes stay where they are. Press ⌘S to save."
+        }
+        "直接在正文中写作" => "Edit in Place",
+        "点击段落编辑，按 Esc 恢复排版。选中文字后可加粗，输入 / 插入表格或公式。" => {
+            "Click a paragraph to edit. Press Esc to preview. Select text to format it or type / to insert a table or equation."
+        }
+        "保留工作进度" => "Resume Your Work",
+        "在设置的更新与维护中保存工作区快照，恢复标签、光标和分屏。快照不备份正文。" => {
+            "Save a snapshot in Settings → Maintenance to restore tabs, cursors and splits. Snapshots do not back up text."
+        }
+        "按需使用 AI" => "AI When You Need It",
+        "按 ⌘J 打开助手。发送前检查模型和范围，Agent 模式可发送目录内容。按 ⌘K 行内提问或改写。" => {
+            "Press ⌘J for AI. Check the model and scope before sending: Agent can send folder contents. Press ⌘K to ask or rewrite inline."
+        }
+        "跳过" => "Skip",
+        "上一步" => "Back",
+        "开始写作" => "Start Writing",
+        "下一步" => "Next",
+        "尚未检查" => "Not checked yet",
+        "检查更新" => "Check for Updates",
+        "正在检查…" => "Checking…",
+        "已是最新版本" => "Up to date",
+        "重新检查" => "Check Again",
+        "下载更新" => "Download",
+        "正在下载并校验…" => "Downloading and verifying…",
+        "正在校验安装包…" => "Verifying installer…",
+        "显示安装包" => "Show Installer",
+        "确认并打开安装包" => "Confirm and Open Installer",
+        "重试检查" => "Retry Check",
+        "发现新版本" => "Update available",
+        "已校验" => "Verified",
+        "无法获取更新，请检查 GitHub 连接" => {
+            "Unable to check for updates. Check your GitHub connection."
+        }
+        "未找到稳定版本" => "No stable release found",
+        "缺少版本号" => "Missing version",
+        "版本号格式错误" => "Invalid version",
+        "当前版本号无效" => "Invalid app version",
+        "校验清单缺少安装包" => "Installer missing from checksum list",
+        "安装包校验失败，已取消更新" => "Checksum mismatch. Update cancelled.",
+        "当前架构请前往发布页下载" => "Download from Releases for this architecture",
+        "无法定位更新目录" => "Update folder unavailable",
+        "下载失败，请重试或前往发布页" => "Download failed. Retry or visit Releases.",
+        "安装包不存在或已变化" => "Installer missing or changed",
+        "安装包名称无效" => "Invalid installer name",
+        "收起任务中心" => "Hide Tasks",
+        "任务中心" => "Tasks",
+        "暂停任务" => "Pause",
+        "继续任务" => "Resume",
+        "切换为提问" => "Ask",
+        "切换为改写" => "Rewrite",
+        "生成建议" => "Suggest",
+        "发送问题" => "Ask",
+        "开启跨段与多候选" => "Enable multiple suggestions",
+        "✓ 跨段与多候选" => "✓ Multiple suggestions",
+        "已暂停处理，远端仍可能计费" => {
+            "Paused locally. Provider charges may continue."
+        }
+        "执行中" => "Running",
+        "行内提问 · 仅附当前选区，不修改原文" => {
+            "Ask about this selection without changing it"
+        }
+        "附选区与最近 6 轮行内问答 · 关闭即清除" => {
+            "Selection and last 6 inline exchanges · Cleared on close"
+        }
+        "改写选区 · 仅发送以下原文和要求" => {
+            "Rewrite selection · Sends only this text and your instructions"
+        }
+        "在光标处生成 · 仅发送要求" => "Generate at cursor · Instructions only",
+        "改写中 · Esc 取消" => "Rewriting · Esc to cancel",
+        "回答中 · Esc 取消" => "Answering · Esc to cancel",
+        "正在加载图像" => "Loading image",
+        "仅当前标签 · 选择一行执行对应步数，不删除图片附件" => {
+            "Current tab only · Select a step. Image files are kept."
+        }
+        "撤销" => "Undo",
+        "重做" => "Redo",
+        "保留原文" => "Keep Original",
+        "刷新模型" => "Refresh Models",
+        "正在检查本地图片…" => "Checking local images…",
+        "未命名笔记" => "Untitled Note",
+        "发现上次未保存的草稿" => "Unsaved draft found",
+        "稍后" => "Later",
+        "丢弃草稿" => "Discard Draft",
+        "将作为副本打开，不会覆盖原文件。" => {
+            "will open as a copy. The original file will not be overwritten."
+        }
+        "最近帧耗时" => "Recent frames",
+        "已备份草稿" => "Draft backed up",
+        "草稿备份失败" => "Draft backup failed",
+        "已恢复草稿副本" => "Draft recovered as a copy",
+        "已自动保存" => "Autosaved",
         _ => s,
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn maintenance_and_assistant_are_bilingual() {
+        for label in [
+            "工作区快照",
+            "恢复快照",
+            "新手引导",
+            "诊断中心",
+            "自动下载稳定版",
+            "任务中心",
+            "清空问答",
+            "开始写作",
+        ] {
+            ENGLISH.set(true);
+            assert_ne!(tr(label), label);
+            ENGLISH.set(false);
+            assert_eq!(tr(label), label);
+        }
+    }
     #[test]
     fn language_follows_system_or_manual_override() {
         assert!(Language::System.english("en-US"));

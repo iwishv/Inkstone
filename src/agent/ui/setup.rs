@@ -54,7 +54,7 @@ impl Editor {
                     } else {
                         "当前不是 Nexus 默认地址，请勿在此填入 Nexus 密钥。"
                     })
-                    .child(div().text_color(ink::muted()).child("使用 Nexus 时，请求和附带的文档内容会经该平台转发。")),
+                    .child(div().text_color(ink::muted()).child(crate::locale::tr("使用 Nexus 时，请求和附带的文档内容会经该平台转发。"))),
             );
         }
         if a.editing == CHATGPT {
@@ -108,7 +108,9 @@ impl Editor {
                     div()
                         .text_xs()
                         .text_color(ink::muted())
-                        .child("仅使用可信地址。本机 Ollama 可留空。更换地址后需要重新填写密钥。"),
+                        .child(crate::locale::tr(
+                            "仅使用可信地址。本机 Ollama 可留空。更换地址后需要重新填写密钥。",
+                        )),
                 );
             if (1..=4).contains(&a.editing) {
                 let site = match a.editing {
@@ -124,7 +126,7 @@ impl Editor {
                     fields = fields.child(
                         div()
                             .text_xs()
-                            .child("按 DeepSeek 开放平台 API 账户余额计费"),
+                            .child(crate::locale::tr("按 DeepSeek 开放平台 API 账户余额计费")),
                     );
                 }
                 if a.fetching {

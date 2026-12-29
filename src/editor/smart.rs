@@ -252,7 +252,7 @@ impl Render for DragBlock {
             .rounded_md()
             .bg(ink::active())
             .text_color(ink::accent())
-            .child("移动选中块 · ⌥ / Alt 拖动复制")
+            .child(crate::locale::tr("移动选中块 · ⌥ / Alt 拖动复制"))
     }
 }
 #[cfg(test)]

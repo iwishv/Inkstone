@@ -110,7 +110,9 @@ impl Editor {
     pub(crate) fn model_preferences(&self, cx: &mut Context<Self>) -> Div {
         let a = self.agent.as_ref().unwrap();
         if !a.can_configure() {
-            return div().child("请先完成当前 AI 请求或处理待确认的修改。");
+            return div().child(crate::locale::tr(
+                "请先完成当前 AI 请求或处理待确认的修改。",
+            ));
         }
         if a.configuring {
             return stack()
@@ -152,7 +154,8 @@ impl Editor {
                             a.menu = None;
                             if a.work.query.is_none() {
                                 a.work.query = Some(cx.new(|cx| {
-                                    InputState::new(w, cx).placeholder("名称、搜索词或目标文件.md")
+                                    InputState::new(w, cx)
+                                        .placeholder(crate::locale::tr("名称、搜索词或目标文件.md"))
                                 }));
                             }
                             cx.notify();

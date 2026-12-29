@@ -248,7 +248,8 @@ pub(super) struct Navigator {
 
 impl Navigator {
     pub fn new(w: &mut Window, cx: &mut Context<Editor>) -> Self {
-        let input = cx.new(|cx| InputState::new(w, cx).placeholder("输入名称或关键词…"));
+        let input =
+            cx.new(|cx| InputState::new(w, cx).placeholder(crate::locale::tr("输入名称或关键词…")));
         cx.subscribe(&input, |s, _, e: &InputEvent, cx| {
             if s.nav.mode.is_some() && matches!(e, InputEvent::Change) {
                 s.nav.filter(cx);

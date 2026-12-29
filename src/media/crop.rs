@@ -210,7 +210,7 @@ impl Editor {
                 div()
                     .text_sm()
                     .text_color(rgb(0xffffff))
-                    .child("在图上拖动框选 · 保存为新图片，保留原图"),
+                    .child(crate::locale::tr("在图上拖动框选 · 保存为新图片，保留原图")),
             )
             .child(
                 div()

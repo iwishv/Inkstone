@@ -250,7 +250,7 @@ impl Editor {
             }))
         };
         let mut d = extras::stack()
-            .child("手动同步单篇笔记 · 账号密码仅本次使用")
+            .child(crate::locale::tr("手动同步单篇笔记 · 账号密码仅本次使用"))
             .child(e.field(0))
             .child(e.field(1))
             .child(e.field(2))
@@ -272,7 +272,7 @@ impl Editor {
                         cx,
                     ))
                 } else {
-                    d.child("服务器未返回强 ETag，不允许覆盖远端")
+                    d.child(crate::locale::tr("服务器未返回强 ETag，不允许覆盖远端"))
                 };
             }
             if c.remote.is_some() {

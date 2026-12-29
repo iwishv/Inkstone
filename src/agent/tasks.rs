@@ -74,8 +74,10 @@ impl Editor {
                 })),
             )
             .when(center.open, |d| {
-                d.child("本窗口最近 20 次 Agent 请求 · 不存正文")
-                    .when(center.history.is_empty(), |d| d.child("暂无任务记录"))
+                d.child(crate::locale::tr("本窗口最近 20 次 Agent 请求 · 不存正文"))
+                    .when(center.history.is_empty(), |d| {
+                        d.child(crate::locale::tr("暂无任务记录"))
+                    })
                     .children(
                         center
                             .history

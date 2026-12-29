@@ -106,7 +106,9 @@ impl Editor {
     }
     pub(super) fn plugin_panel(&self, cx: &mut Context<Self>) -> Div {
         let mut out = extras::stack()
-            .child("先在正文选中文字，再执行命令。仅支持本地 JSON 模板，不执行脚本。")
+            .child(crate::locale::tr(
+                "先在正文选中文字，再执行命令。仅支持本地 JSON 模板，不执行脚本。",
+            ))
             .child(
                 panel::row()
                     .child(button("插件目录").on_click(cx.listener(

@@ -210,7 +210,7 @@ impl Agent {
                 .multi_line(true)
                 .rows(3)
                 .soft_wrap(true)
-                .placeholder("输入需求，或拖入文本文件和图片…")
+                .placeholder(crate::locale::tr("输入需求，或拖入文本文件和图片…"))
         });
         let base = cx.new(|cx| {
             InputState::new(w, cx)
@@ -220,12 +220,12 @@ impl Agent {
         let models = cx.new(|cx| {
             InputState::new(w, cx)
                 .default_value(profile.models.join(", "))
-                .placeholder("模型 ID，多个用逗号分隔")
+                .placeholder(crate::locale::tr("模型 ID，多个用逗号分隔"))
         });
         let key = cx.new(|cx| {
             InputState::new(w, cx)
                 .masked(true)
-                .placeholder("留空保留原地址的密钥")
+                .placeholder(crate::locale::tr("留空保留原地址的密钥"))
         });
         Self {
             open: false,
@@ -608,7 +608,7 @@ impl Editor {
                     .multi_line(true)
                     .rows(2)
                     .soft_wrap(true)
-                    .placeholder("输入问题或修改要求…")
+                    .placeholder(crate::locale::tr("输入问题或修改要求…"))
             });
             a.return_to = Some((
                 a.open,

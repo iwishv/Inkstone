@@ -3,7 +3,11 @@ use super::*;
 impl Editor {
     fn source_cards(&self, a: &Agent, cx: &mut Context<Self>) -> Div {
         let mut log = stack();
-        log = log.child(div().text_xs().child("本次检索原文 · 点击核对发送时的片段"));
+        log = log.child(
+            div()
+                .text_xs()
+                .child(crate::locale::tr("本次检索原文 · 点击核对发送时的片段")),
+        );
         for (j, (label, excerpt)) in a.evidence.iter().enumerate() {
             log = log.child(
                 div()
@@ -81,12 +85,9 @@ impl Editor {
         let a = self.agent.as_ref().unwrap();
         let mut models = stack().w_full().gap_1();
         if !a.history.is_empty() {
-            models = models.child(
-                div()
-                    .text_xs()
-                    .text_color(ink::muted())
-                    .child("切换服务商后，继续对话会附带最近 6 轮记录"),
-            );
+            models = models.child(div().text_xs().text_color(ink::muted()).child(
+                crate::locale::tr("切换服务商后，继续对话会附带最近 6 轮记录"),
+            ));
         }
         for i in std::iter::once(a.config.provider)
             .chain((0..SERVICES.len()).filter(|&i| i != a.config.provider))
@@ -188,7 +189,9 @@ impl Editor {
                     .text_xs()
                     .text_color(ink::muted())
                     .child(platform::hint("⌘L 询问选区　⌘K 行内改写"))
-                    .child("引用：@笔记.md、@{选区}、@{#标题}、@{资料/}"),
+                    .child(crate::locale::tr(
+                        "引用：@笔记.md、@{选区}、@{#标题}、@{资料/}",
+                    )),
             );
             log = log.child(
                 stack()
@@ -196,7 +199,7 @@ impl Editor {
                     .pt_2()
                     .text_xs()
                     .text_color(ink::muted())
-                    .child("通过 Nexus 接入多种 AI 模型")
+                    .child(crate::locale::tr("通过 Nexus 接入多种 AI 模型"))
                     .child(line().justify_center().child(nexus_link()).child(
                         pill("配置 Nexus", false).on_click(cx.listener(|s, _, w, cx| {
                             let a = s.ai();
@@ -477,7 +480,7 @@ impl Editor {
                 );
         }
         if a.work.inline && a.change.is_none() {
-            return panel.child("请在正文浮窗输入修改要求");
+            return panel.child(crate::locale::tr("请在正文浮窗输入修改要求"));
         }
         if a.change.is_some() {
             return panel.child(
@@ -510,7 +513,11 @@ impl Editor {
                     .id("ai-journal")
                     .max_h(px(155.))
                     .overflow_y_scroll()
-                    .child(div().text_xs().child("本次运行 · 最近操作优先"));
+                    .child(
+                        div()
+                            .text_xs()
+                            .child(crate::locale::tr("本次运行 · 最近操作优先")),
+                    );
                 for (i, entry) in a.journal.actions.iter().enumerate().rev() {
                     list =
                         list.child(
@@ -765,13 +772,13 @@ impl Editor {
                         cx.notify();
                     })));
                 }
-                d.child(options).child(div().text_xs().text_color(ink::muted()).child("仅本目录 · 多步骤至少调用 3 次；引用最多附 6 段；仅为可信目录开启规则，会发送根目录 MOYINK.md（≤8 KiB）。"))
+                d.child(options).child(div().text_xs().text_color(ink::muted()).child(crate::locale::tr("仅本目录 · 多步骤至少调用 3 次；引用最多附 6 段；仅为可信目录开启规则，会发送根目录 MOYINK.md（≤8 KiB）。")))
             })
             .child(
                 div()
                     .text_xs()
                     .text_color(ink::muted())
-                    .child("手动引用 · @笔记.md　@{资料/}　@{选区}　@{#章节名}"),
+                    .child(crate::locale::tr("手动引用 · @笔记.md　@{资料/}　@{选区}　@{#章节名}")),
             )
             .when(a.scope == Scope::Knowledge, |d| {
                 d.child(

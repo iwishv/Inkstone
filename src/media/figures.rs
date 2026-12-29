@@ -156,7 +156,7 @@ impl Editor {
             Some(State::Loading) => {}
             None => {
                 if !reserve(&mut map, 0, true) {
-                    return row.child("本篇插图缓存已满");
+                    return row.child(crate::locale::tr("本篇插图缓存已满"));
                 }
                 if map.values().filter(|v| matches!(v, State::Loading)).count() < 3 {
                     map.insert(url.to_owned(), State::Loading);
@@ -195,7 +195,7 @@ impl Editor {
         }
         row.min_h(px(80.))
             .text_color(ink::muted())
-            .child("正在加载图像…")
+            .child(crate::locale::tr("正在加载图像…"))
     }
 }
 #[cfg(feature = "layout-test")]

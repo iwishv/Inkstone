@@ -161,7 +161,7 @@ impl Editor {
                                 cx.notify();
                             }))),
                     )
-                    .child("回车采用此行 · Esc 取消")
+                    .child(crate::locale::tr("回车采用此行 · Esc 取消"))
                     .child(Self::prompt_box(a, px(55.), cx))
                     .child(button("继续调整").on_click(cx.listener(|s, _, w, cx| {
                         if s.ai().prompt.read(cx).value().trim().is_empty() {

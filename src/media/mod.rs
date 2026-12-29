@@ -244,7 +244,7 @@ impl Editor {
                         .text_sm()
                         .text_color(rgb(0xffffff))
                         .cursor_pointer()
-                        .child("关闭  Esc ×"),
+                        .child(crate::locale::tr("关闭  Esc ×")),
                 ),
         )
     }
@@ -269,7 +269,7 @@ impl Editor {
                     cx,
                 )
             } else {
-                div().child("仅支持本地图片和 ar5iv 论文插图")
+                div().child(crate::locale::tr("仅支持本地图片和 ar5iv 论文插图"))
             };
             figures = figures.child(if paired {
                 div().min_w_0().flex_1().child(figure)
