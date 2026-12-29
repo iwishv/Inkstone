@@ -130,6 +130,29 @@ fn cached_suffix_requires_same_buffer_and_context() {
             .lookup(&b, &model, 0, "甲乙！", 6, None, false)
             .is_none()
     );
+    let mut p = p;
+    p.shown = "🌱e\u{301}丙".into();
+    cache.remember(&b, &model, &p, &context::input("甲。", 3, None), false, &[]);
+    let entered = "甲🌱e\u{301}";
+    assert_eq!(
+        cache
+            .lookup(
+                &b,
+                &model,
+                0,
+                &format!("{entered}。"),
+                entered.len(),
+                None,
+                false
+            )
+            .unwrap(),
+        ["丙"]
+    );
+    assert!(
+        cache
+            .lookup(&b, &model, 0, "甲\n乙。", 7, None, false)
+            .is_none()
+    );
     assert!(
         cache
             .lookup(&Buffer::default(), &model, 0, "甲。", 3, None, false)
