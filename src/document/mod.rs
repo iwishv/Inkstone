@@ -2,6 +2,8 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 #[path = "inline.rs"]
 pub mod inline;
+#[path = "pair.rs"]
+pub(crate) mod pair;
 #[path = "tex.rs"]
 pub mod tex;
 
@@ -569,7 +571,7 @@ pub fn blocks(doc: &str) -> Vec<Block> {
         }
         let s = &doc[block.source.clone()];
         if block.images.len() == 2 && block.sizes.iter().all(Option::is_some) {
-            block.paired = crate::media::pair::gap(s).is_some_and(|r| !s[r].contains(['\r', '\n']));
+            block.paired = pair::gap(s).is_some_and(|r| !s[r].contains(['\r', '\n']));
         }
         if block.maths.is_empty()
             && block.images.is_empty()

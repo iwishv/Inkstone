@@ -181,7 +181,7 @@ impl Editor {
                 _ => return None,
             };
             let source = doc.get(range.start..end)?;
-            let gap = media::pair::gap(source)?;
+            let gap = document::pair::gap(source)?;
             let split = !source[gap.clone()].contains(['\r', '\n']);
             Some((range.start + gap.start..range.start + gap.end, split))
         })();
