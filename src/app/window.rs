@@ -21,6 +21,7 @@ pub(super) fn open_editor(cx: &mut App) {
             let editor = cx.new(|cx| Editor::new(window, cx));
             editor.update(cx, |s, cx| {
                 cx.on_next_frame(window, |_, _, _| settings::first_frame());
+                s.start_guide();
                 s.resume_session(window, cx);
                 s.offer_recovery(window, cx);
                 if s.settings.values.updates && !cfg!(any(test, feature = "layout-test")) {

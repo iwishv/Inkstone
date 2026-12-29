@@ -1,6 +1,7 @@
 use crate::*;
 pub(crate) mod code;
 pub(crate) mod context;
+mod guide;
 pub(crate) mod icons;
 pub(crate) mod ink;
 mod layout;

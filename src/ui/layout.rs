@@ -318,6 +318,7 @@ impl Render for Editor {
                     d.child(self.nav_view(window, cx))
                 })
                 .children(self.picture_preview(window, cx))
+                .children(self.guide_panel(cx))
                 .into_any_element();
         }
         let mut header = (!focused || reveal == Some(Top)).then(|| {
@@ -672,12 +673,30 @@ impl Render for Editor {
                         .items_center()
                         .gap_2()
                         .child(self.model_badge(window, cx))
+                        .when(
+                            matches!(
+                                self.updates,
+                                app::updates::Update::Available(_)
+                                    | app::updates::Update::Ready(..)
+                            ),
+                            |bar| {
+                                bar.child(button("有可用更新").py_0().text_xs().on_click(
+                                    cx.listener(|s, _, w, cx| {
+                                        s.show_command_page(
+                                            settings::command_pages().count() - 1,
+                                            w,
+                                            cx,
+                                        )
+                                    }),
+                                ))
+                            },
+                        )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .child(self.message.clone()),
+                                .child(crate::locale::display(&self.message).to_owned()),
                         )
                         .when(!focused && self.path.is_some(), |d| {
                             d.child(

@@ -114,6 +114,7 @@ pub(super) struct Values {
     pub toolbar: bool,
     title_actions: Vec<(title::TitleAction, bool)>,
     pub updates: bool,
+    pub auto_download: bool,
     pub shortcuts: std::collections::BTreeMap<String, String>,
 }
 fn read_enabled<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[bool; 2], D::Error> {
@@ -157,6 +158,7 @@ impl Default for Values {
             toolbar: true,
             title_actions: title::defaults(),
             updates: true,
+            auto_download: false,
             shortcuts: Default::default(),
         }
     }
@@ -346,6 +348,8 @@ impl Values {
     }
 }
 pub(super) struct Settings {
+    diagnostics: Option<String>,
+    pub(crate) guide: Option<usize>,
     background: background::Background,
     running: bool,
     page_text: [Entity<InputState>; 2],
@@ -451,6 +455,8 @@ impl Settings {
         cx.subscribe(&query, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
         let s = Self {
+            diagnostics: None,
+            guide: None,
             background: Default::default(),
             extras: Default::default(),
             running: false,
