@@ -57,9 +57,42 @@ impl Editor {
             split,
         })
     }
+    #[cfg(feature = "layout-test")]
     pub(super) fn resume_layout(
         &mut self,
         s: Layout,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        let files = Self::load_notes(&s, self.open_paths())?;
+        self.apply_layout(s, files, w, cx)
+    }
+    fn open_paths(&self) -> std::collections::BTreeSet<PathBuf> {
+        self.path
+            .iter()
+            .chain(self.tabs.parked.iter().filter_map(|t| t.path.as_ref()))
+            .cloned()
+            .collect()
+    }
+    fn load_notes(
+        s: &Layout,
+        open: std::collections::BTreeSet<PathBuf>,
+    ) -> Result<std::collections::BTreeMap<PathBuf, String>, &'static str> {
+        let mut files = std::collections::BTreeMap::new();
+        for Location(p, ..) in &s.tabs {
+            if !p.is_absolute() || !workspace::note(p) || !p.is_file() {
+                return Err(INVALID);
+            }
+            if !open.contains(p) {
+                files.insert(p.clone(), fs::read_to_string(p).map_err(|_| INVALID)?);
+            }
+        }
+        Ok(files)
+    }
+    fn apply_layout(
+        &mut self,
+        s: Layout,
+        mut files: std::collections::BTreeMap<PathBuf, String>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
@@ -84,7 +117,7 @@ impl Editor {
         // from disk: its editor identity and undo stack must survive.
         let mut fresh = std::collections::BTreeMap::new();
         for Location(p, ..) in &s.tabs {
-            if !p.is_absolute() || !workspace::note(p) || !p.is_file() || fresh.contains_key(p) {
+            if !p.is_absolute() || !workspace::note(p) || fresh.contains_key(p) {
                 return Err(INVALID);
             }
             let open = self.path.as_ref() == Some(p)
@@ -94,7 +127,13 @@ impl Editor {
                 if open {
                     None
                 } else {
-                    Some(Tab::read(p.clone()).map_err(|_| INVALID)?)
+                    let text = files.remove(p).ok_or(INVALID)?;
+                    Some(Tab {
+                        path: Some(p.clone()),
+                        saved: text.clone(),
+                        text,
+                        ..Default::default()
+                    })
                 },
             );
         }
@@ -103,12 +142,16 @@ impl Editor {
             return Err(BUSY);
         }
         let mut extra = take(&mut self.tabs.parked);
+        let mut extra_pins = self.tabs.pinned.min(extra.len());
         for Location(p, cursor, scroll, _, reading) in s.tabs {
             let mut tab = fresh.remove(&p).flatten().unwrap_or_else(|| {
                 let i = extra
                     .iter()
                     .position(|t| t.path.as_ref() == Some(&p))
                     .unwrap();
+                if i < extra_pins {
+                    extra_pins -= 1;
+                }
                 extra.remove(i)
             });
             tab.cursor = cursor;
@@ -116,14 +159,18 @@ impl Editor {
             tab.reading = reading;
             self.tabs.parked.push(tab);
         }
+        self.tabs
+            .parked
+            .splice(count..count, extra.drain(..extra_pins));
         self.tabs.parked.extend(extra);
-        self.tabs.pinned = count;
+        self.tabs.pinned = count + extra_pins;
+        let shift = |i: usize| if i >= count { i + extra_pins } else { i };
         self.tabs.recent_view = false;
         self.split = None;
-        self.activate(index, w, cx);
+        self.activate(shift(index), w, cx);
         self.panels.resume_sizes(s.sizes);
         if let Some((i, below, caret, y)) = split {
-            self.open_split(Some(i), usize::from(below), w, cx);
+            self.open_split(Some(shift(i)), usize::from(below), w, cx);
             if let Some(p) = &self.split {
                 p.pane
                     .update(cx, |pane, cx| pane.resume_position(caret, y, w, cx));
@@ -144,9 +191,28 @@ impl Editor {
         let result = (|| {
             let path = self.checkpoint_path().ok_or(INVALID)?;
             if restore {
-                let data = fs::read(&path).map_err(|_| INVALID)?;
-                self.resume_layout(serde_json::from_slice(&data).map_err(|_| INVALID)?, w, cx)?;
-                Ok("已恢复工作区布局")
+                if !self.checkpoint_ready(cx) {
+                    return Err(BUSY);
+                }
+                let open = self.open_paths();
+                let task = cx.background_executor().spawn(async move {
+                    let data = fs::read(path).map_err(|_| INVALID)?;
+                    let layout: Layout = serde_json::from_slice(&data).map_err(|_| INVALID)?;
+                    let files = Self::load_notes(&layout, open)?;
+                    Ok((layout, files))
+                });
+                cx.spawn_in(w, async move |editor, cx| {
+                    let loaded: Result<_, &'static str> = task.await;
+                    let _ = editor.update_in(cx, |s, w, cx| {
+                        let status =
+                            loaded.and_then(|(layout, files)| s.apply_layout(layout, files, w, cx));
+                        s.tabs.checkpoint_notice =
+                            tr(status.err().unwrap_or("已恢复工作区布局")).into();
+                        cx.notify();
+                    });
+                })
+                .detach();
+                Ok("正在恢复工作区…")
             } else {
                 let layout = self.capture_layout(cx)?;
                 let json = serde_json::to_string(&layout).map_err(|_| INVALID)?;
