@@ -95,16 +95,17 @@ fn directory(root: &Path, dir: &str, out: &mut String) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) static REF: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?i)(?:^|\s)@(?:\{([^{}\n]+)\}|([^\s{}@]+?\.(?:markdown|md|txt))\b)")
+        .unwrap()
+});
+
 pub(super) fn collect(
     root: Option<&Path>,
     question: &str,
     doc: &str,
     selection: Option<std::ops::Range<usize>>,
 ) -> Result<String, String> {
-    static REF: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?i)(?:^|\s)@(?:\{([^{}\n]+)\}|([^\s{}@]+?\.(?:markdown|md|txt))\b)")
-            .unwrap()
-    });
     let mut out = String::new();
     let mut folder_used = false;
     for (i, caps) in REF.captures_iter(question).enumerate() {

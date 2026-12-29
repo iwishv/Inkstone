@@ -28,7 +28,7 @@ fn fill(path: &Path, prompt: &str) -> Result<String, String> {
     let text =
         work::read_bounded(path, LIMIT).map_err(|_| "请选择 16 KiB 以内的 UTF-8 Markdown 文件")?;
     let text = text.trim();
-    if text.is_empty() || text.contains('@') || text.starts_with("/工具") {
+    if text.is_empty() || super::references::REF.is_match(text) || text.starts_with("/工具") {
         return Err("Skill 不能为空或包含 @ 引用、工具指令".into());
     }
     Ok(if let Some((head, tail)) = text.split_once("{{input}}") {
@@ -110,6 +110,8 @@ mod tests {
         std::os::unix::fs::symlink(&path, tmp.path().join("link.md")).unwrap();
         assert_eq!(list(tmp.path()).unwrap(), [path.clone()]);
         assert_eq!(fill(&path, "原文").unwrap(), "解释：原文");
+        std::fs::write(&path, "联系 a@example.org").unwrap();
+        assert!(fill(&path, "").is_ok());
         std::fs::write(&path, "@{secret.md}").unwrap();
         assert!(fill(&path, "").is_err());
     }
