@@ -34,7 +34,7 @@ impl Editor {
             let old = p.old.as_deref().unwrap_or("");
             let new = p.new.as_deref().unwrap_or("");
             let (left, right) = changed_ranges(old, new);
-            let mut row = line().child(div().text_xs().child(format!("第 {} 段", i + 1)));
+            let mut row = line().child(div().text_xs().child(format!("差异行 {}", i + 1)));
             for (label, keep) in [("接受", false), ("拒绝", true)] {
                 row = row.child(
                     pill(label, p.keep == keep)
@@ -376,6 +376,45 @@ impl Editor {
                 .child(log),
         );
         if busy {
+            if a.scope == Scope::Agent
+                && let Some(r) = &a.running
+            {
+                let paused = a.tasks.paused();
+                return panel
+                    .child(div().text_xs().child(format!(
+                        "任务中心 · #{} · {}",
+                        r.id,
+                        if paused {
+                            "已暂停处理，远端仍可能计费"
+                        } else if a.status.is_empty() {
+                            "执行中"
+                        } else {
+                            &a.status
+                        }
+                    )))
+                    .child(
+                        line()
+                            .child(
+                                button(if paused {
+                                    "继续任务"
+                                } else {
+                                    "暂停任务"
+                                })
+                                .on_click(cx.listener(
+                                    |s, _, _, cx| {
+                                        s.ai().tasks.toggle();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(button("取消任务").text_color(ink::danger()).on_click(
+                                cx.listener(|s, _, _, cx| {
+                                    s.ai().stop();
+                                    cx.notify();
+                                }),
+                            )),
+                    );
+            }
             return panel.child(button("停止生成").text_color(ink::danger()).on_click(
                 cx.listener(|s, _, _, cx| {
                     s.ai().stop();
@@ -444,7 +483,7 @@ impl Editor {
             return panel.child(
                 line()
                     .child(
-                        pill("应用所选段落", true).on_click(cx.listener(|s, _, w, cx| {
+                        pill("应用所选行", true).on_click(cx.listener(|s, _, w, cx| {
                             s.accept_ai(w, cx);
                             cx.notify();
                         })),

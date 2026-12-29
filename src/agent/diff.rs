@@ -19,19 +19,19 @@ pub(super) fn compose(pieces: &[Piece]) -> String {
             }
         })
         .collect::<Vec<_>>()
-        .join("\n\n")
+        .join("\n")
 }
-// Anchor on unchanged paragraphs; edits between anchors are paired in order.
-// None is an absent paragraph, unlike Some("") which preserves blank lines.
+// Anchor on unchanged lines; edits between anchors are paired in order.
+// None is an absent line, unlike Some("") which preserves blank lines.
 pub(super) fn align(old: &str, new: &str) -> Vec<Piece> {
     let a = old.replace("\r\n", "\n");
     let b = new.replace("\r\n", "\n");
     let left: Vec<_> = if a.is_empty() {
         vec![]
     } else {
-        a.split("\n\n").collect()
+        a.split('\n').collect()
     };
-    let right: Vec<_> = b.split("\n\n").collect();
+    let right: Vec<_> = b.split('\n').collect();
     let (n, m) = (left.len(), right.len());
     let mut anchors = vec![];
     if (n + 1).saturating_mul(m + 1) <= 500_000 {
@@ -39,7 +39,7 @@ pub(super) fn align(old: &str, new: &str) -> Vec<Piece> {
         for i in (0..n).rev() {
             for j in (0..m).rev() {
                 let k = i * (m + 1) + j;
-                lengths[k] = if left[i] == right[j] {
+                lengths[k] = if !left[i].trim().is_empty() && left[i] == right[j] {
                     1 + lengths[k + m + 2]
                 } else {
                     lengths[k + 1].max(lengths[k + m + 1])
@@ -49,7 +49,7 @@ pub(super) fn align(old: &str, new: &str) -> Vec<Piece> {
         let (mut i, mut j) = (0, 0);
         while i < n && j < m {
             let k = i * (m + 1) + j;
-            if left[i] == right[j] {
+            if !left[i].trim().is_empty() && left[i] == right[j] {
                 anchors.push((i, j));
                 i += 1;
                 j += 1;
@@ -63,7 +63,9 @@ pub(super) fn align(old: &str, new: &str) -> Vec<Piece> {
         // Avoid quadratic memory for very long notes.
         let mut positions = std::collections::HashMap::<&str, Vec<usize>>::new();
         for (i, &p) in right.iter().enumerate() {
-            positions.entry(p).or_default().push(i);
+            if !p.trim().is_empty() {
+                positions.entry(p).or_default().push(i);
+            }
         }
         let mut from = 0;
         for (i, p) in left.iter().enumerate() {
@@ -101,9 +103,17 @@ pub(super) fn align(old: &str, new: &str) -> Vec<Piece> {
 mod tests {
     use super::{align, compose};
     #[test]
+    fn keep_one_line_in_same_paragraph() {
+        let mut changes = align("甲\r\n乙🌱\r\n丙", "一\n二\n丙");
+        changes[0].keep = true;
+        assert_eq!(compose(&changes), "甲\n二\n丙");
+    }
+    #[test]
     fn reject_first_new_paragraph() {
         let mut p = align("", "首段\n\n末段");
         p[0].keep = true;
+        assert_eq!(compose(&p), "\n末段");
+        p[1].keep = true;
         assert_eq!(compose(&p), "末段");
     }
     #[test]
@@ -113,6 +123,7 @@ mod tests {
         let mut p = align(old, new);
         assert_eq!(compose(&p), new);
         p[0].keep = true;
+        p[1].keep = true;
         assert_eq!(compose(&p), "甲\n\n乙\n\n新末");
         for item in &mut p {
             item.keep = true;

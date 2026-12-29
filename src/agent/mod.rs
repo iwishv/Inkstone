@@ -3,6 +3,8 @@ mod config;
 mod references;
 mod request;
 mod review;
+mod skills;
+mod tasks;
 mod vision;
 mod workflow;
 use config::{CHATGPT, Config, OPENAI_API, Profile, SERVICES};
@@ -66,6 +68,7 @@ enum ChatMenu {
 pub(super) struct Agent {
     return_to: Option<(bool, Scope, bool, Entity<InputState>)>,
     pinned: Option<Target>,
+    dialogue: Vec<(String, String)>,
     knowledge: knowledge::Cache,
     evidence: Vec<(String, String)>,
     expanded: Option<usize>,
@@ -94,6 +97,8 @@ pub(super) struct Agent {
     edit: bool,
     history: Vec<(String, String)>,
     status: String,
+    tasks: tasks::Center,
+    skills: Option<Vec<PathBuf>>,
     running: Option<Running>,
     change: Option<Change>,
     serial: u64,
@@ -226,6 +231,7 @@ impl Agent {
             open: false,
             return_to: None,
             pinned: None,
+            dialogue: vec![],
             knowledge: Default::default(),
             evidence: vec![],
             expanded: None,
@@ -253,6 +259,8 @@ impl Agent {
             edit: false,
             history: vec![],
             status: String::new(),
+            tasks: Default::default(),
+            skills: None,
             running: None,
             change: None,
             serial: 0,
@@ -265,6 +273,7 @@ impl Agent {
         }
     }
     fn end_inline(&mut self) {
+        self.dialogue.clear();
         self.work.pieces.clear();
         self.work.part = 0;
         self.pinned = None;
@@ -283,6 +292,7 @@ impl Agent {
         self.fetching = false;
         self.serial += 1;
         if let Some(r) = self.running.take() {
+            self.tasks.finish(r.id, "已取消");
             let _ = r.stop.try_send(());
             self.status = "已停止，未修改文档".into();
         }
@@ -419,6 +429,9 @@ impl Agent {
     }
     fn finish(&mut self, result: Result<(), String>) {
         let Some(r) = self.running.take() else { return };
+        if result.is_err() || r.reply.trim().is_empty() {
+            self.tasks.finish(r.id, "请求失败");
+        }
         if let Err(e) = result {
             self.status = e;
             return;
@@ -431,6 +444,14 @@ impl Agent {
             match sources.plan(&r.reply) {
                 Ok((summary, plan)) => {
                     self.review_plan(plan);
+                    self.tasks.finish(
+                        r.id,
+                        if self.plan.is_some() {
+                            "已生成方案"
+                        } else {
+                            "无文件变更"
+                        },
+                    );
                     self.history.push((r.question, summary));
                     self.status = if self.plan.is_some() {
                         "待确认 · 尚未写入"
@@ -440,6 +461,7 @@ impl Agent {
                     .into();
                 }
                 Err(e) => {
+                    self.tasks.finish(r.id, "方案无效");
                     self.history.push((r.question, e.clone()));
                     self.status = e;
                 }
@@ -458,6 +480,12 @@ impl Agent {
                     reply: r.reply,
                 });
             }
+        } else if self.work.inline {
+            self.dialogue.push((r.question, r.reply));
+            if self.dialogue.len() > 6 {
+                self.dialogue.remove(0);
+            }
+            self.status.clear();
         } else {
             self.history.push((r.question, r.reply));
             if let Err(e) = self.work.record(&self.history, &self.config) {
@@ -580,7 +608,7 @@ impl Editor {
                     .multi_line(true)
                     .rows(2)
                     .soft_wrap(true)
-                    .placeholder("输入修改要求，回车生成…")
+                    .placeholder("输入问题或修改要求…")
             });
             a.return_to = Some((
                 a.open,

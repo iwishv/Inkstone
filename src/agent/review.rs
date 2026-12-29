@@ -8,7 +8,15 @@ pub(super) fn marked_line(text: &str, range: Range<usize>, added: bool) -> Style
     };
     let marks = (!range.is_empty())
         .then_some((prefix.len() + range.start..prefix.len() + range.end, style));
-    StyledText::new(format!("{prefix}{text}")).with_highlights(marks)
+    StyledText::new(format!(
+        "{prefix}{}",
+        if text.is_empty() {
+            "（空行）"
+        } else {
+            text
+        }
+    ))
+    .with_highlights(marks)
 }
 
 impl Editor {
@@ -54,7 +62,11 @@ impl Editor {
         if a.running.is_some() {
             return Some(
                 panel
-                    .child("改写中 · Esc 取消")
+                    .child(if a.edit {
+                        "改写中 · Esc 取消"
+                    } else {
+                        "回答中 · Esc 取消"
+                    })
                     .child(
                         div()
                             .id("inline-stream")
@@ -123,11 +135,11 @@ impl Editor {
                             a.work.pieces.iter().filter(|p| p.changed()).count()
                         ))
                         .child(
-                            button("保留原段")
+                            button("保留原行")
                                 .on_click(cx.listener(|s, _, w, cx| s.decide(false, w, cx))),
                         )
                         .child(
-                            button("采用此段")
+                            button("采用此行")
                                 .bg(ink::active())
                                 .on_click(cx.listener(|s, _, w, cx| s.decide(true, w, cx))),
                         ),
@@ -149,7 +161,7 @@ impl Editor {
                                 cx.notify();
                             }))),
                     )
-                    .child("回车采用此段 · Esc 取消")
+                    .child("回车采用此行 · Esc 取消")
                     .child(Self::prompt_box(a, px(55.), cx))
                     .child(button("继续调整").on_click(cx.listener(|s, _, w, cx| {
                         if s.ai().prompt.read(cx).value().trim().is_empty() {
@@ -161,7 +173,50 @@ impl Editor {
             }
         } else {
             panel = panel
-                .child(if a.pinned.as_ref().is_some_and(|p| p.range.is_empty()) {
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            button(if a.edit {
+                                "切换为提问"
+                            } else {
+                                "切换为改写"
+                            })
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                let a = s.ai();
+                                a.edit = !a.edit;
+                                a.prompt.update(cx, |v, cx| v.focus(w, cx));
+                                cx.notify();
+                            })),
+                        )
+                        .when(!a.dialogue.is_empty(), |d| {
+                            d.child(button("清空问答").on_click(cx.listener(|s, _, _, cx| {
+                                s.ai().dialogue.clear();
+                                cx.notify();
+                            })))
+                        }),
+                )
+                .when(!a.dialogue.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .id("local-conversation")
+                            .max_h(px(100.))
+                            .overflow_y_scroll()
+                            .children(a.dialogue.iter().rev().map(|(q, r)| {
+                                div()
+                                    .pb_2()
+                                    .child(div().text_color(ink::muted()).child(q.clone()))
+                                    .child(div().child(r.clone()))
+                            })),
+                    )
+                })
+                .child(if !a.dialogue.is_empty() {
+                    "附选区与最近 6 轮行内问答 · 关闭即清除"
+                } else if !a.edit {
+                    "行内提问 · 仅附当前选区，不修改原文"
+                } else if a.pinned.as_ref().is_some_and(|p| p.range.is_empty()) {
                     "在光标处生成 · 仅发送要求"
                 } else {
                     "改写选区 · 仅发送以下原文和要求"
@@ -171,7 +226,7 @@ impl Editor {
                     d.child(
                         div()
                             .id("inline-original")
-                            .max_h(px(76.))
+                            .max_h(px(if a.dialogue.is_empty() { 76. } else { 26. }))
                             .overflow_y_scroll()
                             .text_color(ink::muted())
                             .child(original.to_string()),
@@ -187,9 +242,13 @@ impl Editor {
                             cx.notify();
                         })))
                         .child(
-                            button("生成建议")
-                                .bg(ink::active())
-                                .on_click(cx.listener(|s, _, w, cx| s.submit_prompt(w, cx))),
+                            button(if a.edit {
+                                "生成建议"
+                            } else {
+                                "发送问题"
+                            })
+                            .bg(ink::active())
+                            .on_click(cx.listener(|s, _, w, cx| s.submit_prompt(w, cx))),
                         ),
                 );
         }

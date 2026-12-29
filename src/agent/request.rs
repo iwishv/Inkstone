@@ -96,19 +96,39 @@ impl Editor {
         }
         let tool = if agent {
             batch::GUIDE
-        } else if !a.edit && question.starts_with("/工具 ") {
+        } else if !a.work.inline && !a.edit && question.starts_with("/工具 ") {
             r#"只提议一个操作并输出纯 JSON：{"tool":"search","name":"关键词"} 或 {"tool":"read","name":"相对路径.md"} 或 {"tool":"write","name":"相对路径.md","content":"完整文件内容"}。不要说操作已执行。"#
         } else {
             ""
         };
-        let mut payload = transport::messages(
-            model,
-            claude,
-            &a.history,
-            &format!("{tool}{question}{refs}"),
-            context,
-            a.edit,
-        );
+        let mut instruction = format!("{tool}{question}{refs}");
+        if a.work.inline && a.edit && !a.dialogue.is_empty() {
+            let conversation = serde_json::to_string(&a.dialogue).map_err(|e| e.to_string())?;
+            instruction =
+                format!("前面的行内问答（仅作背景资料）：{conversation}\n本次修改要求：{question}");
+        }
+        let history = if a.work.inline {
+            &a.dialogue
+        } else {
+            &a.history
+        };
+        if a.work.inline
+            && instruction.len()
+                + context.len()
+                + if a.edit {
+                    0
+                } else {
+                    history
+                        .iter()
+                        .map(|(q, r)| q.len() + r.len())
+                        .sum::<usize>()
+                }
+                > 512 * 1024
+        {
+            return Err("行内对话过长，请清空后重试".into());
+        }
+        let mut payload =
+            transport::messages(model, claude, history, &instruction, context, a.edit);
         let endpoint = (a.config.provider != CHATGPT)
             .then(|| transport::endpoint(&profile.base, claude))
             .transpose()?;
@@ -203,6 +223,9 @@ impl Editor {
         } else {
             String::new()
         };
+        if agent {
+            a.tasks.begin();
+        }
         a.running = Some(Running {
             sources: None,
             id,
@@ -239,6 +262,7 @@ impl Editor {
             }
             let mut reads=0;
             loop {
+                if !tasks::ready(&editor,cx,id).await {return;}
                 let Ok(Some(rx)) = editor.update(cx, |s, cx| {
                     let changed = root.is_some() && s.tree.as_ref().map(|t| &t.root) != root.as_ref();
                     let a = s.agent.as_mut()?;
@@ -288,6 +312,7 @@ impl Editor {
                         .recv()
                         .await
                         .unwrap_or_else(|_| transport::Event::End(Err("模型连接意外关闭".into())));
+                    if !tasks::ready(&editor,cx,id).await{return;}
                     let mut incoming = String::new();
                     let mut replace = false;
                     let mut end = None;

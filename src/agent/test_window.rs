@@ -8,7 +8,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", socket.local_addr().unwrap());
     let mock = std::thread::spawn(move || {
-        for i in 0..13 {
+        for i in 0..15 {
             let (mut conn, _) = socket.accept().unwrap();
             let mut data = vec![0; 8192];
             let mut read = 0;
@@ -22,6 +22,14 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     if i >= 11 {
                         assert!(!v.to_string().contains("目录测试正文"));
                         assert!(!v.to_string().contains("保留专有名词"));
+                        if i >= 13 {
+                            let request = v.to_string();
+                            assert!(request.contains("行内选区"));
+                            assert!(!request.contains("不应外发"));
+                            assert!(!request.contains("测试附件正文"));
+                            assert_eq!(request.contains("上轮解释"), i == 14);
+                            break;
+                        }
                         if i == 11 {
                             assert!(v.to_string().contains("生成开场"));
                             assert!(!v.to_string().contains("测试附件正文"));
@@ -74,7 +82,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
             )
             .unwrap();
             if i >= 11 {
-                let event = serde_json::json!({"choices":[{"delta":{"content":if i==11 {"开场🌱é"} else {"甲\n乙↵第二段\n丙"}}}]});
+                let event = serde_json::json!({"choices":[{"delta":{"content":if i==13 {"上轮解释"}else if i==14{"追问解释"}else if i==11 {"开场🌱é"} else {"甲\n乙↵第二段\n丙"}}}]});
                 write!(conn, "data: {event}\n\ndata: [DONE]\n\n").unwrap();
                 continue;
             }
@@ -398,6 +406,19 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     a.prompt
                         .update(cx, |v, cx| v.set_value("修改测试正文并新建笔记", w, cx));
                     s.submit_prompt(w, cx);
+                    s.ai().tasks.toggle();
+                })
+            })
+            .unwrap();
+            cx.background_executor()
+                .timer(Duration::from_millis(400))
+                .await;
+            cx.update(|_, cx| {
+                editor.update(cx, |s, cx| {
+                    let a = s.ai();
+                    assert!(a.tasks.paused() && a.running.is_some() && a.plan.is_none());
+                    a.tasks.toggle();
+                    cx.notify();
                 })
             })
             .unwrap();
@@ -435,6 +456,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     assert_eq!(parts[0].old.as_deref(), Some("目录测试正文"));
                     assert_eq!(parts[0].new.as_deref(), Some("新版正文"));
                     parts[1].keep = true;
+                    parts[2].keep = true;
                     s.apply_batch(false, w, cx);
                     assert!(!result.exists());
                     s.ai().selected.insert("nested/fixture.md".into());
@@ -568,6 +590,60 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                     s.accept_hint(false, w, cx);
                     assert_eq!(s.snapshot(cx), "续写：乙\n\n第二段");
                 });
+            })
+            .unwrap();
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    s.prediction.model = None;
+                    s.ai().new_chat(w, cx);
+                    s.ai().history.push(("不应外发".into(), "侧栏历史".into()));
+                    s.restore_doc("行内选区\n\n不应外发".into(), 0, w, cx);
+                    s.toggle_ai(true, true, w, cx);
+                    s.ai().edit = false;
+                })
+            })
+            .unwrap();
+            for (i, prompt) in ["解释一下", "再举例"].into_iter().enumerate() {
+                cx.update(|w, cx| {
+                    editor.update(cx, |s, cx| {
+                        s.ai().prompt.update(cx, |v, cx| v.set_value(prompt, w, cx));
+                        s.submit_prompt(w, cx);
+                    })
+                })
+                .unwrap();
+                for _ in 0..100 {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+                    if cx
+                        .update(|_, cx| editor.read(cx).agent.as_ref().unwrap().running.is_none())
+                        .unwrap()
+                    {
+                        break;
+                    }
+                }
+                cx.update(|_, cx| {
+                    editor.update(cx, |s, cx| {
+                        assert_eq!(s.ai().dialogue.len(), i + 1);
+                        assert_eq!(s.ai().history.len(), 1);
+                        assert_eq!(s.snapshot(cx), "行内选区\n\n不应外发");
+                    })
+                })
+                .unwrap();
+            }
+            cx.update(|w, cx| {
+                editor.update(cx, |s, cx| {
+                    s.toggle_ai(false, false, w, cx);
+                    assert!(s.ai().dialogue.is_empty());
+                    assert!(
+                        s.ai()
+                            .tasks
+                            .history
+                            .iter()
+                            .any(|e| e.contains("已生成方案"))
+                    );
+                    eprintln!("Inline follow-up isolation, pause and resume passed");
+                })
             })
             .unwrap();
             mock.join().unwrap();

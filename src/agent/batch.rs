@@ -340,7 +340,7 @@ impl Batch {
                     .as_ref()
                     .is_some_and(|s| s.contains("\r\n") && s.replace("\r\n", "").contains('\n'))
                 {
-                    return Err(format!("{} 使用混合换行符，不能安全合并部分段落", f.name));
+                    return Err(format!("{} 使用混合换行符，不能安全合并部分行", f.name));
                 }
                 file.new = diff::compose(pieces);
                 if f.old.as_ref().unwrap_or(&f.new).contains("\r\n") {
