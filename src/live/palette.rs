@@ -1,4 +1,14 @@
 pub(crate) fn snippet(template: &str, selected: &str) -> (String, usize) {
+    if matches!(template, "◇^{◇}" | "◇_{◇}") {
+        let mut value = if selected.is_empty() {
+            String::new()
+        } else {
+            format!("{{{selected}}}")
+        };
+        value.push_str(if template.contains('^') { "^{}" } else { "_{}" });
+        let at = value.len() - 1;
+        return (value, at);
+    }
     let mut out = String::new();
     let mut caret = None;
     let mut parts = template.split('◇');
@@ -22,6 +32,8 @@ pub(crate) fn snippet(template: &str, selected: &str) -> (String, usize) {
 
 #[test]
 fn formula_templates_preserve_selection() {
+    assert_eq!(snippet("◇^{◇}", "a+b"), ("{a+b}^{}".into(), 7));
+    assert_eq!(snippet("◇_{◇}", ""), ("_{}".into(), 2));
     assert_eq!(snippet(r"\frac{◇}{◇}", "α"), (r"\frac{α}{}".into(), 10));
     assert_eq!(snippet(r"\sqrt{◇}", ""), (r"\sqrt{}".into(), 6));
     assert_eq!(snippet(r"\pi ", "x"), (r"\pi x".into(), 5));
