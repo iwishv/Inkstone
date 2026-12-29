@@ -133,6 +133,7 @@ pub(crate) fn menus(cx: &mut App) {
                 MenuItem::action(crate::locale::tr("导出 LaTeX…"), ExportTex),
                 MenuItem::action(crate::locale::tr("版本历史"), Versions),
                 MenuItem::action(crate::locale::tr("图片管理"), PictureList),
+                MenuItem::action(crate::locale::tr("排版检查"), Proofread),
                 MenuItem::separator(),
                 MenuItem::action(crate::locale::tr("上一标签"), PrevTab),
                 MenuItem::action(crate::locale::tr("下一标签"), NextTab),

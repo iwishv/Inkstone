@@ -2,6 +2,7 @@ use super::*;
 mod commands;
 mod graph;
 mod index;
+mod proof;
 mod tags;
 mod templates;
 use index::{Index, catalog, links, score};
@@ -207,6 +208,7 @@ pub(super) enum Mode {
     Commands,
     Timeline,
     Images,
+    Proof,
     Graph,
     Tags,
     Templates,
@@ -332,7 +334,7 @@ impl Navigator {
         if self.mode == Some(Mode::Graph) {
             self.graph.filter(&mut ranked);
         }
-        let limit = if matches!(self.mode, Some(Mode::Images | Mode::Timeline)) {
+        let limit = if matches!(self.mode, Some(Mode::Images | Mode::Timeline | Mode::Proof)) {
             256
         } else {
             100
@@ -394,14 +396,53 @@ impl Editor {
         });
         self.nav.selected = 0;
         cx.notify();
-        if matches!(mode, Mode::Images | Mode::Timeline) {
+        if matches!(mode, Mode::Images | Mode::Timeline | Mode::Proof) {
             if self.raw || self.live.as_ref().is_some_and(|l| l.marked.is_some()) {
                 self.nav.status = "请先返回即时编辑并完成输入".into();
                 return;
             }
             self.nav.buffer = self.buffer_id.clone();
             self.nav.source = self.snapshot(cx);
-            if mode == Mode::Timeline {
+            if mode == Mode::Proof {
+                self.nav.status = crate::locale::tr("正在检查排版…").into();
+                let doc = self.nav.source.clone();
+                let job = cx
+                    .background_executor()
+                    .spawn(async move { proof::inspect(&doc) });
+                self.nav.task = Some(cx.spawn(async move |editor, cx| {
+                    let hits = job.await;
+                    let _ = editor.update(cx, |s, cx| {
+                        let n = &mut s.nav;
+                        if n.mode != Some(Mode::Proof) {
+                            return;
+                        }
+                        let mut line = 1;
+                        let mut from = 0;
+                        for hit in hits {
+                            let at = hit.offset;
+                            line += n.source[from..at].bytes().filter(|c| *c == b'\n').count();
+                            from = at;
+                            let start = n.source.ceil_char_boundary(at.saturating_sub(24));
+                            let end = n.source.floor_char_boundary((at + 60).min(n.source.len()));
+                            let snippet = n.source[start..end].replace(['\r', '\n'], " ");
+                            n.items.push(Choice {
+                                caption: format!("{} · {}", crate::locale::tr(hit.kind), snippet),
+                                detail: format!("L{line}"),
+                                path: None,
+                                insert: Some(at.to_string()),
+                            });
+                        }
+                        n.status = crate::locale::tr(if n.items.is_empty() {
+                            "未发现排版问题"
+                        } else {
+                            "仅提示 · 选择后跳转至所在段落 · 最多 256 项"
+                        })
+                        .into();
+                        n.filter(cx);
+                        cx.notify();
+                    });
+                }));
+            } else if mode == Mode::Timeline {
                 for forward in [false, true] {
                     for (i, label) in self.history.entries(forward).into_iter().enumerate() {
                         let caption = format!(
@@ -672,7 +713,7 @@ impl Editor {
             self.close_nav(w, cx);
             return;
         }
-        if matches!(mode, Mode::Timeline | Mode::Images) {
+        if matches!(mode, Mode::Timeline | Mode::Images | Mode::Proof) {
             let id = self.nav.shown[index];
             if !self.current_snapshot(cx) {
                 self.close_nav(w, cx);
@@ -688,7 +729,15 @@ impl Editor {
                 self.close_nav(w, cx);
                 self.travel_edits(forward, count, w, cx);
             } else {
-                let pos = self.nav.pictures[id].offset;
+                let pos = if mode == Mode::Proof {
+                    let Some(offset) = item.insert.as_deref().and_then(|s| s.parse::<usize>().ok())
+                    else {
+                        return;
+                    };
+                    offset
+                } else {
+                    self.nav.pictures[id].offset
+                };
                 self.close_nav(w, cx);
                 self.finish(cx);
                 self.tools.jump = Some(
@@ -859,6 +908,7 @@ impl Editor {
             Mode::Templates => "从模板新建",
             Mode::Language => "代码块语言",
             Mode::Commands => "命令面板",
+            Mode::Proof => crate::locale::tr("排版检查"),
             Mode::Images => "图片管理",
             Mode::Timeline => "撤销与重做",
             Mode::Open => "快速打开",

@@ -480,6 +480,9 @@ impl Render for Editor {
             .on_action(cx.listener(|s, _: &EditTimeline, w, cx| {
                 s.navigate(navigator::Mode::Timeline, None, w, cx)
             }))
+            .on_action(cx.listener(|s, _: &Proofread, w, cx| {
+                s.navigate(navigator::Mode::Proof, None, w, cx)
+            }))
             .on_action(cx.listener(|s, _: &PictureList, w, cx| {
                 s.navigate(navigator::Mode::Images, None, w, cx)
             }))

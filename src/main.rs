@@ -84,6 +84,7 @@ actions!(
         Versions,
         EditTimeline,
         PictureList,
+        Proofread,
         Replace,
         FindNext,
         FindPrev,

@@ -11,6 +11,12 @@ const COMMANDS: &[Command] = &[
     ("撤销与重做", "undo redo timeline", "", || {
         Box::new(EditTimeline)
     }),
+    (
+        "排版检查",
+        "proofread typography punctuation spacing",
+        "",
+        || Box::new(Proofread),
+    ),
     ("图片管理", "images compress broken", "", || {
         Box::new(PictureList)
     }),
