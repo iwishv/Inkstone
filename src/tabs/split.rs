@@ -171,6 +171,34 @@ pub(crate) struct Source {
     detached: bool,
     stale: bool,
 }
+impl Source {
+    pub(super) fn checkpoint(&self, cx: &App) -> Option<(PathBuf, Option<usize>, f32)> {
+        let e = self.input.read(cx);
+        if self.stale
+            || e.live.as_ref().is_some_and(|l| l.marked.is_some())
+            || e.snapshot_if_changed(cx, &self.base).is_some()
+        {
+            return None;
+        }
+        Some((e.path.clone()?, e.caret(cx), e.sheet.offset().y.into()))
+    }
+    pub(super) fn resume_position(
+        &self,
+        pos: Option<usize>,
+        scroll: f32,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input.update(cx, |e, cx| {
+            if let Some(pos) = pos {
+                e.restore_caret(pos, w, cx);
+            }
+            e.follow = false;
+            e.sheet.set_offset(point(px(0.), px(scroll.min(0.))));
+            cx.notify();
+        });
+    }
+}
 impl Editor {
     // Missing tab, unchanged tab, or an updated snapshot.
     fn buffer_change(&self, id: &Buffer, base: &str, cx: &App) -> Option<Option<String>> {
@@ -491,7 +519,9 @@ impl Render for Source {
                     div()
                         .text_xs()
                         .text_color(ink::danger())
-                        .child("原标签已关闭或有冲突，停止同步。请复制内容后重开。"),
+                        .child(crate::locale::tr(
+                            "原标签已关闭或有冲突，停止同步。请复制内容后重开。",
+                        )),
                 )
             })
             .child(div().flex_1().min_h_0().child(self.input.clone()))

@@ -1,5 +1,6 @@
 use super::*;
 mod actions;
+mod checkpoint;
 pub(super) mod split;
 mod strip;
 mod transfer;
@@ -70,6 +71,7 @@ pub(super) struct Tabs {
     last: String,
     strip: ScrollHandle,
     welcome: bool,
+    pub(crate) checkpoint_notice: String,
 }
 // One cancellable job per active document. Dropping the tab state also
 // drops its job, so a late result cannot replace the next tab's counters.
@@ -789,8 +791,24 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         12 => {
                             assert_eq!(s.path.as_ref(), Some(&a));
                             assert_eq!(s.tabs.parked.len(), 1);
+                            s.open_split(Some(1),1,w,cx);
+                            let layout=serde_json::to_string(&s.capture_layout(cx).unwrap()).unwrap();
+                            assert!(!layout.contains("甲\\n"));
+                            s.split=None;
+                            s.switch(1,w,cx);
+                            s.resume_layout(serde_json::from_str(&layout).unwrap(),w,cx).unwrap();
+                            assert!(s.split.as_ref().unwrap().below);
+                            assert_eq!(s.caret(cx),Some(3));
+                            assert_eq!(s.tabs.pinned,1);
+                            s.split=None;
+                            let missing=layout.replace(&b.to_string_lossy().to_string(),"/missing-not-a-moyink-test.md");
+                            assert!(s.resume_layout(serde_json::from_str(&missing).unwrap(),w,cx).is_err());
+                            assert_eq!(s.path.as_ref(),Some(&a));
                             s.new_tab(w, cx);
                             s.replace_text_in_range(None, "草稿", w, cx);
+                            assert!(s.resume_layout(serde_json::from_str(&layout).unwrap(),w,cx).is_err());
+                            assert_eq!(s.snapshot(cx),"草稿");
+                            eprintln!("Checkpoint: split, cursor, pin, missing file and dirty guard passed");
                             s.close_others(s.tabs.index, w, cx);
                             assert_eq!(s.snapshot(cx), "草稿");
                             assert_eq!(s.tabs.parked.len(), 1);

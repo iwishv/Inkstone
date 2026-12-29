@@ -7,7 +7,7 @@ const ASSISTANT: f32 = 294.;
 
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default)]
-struct Sizes {
+pub(crate) struct Sizes {
     directory: f32,
     assistant: f32,
     horizontal: f32,
@@ -63,6 +63,18 @@ impl Default for Panels {
     }
 }
 impl Panels {
+    pub(crate) fn snapshot_sizes(&self) -> Sizes {
+        self.sizes
+    }
+    pub(crate) fn resume_sizes(&mut self, s: Sizes) {
+        self.drag = None;
+        self.sizes = Sizes {
+            directory: s.directory.clamp(DIRECTORY, 4000.),
+            assistant: s.assistant.clamp(ASSISTANT, 4000.),
+            horizontal: s.horizontal.clamp(0.05, 0.95),
+            vertical: s.vertical.clamp(0.05, 0.95),
+        };
+    }
     fn load(file: Option<PathBuf>) -> Self {
         let sizes = file
             .as_ref()
