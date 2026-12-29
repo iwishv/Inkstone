@@ -158,6 +158,96 @@ impl Live {
     }
 }
 impl Editor {
+    fn formula_selection(&self) -> Option<Range<usize>> {
+        let l = self.live.as_ref()?;
+        if l.marked.is_some()
+            || self.span.is_some()
+            || self.multi.ranges.len() > 1
+            || self.raw
+            || self.pending
+        {
+            return None;
+        }
+        let sel = l.selection();
+        l.preview
+            .iter()
+            .any(|b| {
+                b.math_sources
+                    .iter()
+                    .zip(&b.maths)
+                    .any(|(r, (_, _, display))| {
+                        let edge = if *display { 2 } else { 1 };
+                        r.start + edge <= sel.start && sel.end + edge <= r.end
+                    })
+            })
+            .then_some(sel)
+    }
+    pub(crate) fn insert_symbol(&mut self, pattern: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let s = self;
+        let Some(sel) = s.formula_selection() else {
+            return;
+        };
+        let l = s.live.as_mut().unwrap();
+        let (value, pos) = super::palette::snippet(pattern, &l.text()[sel.clone()]);
+        l.insert(None, &value, false, None);
+        l.place(sel.start + pos, false);
+        w.focus(&s.focus);
+        s.changed(cx);
+    }
+    pub(super) fn symbol_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.formula_selection()?;
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .bg(ink::code());
+        for (i, (label, pattern)) in [
+            ("a/b", r"\frac{◇}{◇}"),
+            ("√", r"\sqrt{◇}"),
+            ("x²", "◇^{◇}"),
+            ("xᵢ", "◇_{◇}"),
+            ("∑", r"\sum_{◇}^{◇}"),
+            ("∫", r"\int_{◇}^{◇}"),
+            ("∞", r"\infty "),
+            ("π", r"\pi "),
+            ("α", r"\alpha "),
+            ("β", r"\beta "),
+            ("θ", r"\theta "),
+            ("×", r"\times "),
+            ("±", r"\pm "),
+            ("≤", r"\leq "),
+            ("≥", r"\geq "),
+            ("≠", r"\neq "),
+            ("≈", r"\approx "),
+            ("→", r"\to "),
+            ("∈", r"\in "),
+            ("∂", r"\partial "),
+            ("[⋯]", r"\begin{bmatrix}◇ & ◇ \\ & \end{bmatrix}"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            bar = bar.child(
+                div()
+                    .id(("math-symbol", i))
+                    .rounded_md()
+                    .px_2()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(ink::active()))
+                    .child(label)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |s, _, w, cx| {
+                            cx.stop_propagation();
+                            s.insert_symbol(pattern, w, cx);
+                        }),
+                    ),
+            );
+        }
+        Some(bar)
+    }
     pub(crate) fn proposing(&self) -> bool {
         !self.tools.open
             && self.span.is_none()

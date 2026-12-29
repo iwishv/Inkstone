@@ -430,7 +430,9 @@ impl Editor {
                 );
         }
         if let Some(l) = live {
-            row = row.children(self.completion_bar(cx));
+            row = row
+                .children(self.completion_bar(cx))
+                .children(self.symbol_bar(cx));
             if let Some(issue) = l.formula_warning() {
                 row = row.child(
                     div()

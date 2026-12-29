@@ -4,6 +4,7 @@ use super::*;
 pub(crate) mod insert_menu;
 mod math_input;
 mod math_paste;
+mod palette;
 mod tex_check;
 use document::inline::*;
 use std::rc::Rc;
