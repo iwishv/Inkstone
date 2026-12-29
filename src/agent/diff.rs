@@ -80,10 +80,24 @@ pub(super) fn align(old: &str, new: &str) -> Vec<Piece> {
     let mut pieces = vec![];
     let (mut x, mut y) = (0, 0);
     for (i, j) in anchors.into_iter().chain([(n, m)]) {
-        for k in 0..(i - x).max(j - y) {
+        // Keep shared trailing separators out of insert/delete pairs.
+        let tail = left[x..i]
+            .iter()
+            .rev()
+            .zip(right[y..j].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        for k in 0..(i - x - tail).max(j - y - tail) {
             pieces.push(Piece {
-                old: left[x..i].get(k).map(|s| s.to_string()),
-                new: right[y..j].get(k).map(|s| s.to_string()),
+                old: left[x..i - tail].get(k).map(|s| s.to_string()),
+                new: right[y..j - tail].get(k).map(|s| s.to_string()),
+                keep: false,
+            });
+        }
+        for line in &left[i - tail..i] {
+            pieces.push(Piece {
+                old: Some((*line).into()),
+                new: Some((*line).into()),
                 keep: false,
             });
         }
@@ -102,6 +116,12 @@ pub(super) fn align(old: &str, new: &str) -> Vec<Piece> {
 #[cfg(test)]
 mod tests {
     use super::{align, compose};
+    #[test]
+    fn reject_insertion_before_blank() {
+        let mut changes = align("甲\n\n乙", "甲\n新增\n\n乙");
+        changes[1].keep = true;
+        assert_eq!(compose(&changes), "甲\n\n乙");
+    }
     #[test]
     fn keep_one_line_in_same_paragraph() {
         let mut changes = align("甲\r\n乙🌱\r\n丙", "一\n二\n丙");
