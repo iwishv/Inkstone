@@ -34,17 +34,36 @@ pub(crate) fn inspect(doc: &str) -> Vec<Hit> {
                 previous = level;
             }
             Event::Text(text) if skip == 0 && text.as_ref() == &doc[range.clone()] => {
+                let mut word = None;
+                let mut previous_word = "";
                 let mut prev = ' ';
                 let mut chars = text.char_indices().peekable();
                 let mut recent = [' '; 8];
                 let mut end = 0;
                 while let Some((i, c)) = chars.next() {
                     let next = chars.peek().map_or(' ', |t| t.1);
+                    if c.is_ascii_alphabetic() {
+                        let start = *word.get_or_insert(i);
+                        if !next.is_ascii_alphabetic() {
+                            let current = &text[start..=i];
+                            if current.eq_ignore_ascii_case(previous_word) {
+                                hits.push(Hit {
+                                    kind: "重复文字",
+                                    offset: range.start + start,
+                                });
+                            }
+                            word = None;
+                            previous_word = current;
+                        }
+                    } else if !c.is_whitespace() {
+                        previous_word = "";
+                    }
                     let kind = if han(prev) && c.is_ascii_alphabetic()
                         || prev.is_ascii_alphabetic() && han(c)
                     {
                         Some("中英文间距")
                     } else if (han(prev) || han(next)) && ",;:!?".contains(c)
+                        || c == '.' && han(prev) && (han(next) || next.is_whitespace())
                         || prev == c && "，。；：".contains(c)
                     {
                         Some("中文标点")
@@ -89,6 +108,8 @@ pub(crate) fn inspect(doc: &str) -> Vec<Hit> {
 
 #[test]
 fn flags_prose_without_touching_code_math_or_links() {
+    assert_eq!(inspect("中文.").len(), 1);
+    assert_eq!(inspect("note note")[0].kind, "重复文字");
     let doc = "# 标题\n\n### 测试\n\n使用Rust，使用使用，标点,错。\n\n`这是code` $这是math$ [网站](https://url/a中)\n\n~~~\n代码code\n~~~";
     let hits = inspect(doc);
     assert_eq!(
