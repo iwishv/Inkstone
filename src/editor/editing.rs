@@ -619,7 +619,7 @@ impl Editor {
             }
             bar = bar.child(
                 button_base(name)
-                    .px(px(if compact { 4. } else { 9. }))
+                    .px(px(if compact { 3. } else { 6. }))
                     .bg(rgb(0x183c34))
                     .text_color(rgb(0xf2f9f6))
                     .hover(|d| d.bg(rgb(0x386256)))
@@ -629,16 +629,28 @@ impl Editor {
                     .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
             );
         }
-        for (i, name) in ["红", "蓝", "绿"].into_iter().enumerate() {
+        for (i, name) in ["红", "蓝", "绿", "紫"].into_iter().enumerate() {
             let mark = document::inline::COLORS[i];
             let tint = document::inline::DARK_COLORS[i];
+            let hint = if crate::locale::is_english() {
+                ["Red", "Blue", "Green", "Purple"][i].to_owned() + " · click again to clear"
+            } else {
+                format!("{name}色 · 再次点击取消")
+            };
             bar = bar.child(
-                button_base(name)
-                    .px_1()
-                    .bg(rgb(0x183c34))
-                    .text_color(rgb(tint))
-                    .hover(|d| d.bg(rgb(0x386256)))
-                    .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
+                button_base(if crate::locale::is_english() {
+                    ["R", "B", "G", "P"][i]
+                } else {
+                    name
+                })
+                .tooltip(move |w, cx| {
+                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                })
+                .px_1()
+                .bg(rgb(0x183c34))
+                .text_color(rgb(tint))
+                .hover(|d| d.bg(rgb(0x386256)))
+                .on_click(cx.listener(move |s, _, w, cx| s.format_selection(mark, w, cx))),
             );
         }
         if multiple {
@@ -791,6 +803,12 @@ fn formatted(text: &str, r: Range<usize>, mark: &str) -> (Range<usize>, String, 
 #[cfg(test)]
 mod tests {
     use super::{formatted, pattern};
+    #[test]
+    fn purple_selection_roundtrip() {
+        let (_, v, sel) = formatted("文🌱", 0..7, "#8750bc");
+        assert_eq!(v, "<span style=\"color:#8750bc\">文🌱</span>");
+        assert_eq!(formatted(&v, sel, "#8750bc").1, "文🌱");
+    }
     #[test]
     fn color_toggle_and_projection() {
         let (.., value, sel) = formatted("标题", 0..6, "#d64b48");

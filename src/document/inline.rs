@@ -1,7 +1,7 @@
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use std::ops::Range;
-pub const COLORS: [&str; 3] = ["#d64b48", "#2572cf", "#12846c"];
-pub const DARK_COLORS: [u32; 3] = [0xff918c, 0x87bdff, 0x5edabb];
+pub const COLORS: [&str; 4] = ["#d64b48", "#2572cf", "#12846c", "#8750bc"];
+pub const DARK_COLORS: [u32; 4] = [0xff918c, 0x87bdff, 0x5edabb, 0xd9b3ff];
 pub fn text_color(flags: u16, dark: bool) -> Option<u32> {
     let i = ((flags >> 8) as usize).checked_sub(1)?;
     if dark {
