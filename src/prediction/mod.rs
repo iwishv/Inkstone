@@ -1,6 +1,7 @@
 use crate::{Editor, agent::PredictionEvent};
 use gpui::{Context, Task};
 use std::time::{Duration, Instant};
+mod cache;
 mod context;
 mod preview;
 use preview::Preview;
@@ -8,6 +9,7 @@ pub(crate) use preview::piece;
 
 #[derive(Default)]
 pub(crate) struct Engine {
+    pub(crate) cache: cache::Cache,
     pub model: Option<(usize, String, String)>,
     pub paper: bool,
     pub extended: bool,
@@ -21,7 +23,7 @@ pub(crate) struct Engine {
 }
 
 fn delay(elapsed: Option<Duration>) -> Duration {
-    let debounce = Duration::from_millis(180);
+    let debounce = Duration::from_millis(120);
     let interval = Duration::from_millis(450);
     debounce.max(interval.saturating_sub(elapsed.unwrap_or(interval)))
 }
@@ -153,6 +155,26 @@ impl Editor {
         }
         let original = text.to_owned();
         let engine = &mut self.prediction;
+        if let Some(options) = engine.cache.lookup(
+            &self.buffer_id,
+            engine.model.as_ref().unwrap(),
+            block,
+            &original,
+            at,
+            engine.paper.then_some(&self.blocks[..]),
+            engine.extended,
+        ) {
+            engine.preview = Some(Preview {
+                block,
+                original,
+                at,
+                shown: options[0].clone(),
+                consumed: 0,
+            });
+            engine.options = options;
+            cx.notify();
+            return;
+        }
         engine.preview = Some(Preview {
             block,
             original,
@@ -183,7 +205,13 @@ impl Editor {
                 match request {
                     Ok((stop, rx)) => {
                         s.prediction.stop = Some(stop);
-                        Some(rx)
+                        Some((
+                            rx,
+                            context,
+                            s.buffer_id.clone(),
+                            s.prediction.model.clone()?,
+                            s.prediction.extended,
+                        ))
                     }
                     Err(e) => {
                         s.prediction.preview = None;
@@ -195,6 +223,7 @@ impl Editor {
             }) else {
                 return;
             };
+            let (rx, context, buffer, model, extended) = rx;
             let mut output = String::new();
             while let Ok(event) = rx.recv().await {
                 let result = match event {
@@ -248,6 +277,19 @@ impl Editor {
                         );
                     }
                     if done {
+                        if valid
+                            && !matches!(result, Some(Err(_)))
+                            && let Some(p) = &engine.preview
+                        {
+                            engine.cache.remember(
+                                &buffer,
+                                &model,
+                                p,
+                                &context,
+                                extended,
+                                &engine.options,
+                            );
+                        }
                         engine.stop = None;
                         if !valid
                             || engine
@@ -277,8 +319,8 @@ mod tests {
     use super::*;
     #[test]
     fn rate_limit_does_not_stack_with_debounce() {
-        assert_eq!(delay(None).as_millis(), 180);
+        assert_eq!(delay(None).as_millis(), 120);
         assert_eq!(delay(Some(Duration::from_millis(50))).as_millis(), 400);
-        assert_eq!(delay(Some(Duration::from_secs(1))).as_millis(), 180);
+        assert_eq!(delay(Some(Duration::from_secs(1))).as_millis(), 120);
     }
 }

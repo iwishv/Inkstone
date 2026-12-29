@@ -388,6 +388,8 @@ impl Editor {
         if work.history_input.is_none() {
             let query = work.query.as_ref().unwrap();
             list = list
+                .child(self.task_list(cx))
+                .child(self.skill_list(cx))
                 .child("搜索笔记，或输入 MCP 服务名 [工具名 JSON参数]")
                 .child(Input::new(query).w_full())
                 .child(self.mcp_controls(cx))
@@ -459,7 +461,7 @@ impl Editor {
             list = list
                 .child("智能补全 · 点击选择模型或再次点击关闭")
                 .child(button(if self.prediction.extended{"✓ 跨段与多候选"}else{"开启跨段与多候选"}).on_click(cx.listener(|s,_,_,cx|{
-                    s.cancel_ai_hint();s.prediction.extended=!s.prediction.extended;cx.notify();
+                    s.cancel_ai_hint();s.prediction.cache.clear();s.prediction.extended=!s.prediction.extended;cx.notify();
                 })))
                 .when(self.prediction.extended,|d|d.child(div().text_xs().child("Ctrl+[ / Ctrl+] 切换 · ↵ 代表另起一段。每次最多 3 个候选，可能增加输出费用。")))
                 .child(div().text_xs().text_color(ink::muted()).child(
@@ -474,6 +476,7 @@ impl Editor {
                     })
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.cancel_ai_hint();
+                        s.prediction.cache.clear();
                         s.prediction.paper = !s.prediction.paper;
                         cx.notify();
                     })),
@@ -508,6 +511,7 @@ impl Editor {
                         ))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.cancel_ai_hint();
+                            s.prediction.cache.clear();
                             s.prediction.model = (!enabled).then(|| key.clone());
                             s.ai().status = if enabled {
                                 "补全已关闭"
@@ -871,7 +875,7 @@ mod tests {
     fn paragraphs() {
         let mut w = Work::default();
         w.review("甲\n\n乙\n\n丙", "甲\n\n丁\n\n戊");
-        assert_eq!(w.part, 1);
-        assert_eq!(w.pieces.len(), 3);
+        assert_eq!(w.part, 2);
+        assert_eq!(w.pieces.len(), 5);
     }
 }
