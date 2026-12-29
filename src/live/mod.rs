@@ -118,13 +118,17 @@ impl Live {
         if range.is_empty()
             && after.starts_with(ch)
             && self.closers.contains(&at)
-            && !(matches!(ch, '*' | '$' | '`')
+            && !(matches!(ch, '*' | '$')
                 && before.ends_with(ch)
                 && !before.ends_with(&input.repeat(2)))
         {
             self.closers.retain(|n| *n != at);
             self.place(at + ch.len_utf8(), false);
             return true;
+        }
+        // After stepping over the first generated closer, extend the fence literally.
+        if ch == '`' && range.is_empty() && before.ends_with("``") {
+            return false;
         }
         let Some(close) = closing(ch) else {
             return false;
@@ -143,6 +147,39 @@ impl Live {
         self.insert(None, &wrapped, false, None);
         self.select(start..end);
         self.closers.push(end);
+        true
+    }
+    fn enter_code_block(&mut self, nl: &str) -> bool {
+        if self.part.is_some() || self.marked.is_some() || !self.selection().is_empty() {
+            return false;
+        }
+        let at = self.cursor();
+        let text = self.text();
+        let first = text.lines().next().unwrap_or_default();
+        let line = first.trim_start_matches(' ');
+        let indent = &first[..first.len() - line.len()];
+        if indent.len() > 3 || !line.starts_with("```") {
+            return false;
+        }
+        let language = line.trim_start_matches('`');
+        if language.contains('`') {
+            return false;
+        }
+        if at == text.len() && first == text {
+            let fence = &line[..line.len() - language.len()];
+            let caret = at + nl.len() + indent.len();
+            self.insert(
+                None,
+                &format!("{nl}{indent}{nl}{indent}{fence}"),
+                false,
+                None,
+            );
+            self.place(caret, false);
+        } else {
+            // The live buffer can still belong to the original empty paragraph.
+            // Do not let paragraph splitting insert two newlines inside code.
+            self.insert(None, nl, false, None);
+        }
         true
     }
     fn erase_pair(&mut self) -> bool {
@@ -459,6 +496,43 @@ thread_local! {static SECOND:std::cell::RefCell<Option<Frame>>=Default::default(
 #[cfg(test)]
 mod tests {
     use super::{Live, byte};
+    #[test]
+    fn triple_backticks() {
+        let mut l = Live::new(String::new());
+        for (text, at) in [("``", 1), ("``", 2), ("```", 3)] {
+            if !l.pair("`") {
+                l.insert(None, "`", false, None);
+            }
+            assert_eq!((l.text(), l.cursor()), (text, at));
+        }
+        assert!(l.closers.is_empty());
+        let mut inline = Live::new(String::new());
+        assert!(inline.pair("`"));
+        inline.insert(None, "值", false, None);
+        assert!(inline.pair("`"));
+        assert_eq!((inline.text(), inline.cursor()), ("`值`", 5));
+    }
+    #[test]
+    fn enter_after_backticks() {
+        for (open, nl) in [("```", "\n"), ("```rust", "\n"), ("```python", "\r\n")] {
+            let mut l = Live::new(open.into());
+            l.place(open.len(), false);
+            assert!(l.enter_code_block(nl));
+            assert_eq!(l.cursor(), open.len() + nl.len());
+            l.insert(None, "π", false, None);
+            assert!(l.enter_code_block(nl));
+            assert_eq!(l.text(), format!("{open}{nl}π{nl}{nl}```"));
+        }
+        let mut l = Live::new("```rust\ncode\n```".into());
+        l.place(7, false);
+        assert!(l.enter_code_block("\n"));
+        assert_eq!(l.text(), "```rust\n\ncode\n```");
+        for text in ["`x`", "正文```", "```x```"] {
+            let mut l = Live::new(text.into());
+            l.place(text.len(), false);
+            assert!(!l.enter_code_block("\n"));
+        }
+    }
     #[test]
     fn smart_symbols() {
         let mut l = Live::new(String::new());

@@ -52,6 +52,24 @@ pub(crate) fn bottom_test(editor: Entity<Editor>, w: &mut Window, cx: &mut App) 
                 })
                 .unwrap();
             }
+            cx.update(|w,cx|{
+                editor.update(cx,|s,cx|{
+                    s.restore_doc(String::new(),0,w,cx);
+                    for input in ["`","`","`","rust"]{
+                        s.replace_text_in_range(None,input,w,cx);
+                    }
+                    assert_eq!(s.snapshot(cx),"```rust");
+                });
+                w.dispatch_keystroke(Keystroke::parse("enter").unwrap(),cx);
+                editor.update(cx,|s,cx|{
+                    assert_eq!(s.snapshot(cx),"```rust\n\n```");
+                    assert_eq!(s.live.as_ref().unwrap().cursor(),8);
+                    s.travel_edits(false,1,w,cx);
+                    assert_eq!(s.snapshot(cx),"```rust");
+                    s.travel_edits(true,1,w,cx);
+                    assert_eq!(s.snapshot(cx),"```rust\n\n```");
+                });
+            }).unwrap();
             std::process::exit(0);
         })
         .detach();

@@ -100,6 +100,16 @@ impl Editor {
             }
             return true;
         }
+        if key == "enter"
+            && !m.secondary()
+            && !m.shift
+            && !m.alt
+            && !m.control
+            && self.live.as_mut().is_some_and(|l| l.enter_code_block(nl))
+        {
+            self.changed(cx);
+            return true;
+        }
         let (Some(n), Some(l)) = (self.active, &self.live) else {
             return false;
         };
