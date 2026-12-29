@@ -77,7 +77,7 @@ pub(super) struct Tabs {
 // drops its job, so a late result cannot replace the next tab's counters.
 #[derive(Default)]
 pub(crate) struct Statistics {
-    label: Option<String>,
+    counts: Option<(usize, usize)>,
     job: Option<Task<()>>,
     stale: bool,
 }
@@ -582,7 +582,7 @@ impl Editor {
         })))
     }
 
-    pub(super) fn statistics(&mut self, cx: &mut Context<Self>) -> String {
+    pub(super) fn statistics(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let fresh = self.tabs.stats.is_none();
         let stats = self.tabs.stats.get_or_insert_with(Statistics::default);
         if fresh || stats.stale {
@@ -599,21 +599,36 @@ impl Editor {
                 };
                 let status = cx
                     .background_executor()
-                    .spawn(async move {
-                        let (han, words) = counts(&text);
-                        let minutes = (han * 2 + words * 3).div_ceil(600);
-                        format!("中文 {han} 字  ·  英文 {words} 词  ·  约 {minutes} 分钟")
-                    })
+                    .spawn(async move { counts(&text) })
                     .await;
                 let _ = editor.update(cx, |s, cx| {
                     if let Some(stats) = &mut s.tabs.stats {
-                        stats.label = Some(status);
+                        stats.counts = Some(status);
                         cx.notify();
                     }
                 });
             }));
         }
-        stats.label.clone().unwrap_or_else(|| "统计中…".into())
+        let item = div().id("reading-stats").min_w_0().truncate();
+        let Some((han, words)) = stats.counts else {
+            return item.child("…");
+        };
+        let minutes = (han * 2 + words * 3).div_ceil(600);
+        let total = han + words;
+        let (label, detail) = if crate::locale::is_english() {
+            (
+                format!("{total} words"),
+                format!("{han} Chinese characters · {words} English words · ~{minutes} min"),
+            )
+        } else {
+            (
+                format!("{total} 字"),
+                format!("中文 {han} 字 · 英文 {words} 词 · 约 {minutes} 分钟"),
+            )
+        };
+        item.child(label).tooltip(move |w, cx| {
+            gpui_component::tooltip::Tooltip::new(detail.clone()).build(w, cx)
+        })
     }
 }
 fn counts(src: &str) -> (usize, usize) {

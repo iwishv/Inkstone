@@ -172,11 +172,6 @@ impl Editor {
                         cx.notify();
                     })))
                 },
-            )
-            .child(
-                action("×", false)
-                    .text_lg()
-                    .on_click(cx.listener(|s, _, w, cx| s.toggle_ai(false, false, w, cx))),
             );
         let body = if a.setup {
             div().flex_1().child(

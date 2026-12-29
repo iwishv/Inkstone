@@ -240,7 +240,7 @@ impl Editor {
             let pos = prefs.line_position as f32 / 100.;
             (f32::from(w.viewport_size().height) * pos.max(1. - pos)).max(32.)
         } else {
-            32.
+            (f32::from(width) * 0.05).clamp(20., 42.)
         };
         cache.pad = pad;
         let reveal = self.tools.jump.or(self.active);
@@ -302,7 +302,14 @@ impl Editor {
                 if cache.hidden(i) {
                     cache.heights[i] = 0.;
                 } else {
-                    cache.heights[i] += prefs.spacing();
+                    cache.heights[i] += if self.raw {
+                        prefs.spacing()
+                    } else {
+                        prefs.block_gap(
+                            self.blocks[i].heading,
+                            self.blocks.get(i + 1).map_or(0, |next| next.heading),
+                        )
+                    };
                 }
             }
             cache.starts.resize(n + 1, 0.);

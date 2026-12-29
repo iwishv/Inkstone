@@ -119,7 +119,6 @@ impl Editor {
                 }
                 self.tree = Some(tree);
                 self.tabs.recent_view = false;
-                self.tools.outline = false;
                 self.visible = true;
                 self.naming = None;
                 w.focus(&self.focus);
@@ -291,38 +290,30 @@ impl Editor {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
+            .gap_1()
+            .p_2()
             .bg(ink::sidebar())
             .border_r_1()
             .border_color(ink::line())
-            .text_sm()
+            .text_size(px(13.))
             .child(self.side_tabs(cx));
         if self.tabs.recent_view {
             return bar.child(self.recent_list(cx));
         }
-        if self.tools.outline {
-            return bar.child(self.outline_view(cx));
-        }
-        bar = bar.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    button("打开目录")
-                        .on_click(cx.listener(|s, _, w, cx| s.folder(&Folder, w, cx))),
-                )
-                .when(self.tree.is_some(), |d| {
-                    d.child(button("刷新").on_click(cx.listener(|s, _, _, cx| s.refresh(cx))))
-                }),
-        );
         let Some(t) = &self.tree else {
             return bar.child(
                 div()
                     .p_2()
                     .text_color(ink::muted())
-                    .child(platform::hint("选择笔记文件夹开始浏览\n⌘ ⇧ O")),
+                    .child(
+                        button("打开目录")
+                            .on_click(cx.listener(|s, _, w, cx| s.folder(&Folder, w, cx))),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .child(platform::hint("选择笔记文件夹开始浏览\n⌘ ⇧ O")),
+                    ),
             );
         };
         let short = |p: &PathBuf| {
@@ -334,23 +325,48 @@ impl Editor {
         };
         let root = t.root.clone();
         let editor = cx.weak_entity();
+        let root_name = label(&t.root);
+        let workspace = div()
+            .id("workspace")
+            .flex_1()
+            .min_w_0()
+            .cursor_pointer()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .pl_1()
+            .text_size(px(13.))
+            .child(root_name.clone())
+            .tooltip(move |w, cx| {
+                gpui_component::tooltip::Tooltip::new(root_name.clone()).build(w, cx)
+            })
+            .on_click(cx.listener(|s, _, _, cx| {
+                if let Some(t) = &mut s.tree {
+                    t.selected = t.root.clone()
+                }
+                s.naming = None;
+                cx.notify()
+            }))
+            .context_menu(move |m, _, _| tree_menu(m, editor.clone(), root.clone(), true, true));
         bar = bar.child(
             div()
-                .id("workspace")
-                .cursor_pointer()
-                .truncate()
-                .font_weight(FontWeight::BOLD)
-                .py_2()
-                .child(format!("▾  {}", label(&t.root)))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    if let Some(t) = &mut s.tree {
-                        t.selected = t.root.clone()
-                    }
-                    s.naming = None;
-                    cx.notify()
-                }))
-                .context_menu(move |m, _, _| {
-                    tree_menu(m, editor.clone(), root.clone(), true, true)
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap_1()
+                .child(workspace)
+                .when(self.naming.is_none(), |d| {
+                    d.child(
+                        icons::tool("new-note", "新建笔记", false)
+                            .on_click(cx.listener(|s, _, w, cx| s.begin(Op::File, w, cx))),
+                    )
+                    .child(
+                        icons::tool("new-folder", "新建文件夹", false)
+                            .on_click(cx.listener(|s, _, w, cx| s.begin(Op::Dir, w, cx))),
+                    )
+                    .child(
+                        icons::tool("refresh", "刷新", false)
+                            .on_click(cx.listener(|s, _, _, cx| s.refresh(cx))),
+                    )
                 }),
         );
         if let Some((op, p, input)) = &self.naming {
@@ -375,20 +391,6 @@ impl Editor {
                             cx.notify()
                         }))),
                 );
-        } else {
-            bar = bar.child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        button("＋ 笔记")
-                            .on_click(cx.listener(|s, _, w, cx| s.begin(Op::File, w, cx))),
-                    )
-                    .child(
-                        button("＋ 文件夹")
-                            .on_click(cx.listener(|s, _, w, cx| s.begin(Op::Dir, w, cx))),
-                    ),
-            );
         }
         let mut rows = div().id("files").flex_1().min_h_0().overflow_y_scroll();
         if t.rows.is_empty() {
@@ -419,16 +421,35 @@ impl Editor {
                         .items_center()
                         .gap_2()
                         .cursor_pointer()
-                        .py_1()
-                        .pl(px(8. + 14. * (*depth).min(8) as f32))
-                        .pr_1()
-                        .rounded_md()
-                        .truncate()
-                        .hover(|d| d.bg(ink::hover()))
-                        .when(path == &t.selected, |d| {
-                            d.bg(ink::active()).text_color(ink::accent())
+                        .h(px(28.))
+                        .pl(px(7. + 15. * (*depth).min(8) as f32))
+                        .relative()
+                        .when(*depth > 0, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .left(px(14. + 15. * (depth - 1).min(7) as f32))
+                                    .top_0()
+                                    .bottom_0()
+                                    .w(px(1.))
+                                    .bg(ink::line()),
+                            )
                         })
-                        .child(icons::icon(icon))
+                        .pr_1()
+                        .rounded(px(5.))
+                        .truncate()
+                        .when(path != &t.selected, |d| d.hover(|d| d.bg(ink::hover())))
+                        .when(dir, |d| d.font_weight(FontWeight::MEDIUM))
+                        .when(path == &t.selected, |d| {
+                            d.bg(ink::active())
+                                .text_color(ink::accent())
+                                .font_weight(FontWeight::MEDIUM)
+                        })
+                        .child(
+                            icons::icon(icon)
+                                .size(px(15.))
+                                .when(path == &t.selected, |d| d.text_color(ink::accent())),
+                        )
                         .child(div().flex_1().min_w_0().truncate().child(label(path)))
                         .on_click(cx.listener(move |s, _, w, cx| {
                             let Some(t) = &mut s.tree else { return };
@@ -458,23 +479,5 @@ impl Editor {
             );
         }
         bar.child(rows)
-            .when(t.selected != t.root && self.naming.is_none(), |d| {
-                d.child(div().truncate().text_xs().child(short(&t.selected)))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                button("重命名").on_click(
-                                    cx.listener(|s, _, w, cx| s.begin(Op::Rename, w, cx)),
-                                ),
-                            )
-                            .child(
-                                button("移到废纸篓")
-                                    .text_color(ink::danger())
-                                    .on_click(cx.listener(|s, _, w, cx| s.trash(w, cx))),
-                            ),
-                    )
-            })
     }
 }

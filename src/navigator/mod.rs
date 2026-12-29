@@ -87,7 +87,17 @@ pub(super) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 s.nav.input.update(cx, |v, cx| v.set_value("乙", w, cx));
                             }
                             10 => assert_eq!(s.snapshot(cx), "笔记[[乙]]"),
-                            11 => assert_eq!(s.nav.shown.len(), 2),
+                            11 => {
+                                assert!(s.nav.links_open);
+                                assert_eq!(s.nav.dock.items.len(), 2);
+                                let left = s.visible;
+                                s.show_reference(false, w, cx);
+                                assert!(s.tools.outline && !s.nav.links_open);
+                                s.toggle_right(w,cx);
+                                assert!(!s.right_visible());
+                                assert_eq!(s.visible,left);
+                                assert_eq!(s.snapshot(cx),"笔记[[乙]]");
+                            }
                             13 => {
                                 s.restore_doc("- a\n- b".into(), 7, w, cx);
                                 s.tab_field(false, w, cx);
@@ -229,7 +239,10 @@ struct Choice {
     path: Option<PathBuf>,
     insert: Option<String>,
 }
+mod dock;
 pub(super) struct Navigator {
+    pub(crate) links_open: bool,
+    dock: dock::Links,
     pictures: Vec<media::manager::Entry>,
     buffer: tabs::split::Buffer,
     graph: graph::Graph,
@@ -293,6 +306,8 @@ impl Navigator {
         })
         .detach();
         Self {
+            links_open: false,
+            dock: Default::default(),
             graph: Default::default(),
             tags: Default::default(),
             mode: None,

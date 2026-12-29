@@ -59,20 +59,20 @@ impl Editor {
                     .flex()
                     .w(px(172.))
                     .min_w(px(88.))
-                    .h(px(30.))
+                    .h(px(28.))
                     .items_center()
                     .gap_1()
                     .pl_2()
                     .pr_1()
-                    .rounded_md()
+                    .rounded(px(6.))
                     .cursor_pointer()
-                    .text_sm()
+                    .text_size(px(13.))
                     .text_color(ink::muted())
                     .hover(|d| d.bg(ink::hover()))
                     .when(current, |d| {
                         d.bg(ink::active())
-                            .text_color(ink::accent())
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink::text())
+                            .font_weight(FontWeight::MEDIUM)
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_double_click(|_, _, cx| cx.stop_propagation())
@@ -120,29 +120,39 @@ impl Editor {
                     .on_drop(cx.listener(move |s, t: &DragTab, _, cx| {
                         s.drop_tab(t, i, cx);
                     }))
+                    .when(dirty, |d| {
+                        d.child(
+                            div()
+                                .size(px(6.))
+                                .rounded_full()
+                                .flex_shrink_0()
+                                .bg(ink::accent()),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(if dirty { format!("● {name}") } else { name })
+                            .child(name)
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |s, _, w, cx| s.switch(i, w, cx)),
                             ),
                     )
-                    .when(pinned, |d| {
-                        d.child(div().text_xs().text_color(ink::accent()).child("📌"))
-                    })
+                    .when(pinned, |d| d.child(icons::icon("pin").size(px(13.))))
                     .when(!pinned, |d| {
                         d.child(
                             div()
                                 .id(("close", i))
                                 .flex_shrink_0()
                                 .rounded_sm()
-                                .px_1()
-                                .hover(|d| d.bg(ink::hover()).text_color(ink::danger()))
-                                .child("×")
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(19.))
+                                .hover(|d| d.bg(ink::hover()))
+                                .child(icons::icon("close").size(px(13.)))
                                 .on_click(cx.listener(move |s, _, w, cx| s.close_at(i, w, cx))),
                         )
                     })
@@ -183,12 +193,7 @@ impl Editor {
             .gap_1()
             .child(list)
             .child(
-                button("+")
-                    .px_2()
-                    .tooltip(|w, cx| {
-                        gpui_component::tooltip::Tooltip::new(platform::hint("新建标签页  ⌘T"))
-                            .build(w, cx)
-                    })
+                icons::tool("add", "新建标签", false)
                     .on_click(cx.listener(|s, _, w, cx| s.new_tab(w, cx))),
             )
     }

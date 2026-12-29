@@ -24,7 +24,7 @@ fn keywords(cat: Category, tool: Option<Tool>) -> &'static str {
         }
         Fonts => "中文字体 英文字体 代码字体 正文字号 行距 段间距 正文宽度 font",
         Writing => "沉浸模式 段落聚焦 打字机模式 选中文字显示工具栏 光标",
-        Buttons => "标题栏 查找 源码 预览 打开 保存 AI 助手 排序 隐藏",
+        Buttons => "Markdown 格式工具栏 加粗 标题栏 查找 源码 预览 打开 保存 AI 助手 排序 隐藏",
         Keys => "组合键 按键 keyboard",
         Publishing => "编辑器排版 学术论文 简约 GitHub PDF Word LaTeX 模板 页边距 页眉 页脚 页码",
         Ai => "账号 登录 API Key 密钥 OpenAI ChatGPT Claude Gemini DeepSeek Nexus",

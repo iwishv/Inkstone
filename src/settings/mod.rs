@@ -38,6 +38,7 @@ impl Editor {
         });
     }
 }
+mod format_bar;
 pub(crate) mod shortcuts;
 pub(crate) mod title;
 mod window;
@@ -112,6 +113,8 @@ pub(super) struct Values {
     pub fonts: [String; 3],
     metrics: [i32; 4],
     pub toolbar: bool,
+    pub format_enabled: bool,
+    pub format_actions: Vec<(String, bool)>,
     title_actions: Vec<(title::TitleAction, bool)>,
     pub updates: bool,
     pub auto_download: bool,
@@ -156,6 +159,8 @@ impl Default for Values {
             .map(String::from),
             metrics: [17, 175, 12, 820],
             toolbar: true,
+            format_enabled: true,
+            format_actions: format_bar::defaults(),
             title_actions: title::defaults(),
             updates: true,
             auto_download: false,
@@ -169,15 +174,14 @@ impl Values {
             .map(|p| rgb(p[0]))
             .unwrap_or_else(|| self.paper.color())
     }
+    pub fn textured(&self) -> bool {
+        ink::custom().is_none() && matches!(self.paper, Paper::Ivory | Paper::Mist)
+    }
     pub fn margin_color(&self) -> Rgba {
         if ink::custom().is_some() {
             return ink::sidebar();
         }
-        if self.paper == Paper::Classic {
-            ink::paper()
-        } else {
-            ink::pair(0xe9eeea, 0x121718)
-        }
+        self.page_color()
     }
     pub fn paragraph_color(&self) -> Rgba {
         if ink::custom().is_some() {
@@ -255,15 +259,27 @@ impl Values {
     pub fn spacing(&self) -> f32 {
         self.metrics[2] as f32
     }
+    pub fn block_gap(&self, level: u8, next: u8) -> f32 {
+        let gap = self.spacing();
+        if level > 0 {
+            (gap * 0.5).round()
+        } else if next > 0 {
+            (gap * 1.5).round()
+        } else {
+            gap
+        }
+    }
     pub fn size(&self) -> f32 {
         self.metrics[0] as f32 * self.zoom as f32 / 100.
     }
     pub fn heading(&self, level: u8) -> f32 {
         (self.size()
             * match level {
-                1 => 2.,
-                2 => 1.48,
-                3.. => 1.2,
+                1 => 1.9,
+                2 => 1.52,
+                3 => 1.28,
+                4 => 1.15,
+                5 => 1.06,
                 _ => 1.,
             })
         .round()
@@ -273,7 +289,7 @@ impl Values {
         if level == 0 {
             body
         } else {
-            body.max((self.heading(level) * 1.42).round())
+            body.max((self.heading(level) * 1.34).round())
         }
     }
     // Keep grapheme clusters intact, including combining marks and emoji.
@@ -380,6 +396,7 @@ impl Settings {
             .and_then(|p| fs::read(p).ok())
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
+        values.normalize_bar();
         values.language.activate(cx);
         // Keep saved choices until the picker actually needs the full catalogue.
         let mut seen = Vec::new();
@@ -536,6 +553,18 @@ mod tests {
         assert!(old.same_layout(&layout));
         assert_eq!(old.width(), 900.);
         assert_eq!(old.mode, Mode::Dark);
+    }
+    #[test]
+    fn heading_rhythm_respects_body_metrics() {
+        let mut v = Values::default();
+        assert!((1..6).all(|level| v.heading(level) > v.heading(level + 1)));
+        assert!(v.block_gap(0, 2) > v.spacing());
+        assert!(v.block_gap(2, 0) < v.spacing());
+        v.metrics = [20, 160, 0, 900];
+        assert_eq!(v.height(0), 32.);
+        assert_eq!(v.block_gap(0, 1), 0.);
+        v.paper = Paper::White;
+        assert!(!v.textured());
     }
     #[test]
     fn resolve_missing_fonts_by_role() {

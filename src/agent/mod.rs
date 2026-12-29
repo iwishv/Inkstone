@@ -500,6 +500,11 @@ impl Editor {
             .as_ref()
             .is_some_and(|a| a.open && !a.work.inline)
     }
+    pub(crate) fn hide_chat(&mut self) {
+        if let Some(a) = self.agent.as_mut().filter(|a| !a.work.inline) {
+            a.open = false;
+        }
+    }
     pub(super) fn ai_open(&self) -> bool {
         self.agent.as_ref().is_some_and(|a| a.open)
     }
@@ -618,6 +623,8 @@ impl Editor {
             ));
             a.pinned = pinned;
         }
+        self.tools.outline = false;
+        self.nav.links_open = false;
         a.open = true;
         a.menu = None;
         if selection && a.running.is_none() && a.plan.is_none() {
@@ -753,6 +760,8 @@ impl Editor {
         }
         let a = self.agent.get_or_insert_with(|| Agent::new(w, cx));
         a.menu = None;
+        self.tools.outline = false;
+        self.nav.links_open = false;
         a.attachments = files;
         a.status = "请核对附件后发送，可移除笔记".into();
         a.open = true;

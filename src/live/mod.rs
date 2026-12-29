@@ -86,6 +86,7 @@ pub(super) struct Live {
     frame: Option<Frame>,
     pub(super) drag: bool,
     closers: Vec<usize>,
+    fresh_pair: bool,
 }
 fn closing(c: char) -> Option<char> {
     Some(match c {
@@ -115,16 +116,40 @@ impl Live {
         if before.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1 {
             return false;
         }
-        if range.is_empty()
-            && after.starts_with(ch)
-            && self.closers.contains(&at)
-            && !(matches!(ch, '*' | '$')
+        if range.is_empty() && self.closers.contains(&at) {
+            // A list marker and a thematic break are not empty emphasis.
+            // Replace only generated closers, never a star from the document.
+            if self.fresh_pair && after.starts_with('*') && before.ends_with('*') {
+                let line = before.rsplit('\n').next().unwrap_or("").trim_start();
+                if ch == ' ' && line == "*" {
+                    self.select(at..at + 1);
+                    self.insert(None, " ", false, None);
+                    return true;
+                }
+                if ch == '*'
+                    && line == "**"
+                    && after.starts_with("**")
+                    && self.closers.contains(&(at + 1))
+                {
+                    self.select(at..at + 2);
+                    self.insert(None, "*", false, None);
+                    return true;
+                }
+            }
+            // Only a just-opened empty pair can grow into ** or $$.
+            // After stepping over a closer the next one must also be consumed.
+            let expand = self.fresh_pair
+                && matches!(ch, '*' | '$')
                 && before.ends_with(ch)
-                && !before.ends_with(&input.repeat(2)))
-        {
-            self.closers.retain(|n| *n != at);
-            self.place(at + ch.len_utf8(), false);
-            return true;
+                && !before.ends_with(&input.repeat(2));
+            if after.starts_with(ch) && !expand {
+                self.closers.retain(|n| *n != at);
+                self.place(at + ch.len_utf8(), false);
+                return true;
+            }
+        }
+        if range.is_empty() && ch == '*' && before.ends_with('*') && !self.fresh_pair {
+            return false;
         }
         // After stepping over the first generated closer, extend the fence literally.
         if ch == '`' && range.is_empty() && before.ends_with("``") {
@@ -147,6 +172,7 @@ impl Live {
         self.insert(None, &wrapped, false, None);
         self.select(start..end);
         self.closers.push(end);
+        self.fresh_pair = start == end;
         true
     }
     fn enter_code_block(&mut self, nl: &str) -> bool {
@@ -244,6 +270,7 @@ impl Live {
         &self.state.text
     }
     fn place(&mut self, p: usize, extend: bool) {
+        self.fresh_pair = false;
         self.choices = None;
         let p = self.text().floor_char_boundary(p.min(self.text().len()));
         self.state.cursor = p;
@@ -496,6 +523,47 @@ thread_local! {static SECOND:std::cell::RefCell<Option<Frame>>=Default::default(
 #[cfg(test)]
 mod tests {
     use super::{Live, byte};
+    #[test]
+    fn markdown_delimiter_typing() {
+        let type_chars = |l: &mut Live, text: &str| {
+            for c in text.chars() {
+                let input = c.to_string();
+                if !l.pair(&input) {
+                    l.insert(None, &input, false, None);
+                }
+            }
+        };
+        for s in [
+            "**中文**",
+            "**a**后",
+            "$$x$$后",
+            "$$x$$",
+            "***",
+            "****",
+            "***a***",
+            "* item",
+            "  * 列表",
+            "*a*",
+            "$x$",
+            "**e\u{301}🌱**",
+        ] {
+            let mut l = Live::new(String::new());
+            type_chars(&mut l, s);
+            assert_eq!((l.text(), l.cursor()), (s, s.len()), "{s}");
+            assert!(l.closers.is_empty());
+        }
+        for open in ["**", "$$"] {
+            let mut l = Live::new(String::new());
+            type_chars(&mut l, open);
+            assert_eq!(l.text(), open.repeat(2));
+            assert!(l.erase_pair());
+            assert!(l.erase_pair());
+            assert_eq!(l.text(), "");
+        }
+        let mut existing = Live::new("*原文".into());
+        type_chars(&mut existing, "* ");
+        assert_eq!(existing.text(), "* *原文");
+    }
     #[test]
     fn triple_backticks() {
         let mut l = Live::new(String::new());

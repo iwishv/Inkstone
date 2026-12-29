@@ -75,7 +75,14 @@ impl Editor {
             .relative()
             .w_full()
             .flex_shrink_0()
-            .pb(px(self.settings.values.spacing()))
+            .pb(px(if self.raw {
+                self.settings.values.spacing()
+            } else {
+                self.settings.values.block_gap(
+                    b.heading,
+                    self.blocks.get(i + 1).map_or(0, |next| next.heading),
+                )
+            }))
             .child(self.context_body(i, body, cx));
         if self.raw || self.tools.open || self.tools.writing.focus {
             return row.into_any_element();

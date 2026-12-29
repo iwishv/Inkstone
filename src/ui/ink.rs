@@ -33,41 +33,41 @@ pub fn pair(light: u32, night: u32) -> Rgba {
 pub fn paper() -> Rgba {
     custom()
         .map(|p| rgb(p[0]))
-        .unwrap_or_else(|| pair(0xfcfcfa, 0x191d20))
+        .unwrap_or_else(|| pair(0xfbfaf7, 0x191d20))
 }
 pub fn text() -> Rgba {
     custom()
         .map(|p| rgb(p[1]))
-        .unwrap_or_else(|| pair(0x23332f, 0xe5eae7))
+        .unwrap_or_else(|| pair(0x302f2c, 0xe5eae7))
 }
 pub fn muted() -> Rgba {
-    pair(0x586c64, 0xa6b7b2)
+    pair(0x686660, 0xa6b7b2)
 }
 pub fn line() -> Rgba {
-    tint(pair(0xe0e7e3, 0x343e40), 0.22)
+    tint(pair(0xebe8e2, 0x2b3335), 0.22)
 }
 pub fn sidebar() -> Rgba {
-    tint(pair(0xf3f5f2, 0x14191b), 0.05)
+    tint(pair(0xf6f4f0, 0x161b1d), 0.05)
 }
 pub fn hover() -> Rgba {
-    tint(pair(0xe6ede8, 0x2b3435), 0.1)
+    tint(pair(0xedeae5, 0x2b3435), 0.1)
 }
 pub fn active() -> Rgba {
-    tint(pair(0xdbebe3, 0x23483e), 0.18)
+    tint(pair(0xe8e5df, 0x23483e), 0.18)
 }
 pub fn accent() -> Rgba {
     custom()
         .map(|p| rgb(p[2]))
-        .unwrap_or_else(|| pair(0x14644f, 0x8cdcc1))
+        .unwrap_or_else(|| pair(0x246653, 0x8cdcc1))
 }
 pub fn selection() -> Rgba {
     tint(pair(0xb6e1d0, 0x335f57), 0.28)
 }
 pub fn code() -> Rgba {
-    tint(pair(0xedf2ef, 0x263332), 0.08)
+    tint(pair(0xf1f0ec, 0x263332), 0.08)
 }
 pub fn current() -> Rgba {
-    tint(pair(0xf6f8f5, 0x202829), 0.06)
+    tint(pair(0xf6f5f1, 0x202829), 0.06)
 }
 pub fn danger() -> Rgba {
     pair(0xa04035, 0xff9e91)

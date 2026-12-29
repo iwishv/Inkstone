@@ -2,6 +2,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const GRIP: f32 = 5.;
+pub(super) const DEFAULT_DIRECTORY: f32 = 220.;
 const DIRECTORY: f32 = 186.;
 const ASSISTANT: f32 = 294.;
 
@@ -16,7 +17,7 @@ pub(crate) struct Sizes {
 impl Default for Sizes {
     fn default() -> Self {
         Self {
-            directory: 248.,
+            directory: DEFAULT_DIRECTORY,
             assistant: 338.,
             horizontal: 0.5,
             vertical: 0.5,
@@ -275,7 +276,7 @@ impl Editor {
             width,
             height,
             normal && self.visible,
-            normal && self.show_ai_sidebar(),
+            normal && self.right_visible(),
             split,
         )
     }
@@ -283,7 +284,7 @@ impl Editor {
         let max = (f32::from(w.viewport_size().width) - 28.).max(1.);
         (
             self.panels.sizes.directory.max(DIRECTORY).min(max),
-            if self.show_ai_sidebar() {
+            if self.right_visible() {
                 self.panels.sizes.assistant.max(ASSISTANT).min(max)
             } else {
                 0.
@@ -421,7 +422,7 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                         assert!((f32::from(bounds.size.width) - g.page_width).abs() < 3.);
                         match step {
                             1 => {
-                                assert_eq!(g.left, 288.);
+                                assert_eq!(g.left, DEFAULT_DIRECTORY + 40.);
                                 s.visible = false;
                                 s.toggle_ai(false, false, w, cx);
                             }
@@ -487,7 +488,7 @@ mod tests {
         p.sizes.directory = 398.;
         p.save().unwrap();
         p.switch(tmp.path().join("second")).unwrap();
-        assert_eq!(p.sizes.directory, 248.);
+        assert_eq!(p.sizes.directory, 220.);
         let mut q = Panels::load(Some(file));
         q.switch(tmp.path().join("first")).unwrap();
         assert_eq!(q.sizes.directory, 398.);

@@ -4,12 +4,39 @@ use crate::editor::writing::Reveal::{Assistant as AiEdge, Bottom, Directory, Top
 
 use super::preview::table;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
+// A single fixed layer behind the scroll pane, independent of document length.
+fn paper_grain() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |bounds, _, w, _| {
+            let mut shade = ink::text();
+            let mut x = 3.;
+            let mut seed = 41u32;
+            while x + 1. < f32::from(bounds.size.width) {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                shade.a = 0.01 + (seed >> 28) as f32 * 0.0008;
+                w.paint_quad(fill(
+                    Bounds::new(
+                        bounds.origin + point(px(x), px(0.)),
+                        size(px(0.7), bounds.size.height),
+                    ),
+                    shade,
+                ));
+                x += 3. + ((seed >> 16) % 6) as f32;
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_start = std::time::Instant::now();
         self.prepare_background(window, cx);
+        self.prepare_links(cx);
         let wallpaper = self.settings.background_layer();
         let has_wallpaper = wallpaper.is_some();
+        let texture = !has_wallpaper && self.settings.values.textured();
         self.prepare_layout(window);
         let g = self.geometry(window);
         self.schedule_math(cx);
@@ -33,7 +60,7 @@ impl Render for Editor {
             .w(px(g.page_width.min(prefs.width())))
             .max_w_full()
             .min_h_full()
-            .when(!has_wallpaper, |d| d.bg(prefs.page_color()))
+            .when(!has_wallpaper && !texture, |d| d.bg(prefs.page_color()))
             .flex_shrink_0()
             .px_8()
             .pt(px(self.layout_cache.pad()))
@@ -56,7 +83,9 @@ impl Render for Editor {
                     eprintln!(
                         "layout: viewport={viewport:?} content={width:?} rendered={count}/{total}"
                     );
-                    let expected = (viewport - px(248. + panels::GRIP)).min(px(820.)) - px(64.);
+                    let expected = (viewport - px(panels::DEFAULT_DIRECTORY + panels::GRIP))
+                        .min(px(820.))
+                        - px(64.);
                     if (width - expected).abs() > px(2.) {
                         std::process::exit(1);
                     }
@@ -180,8 +209,7 @@ impl Render for Editor {
             } else {
                 8.
             });
-        let tool =
-            |name, label, selected| icons::tool(name, label, selected, title_width >= px(800.));
+        let tool = icons::tool;
         #[cfg(not(target_os = "macos"))]
         let menu = Some(
             div()
@@ -361,7 +389,7 @@ impl Render for Editor {
                                 ))
                                 .child(self.tab_strip(cx))
                                 // Keep a draggable area even when tabs overflow.
-                                .child(div().w(px(28.)).h(px(30.)).flex_shrink_0())
+                                .child(div().w(px(18.)).h(px(30.)).flex_shrink_0())
                                 .children(prefs.visible_actions().map(|a| {
                                     use settings::title::TitleAction as T;
                                     match a {
@@ -390,6 +418,18 @@ impl Render for Editor {
                                         ),
                                     }
                                 }))
+                                .child(
+                                    div()
+                                        .w(px(1.))
+                                        .h(px(16.))
+                                        .mx_1()
+                                        .bg(ink::line())
+                                        .flex_shrink_0(),
+                                )
+                                .child(
+                                    tool("right-panel", "右侧面板", self.right_visible())
+                                        .on_click(cx.listener(|s, _, w, cx| s.toggle_right(w, cx))),
+                                )
                                 .child(
                                     tool("prefs", "设置", self.settings.window.is_some()).on_click(
                                         cx.listener(|s, _, w, cx| s.toggle_settings(w, cx)),
@@ -456,9 +496,7 @@ impl Render for Editor {
                     s.navigate(navigator::Mode::Open, None, w, cx)
                 }),
             )
-            .on_action(cx.listener(|s, _: &NoteLinks, w, cx| {
-                s.navigate(navigator::Mode::Relations, None, w, cx)
-            }))
+            .on_action(cx.listener(|s, _: &NoteLinks, w, cx| s.show_reference(true, w, cx)))
             .on_action(cx.listener(|s, _: &Assistant, w, cx| s.toggle_ai(false, false, w, cx)))
             .on_action(cx.listener(|s, _: &AskSelection, w, cx| s.toggle_ai(true, false, w, cx)))
             .on_action(cx.listener(|s, _: &RewriteSelection, w, cx| s.toggle_ai(true, true, w, cx)))
@@ -538,6 +576,15 @@ impl Render for Editor {
                 w.focus(&s.focus);
             }))
             .children(header.take_if(|_| !focused))
+            .when(
+                !focused
+                    && !self.raw
+                    && self.reader.is_none()
+                    && !self.tools.open
+                    && prefs.format_enabled
+                    && prefs.format_actions.iter().any(|(_, on)| *on),
+                |d| d.child(self.format_bar(cx)),
+            )
             .when(self.tools.open, |d| d.child(self.search_bar(cx)))
             .child(
                 div()
@@ -580,6 +627,9 @@ impl Render for Editor {
                                     .min_h_0()
                                     .when(g.split.is_some(), |d| d.flex_basis(relative(g.ratio)))
                                     .children(wallpaper)
+                                    .when(texture, |d| {
+                                        d.bg(prefs.page_color()).child(paper_grain())
+                                    })
                                     .child(
                                         div()
                                             .id("sheet")
@@ -593,7 +643,9 @@ impl Render for Editor {
                                                 let below = pos.y > w.viewport_size().height * 0.72;
                                                 s.open_split(Some(t.0), usize::from(below), w, cx);
                                             }))
-                                            .when(!has_wallpaper, |d| d.bg(prefs.margin_color()))
+                                            .when(!has_wallpaper && !texture, |d| {
+                                                d.bg(prefs.margin_color())
+                                            })
                                             .on_drop(cx.listener(Self::drop_images))
                                             .drag_over::<ExternalPaths>(|d, _, _, _| {
                                                 d.bg(ink::active())
@@ -628,7 +680,7 @@ impl Render for Editor {
                     )
                     .when(g.right > 0., |d| {
                         d.child(self.grip(Edge::AiPanel, g, cx))
-                            .child(self.ai_panel(g.right, cx))
+                            .child(self.right_panel(g.right, cx))
                     }),
             )
             .children(header)
@@ -655,7 +707,7 @@ impl Render for Editor {
                         .flex()
                         .occlude()
                         .shadow_lg()
-                        .child(self.ai_panel(right, cx)),
+                        .child(self.right_panel(right, cx)),
                 )
             })
             .when(!focused || reveal == Some(Bottom), |d| {
@@ -664,16 +716,17 @@ impl Render for Editor {
                         .w_full()
                         .flex_shrink_0()
                         .bg(ink::paper())
+                        .group("status-strip")
                         .when(focused, |bar| bar.absolute().left_0().bottom_0().occlude())
                         .text_xs()
                         .text_color(ink::muted())
                         .border_t_1()
                         .border_color(ink::line())
-                        .px_4()
-                        .py_2()
+                        .px_2()
+                        .h(px(26.))
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap_1()
                         .child(self.model_badge(window, cx))
                         .when(
                             matches!(
@@ -682,52 +735,65 @@ impl Render for Editor {
                                     | app::updates::Update::Ready(..)
                             ),
                             |bar| {
-                                bar.child(button("有可用更新").py_0().text_xs().on_click(
-                                    cx.listener(|s, _, w, cx| {
-                                        s.show_command_page(
-                                            settings::command_pages().count() - 1,
-                                            w,
-                                            cx,
-                                        )
-                                    }),
-                                ))
+                                bar.child(
+                                    tool("update", "有可用更新", true).size(px(22.)).on_click(
+                                        cx.listener(|s, _, w, cx| {
+                                            s.show_command_page(
+                                                settings::command_pages().count() - 1,
+                                                w,
+                                                cx,
+                                            )
+                                        }),
+                                    ),
+                                )
                             },
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(crate::locale::display(&self.message).to_owned()),
-                        )
+                        .child(div().flex_1().min_w_0().truncate().child(
+                            if matches!(self.message.as_str(), "就绪" | "没有更改" | "已保存")
+                            {
+                                String::new()
+                            } else {
+                                crate::locale::display(&self.message).to_owned()
+                            },
+                        ))
                         .when(!focused && self.path.is_some(), |d| {
                             d.child(
-                                button("历史").py_0().text_xs().on_click(
-                                    cx.listener(|s, _, w, cx| s.show_library(true, w, cx)),
-                                ),
+                                tool("versions", "历史", false)
+                                    .opacity(0.)
+                                    .group_hover("status-strip", |d| d.opacity(1.))
+                                    .size(px(22.))
+                                    .on_click(
+                                        cx.listener(|s, _, w, cx| s.show_library(true, w, cx)),
+                                    ),
                             )
                         })
                         .when(
                             !focused && self.path.is_some() && self.tree.is_some(),
                             |d| {
-                                d.child(button("链接").py_0().text_xs().on_click(cx.listener(
-                                    |s, _, w, cx| {
-                                        s.navigate(navigator::Mode::Relations, None, w, cx)
-                                    },
-                                )))
+                                d.child(
+                                    tool("links", "链接", false)
+                                        .opacity(0.)
+                                        .group_hover("status-strip", |d| d.opacity(1.))
+                                        .size(px(22.))
+                                        .on_click(
+                                            cx.listener(|s, _, w, cx| {
+                                                s.show_reference(true, w, cx)
+                                            }),
+                                        ),
+                                )
                             },
                         )
                         .when(focused, |d| {
                             d.child(
-                                button("退出沉浸")
-                                    .py_0()
-                                    .text_xs()
+                                tool("exit-focus", "退出沉浸", false)
+                                    .size(px(22.))
                                     .on_click(cx.listener(|s, _, w, cx| s.immersive(w, cx))),
                             )
                         })
                         .when(!focused, |d| {
                             d.child(
                                 div()
+                                    .mx_2()
                                     .max_w(window.viewport_size().width * 0.29)
                                     .min_w_0()
                                     .truncate()

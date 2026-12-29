@@ -177,6 +177,7 @@ impl Editor {
             }
         }
         self.visible = s.visible;
+        self.nav.links_open = false;
         self.tools.outline = s.outline;
         w.focus(&self.focus);
         cx.notify();

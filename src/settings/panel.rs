@@ -308,6 +308,7 @@ impl Editor {
             .overflow_y_scroll()
             .when(s.category == Buttons, |d| {
                 d.child(self.title_preferences(cx))
+                    .child(self.format_preferences(cx))
             })
             .when(s.category == Publishing, |d| {
                 d.child(self.publishing_panel(cx))

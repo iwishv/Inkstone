@@ -328,8 +328,11 @@ impl Editor {
     }
 
     pub(crate) fn show_outline(&mut self, on: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if on {
+            self.show_reference(false, w, cx);
+            return;
+        }
         self.visible = true;
-        self.tools.outline = on;
         self.tabs.recent_view = false;
         if self.naming.take().is_some() {
             w.focus(&self.focus);
@@ -340,23 +343,23 @@ impl Editor {
         div()
             .flex()
             .gap_1()
+            .items_center()
+            .flex_shrink_0()
+            .pb_1()
+            .border_b_1()
+            .border_color(ink::line())
             .child(
-                toggle_button("文件", !self.tools.outline && !self.tabs.recent_view)
-                    .flex_1()
-                    .text_center()
+                icons::tool("notes", "文件", !self.tabs.recent_view)
                     .on_click(cx.listener(|s, _, w, cx| s.show_outline(false, w, cx))),
             )
             .child(
-                toggle_button("大纲", self.tools.outline)
-                    .flex_1()
-                    .text_center()
-                    .on_click(cx.listener(|s, _, w, cx| s.show_outline(true, w, cx))),
-            )
-            .child(
-                toggle_button("最近", self.tabs.recent_view)
-                    .flex_1()
-                    .text_center()
+                icons::tool("recent", "最近", self.tabs.recent_view)
                     .on_click(cx.listener(|s, _, w, cx| s.show_recent(w, cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                icons::tool("open-dir", "打开目录", false)
+                    .on_click(cx.listener(|s, _, w, cx| s.folder(&Folder, w, cx))),
             )
     }
     pub(crate) fn outline_view(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -391,14 +394,30 @@ impl Editor {
                     .id(("section", i))
                     .truncate()
                     .cursor_pointer()
-                    .rounded_md()
-                    .py_2()
-                    .pl(px(10. + 12. * (b.heading - 1) as f32))
+                    .rounded(px(5.))
+                    .relative()
+                    .py_1()
+                    .pr_1()
+                    .pl(px(10. + 14. * (b.heading - 1) as f32))
+                    .when(b.heading > 1, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(px(11. + 14. * (b.heading - 2) as f32))
+                                .w(px(1.))
+                                .bg(ink::line()),
+                        )
+                    })
+                    .when(b.heading >= 3, |d| d.text_color(ink::muted()))
                     .when(b.heading <= 2, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .when(self.tools.section == Some(i), |d| {
                         d.bg(ink::active()).text_color(ink::accent())
                     })
-                    .hover(|d| d.bg(ink::hover()))
+                    .when(self.tools.section != Some(i), |d| {
+                        d.hover(|d| d.bg(ink::hover()).text_color(ink::text()))
+                    })
                     .child(if label.is_empty() {
                         "无标题".to_string()
                     } else {
@@ -464,7 +483,7 @@ impl Editor {
         if delta.abs() > 0.25 || self.layout_cache.needs_refresh(anchored_y) {
             cx.notify();
         }
-        if self.visible && self.tools.outline && !self.raw {
+        if self.tools.outline && !self.raw {
             let at = self.layout_cache.index(anchored_y + 48.);
             let current = self.blocks[..=at].iter().rposition(|b| b.heading > 0);
             if self.tools.section != current {
