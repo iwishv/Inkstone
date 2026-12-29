@@ -356,43 +356,102 @@ impl Editor {
                 .child(self.writing_options(cx))
             })
             .when(s.category == Maintenance, |d| {
-                d.child(section("维护"))
-                    .child(
-                        s.highlight("本地诊断日志 · 最多 10 份", cx)
-                            .child(crate::locale::tr("本地诊断日志 · 最多 10 份"))
-                            .child(button("打开目录").on_click(cx.listener(|s, _, _, cx| {
-                                match crate::app::diagnostics::directory() {
-                                    Ok(path) => cx.open_with_system(&path),
-                                    Err(e) => {
-                                        s.message = format!("打开诊断目录失败：{e}");
-                                        cx.notify();
-                                    }
-                                }
-                            }))),
-                    )
-                    .child(row().child(crate::locale::tr("图片与公式缓存")).child(
-                        button("清理缓存").on_click(cx.listener(|s, _, _, cx| {
-                            s.clear_figures();
-                            s.math_cache.clear();
-                            s.formulas = Default::default();
-                            s.message = "已清理缓存，当前可见内容将按需加载".into();
+                d.child(
+                    row()
+                        .child(section("新手引导"))
+                        .child(button("查看引导").on_click(cx.listener(|s, _, w, cx| {
+                            s.toggle_settings(w, cx);
+                            s.settings.guide = Some(0);
                             cx.notify();
-                        })),
-                    ))
-                    .child(section("应用更新"))
-                    .child(
-                        s.highlight("启动时检查更新", cx)
-                            .child(crate::locale::tr("启动时检查更新"))
-                            .child(
-                                button(if v.updates { "已开启" } else { "已关闭" })
-                                    .id("toggle-updates")
-                                    .on_click(cx.listener(|s, _, w, cx| {
-                                        s.settings.values.updates = !s.settings.values.updates;
-                                        s.apply_settings(w, cx);
-                                    })),
-                            ),
-                    )
-                    .child(self.update_panel(cx))
+                        }))),
+                )
+                .child(section("工作区快照"))
+                .child(crate::locale::tr(
+                    "每个目录保留一份布局，不保存正文。恢复时保留其他标签。",
+                ))
+                .child(
+                    row()
+                        .child(button("保存快照").on_click(cx.listener(|s, _, _, cx| {
+                            s.with_main(cx, |s, w, cx| s.checkpoint_action(false, w, cx))
+                        })))
+                        .child(button("恢复快照").on_click(cx.listener(|s, _, _, cx| {
+                            s.with_main(cx, |s, w, cx| s.checkpoint_action(true, w, cx))
+                        }))),
+                )
+                .child(self.tabs.checkpoint_notice.clone())
+                .child(section("诊断中心"))
+                .child(
+                    row()
+                        .child(button("生成本地摘要").on_click(cx.listener(|s, _, _, cx| {
+                            s.settings.diagnostics =
+                                Some(crate::app::diagnostics::summary(&s.timing));
+                            cx.notify();
+                        })))
+                        .when(s.diagnostics.is_some(), |d| {
+                            d.child(button("复制摘要").on_click(cx.listener(|s, _, _, cx| {
+                                if let Some(data) = &s.settings.diagnostics {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(data.clone()));
+                                }
+                            })))
+                        }),
+                )
+                .when_some(s.diagnostics.as_ref(), |d, data| {
+                    d.child(div().text_xs().child(data.clone()))
+                })
+                .child(crate::locale::tr("仅在本机查看，不上传正文和路径"))
+                .child(section("维护"))
+                .child(
+                    s.highlight("本地诊断日志 · 最多 10 份", cx)
+                        .child(crate::locale::tr("本地诊断日志 · 最多 10 份"))
+                        .child(button("打开目录").on_click(cx.listener(|s, _, _, cx| {
+                            match crate::app::diagnostics::directory() {
+                                Ok(path) => cx.open_with_system(&path),
+                                Err(e) => {
+                                    s.message = format!("打开诊断目录失败：{e}");
+                                    cx.notify();
+                                }
+                            }
+                        }))),
+                )
+                .child(row().child(crate::locale::tr("图片与公式缓存")).child(
+                    button("清理缓存").on_click(cx.listener(|s, _, _, cx| {
+                        s.clear_figures();
+                        s.math_cache.clear();
+                        s.formulas = Default::default();
+                        s.message = "已清理缓存，当前可见内容将按需加载".into();
+                        cx.notify();
+                    })),
+                ))
+                .child(section("应用更新"))
+                .child(
+                    s.highlight("启动时检查更新", cx)
+                        .child(crate::locale::tr("启动时检查更新"))
+                        .child(
+                            button(if v.updates { "已开启" } else { "已关闭" })
+                                .id("toggle-updates")
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    s.settings.values.updates = !s.settings.values.updates;
+                                    s.apply_settings(w, cx);
+                                })),
+                        ),
+                )
+                .child(
+                    s.highlight("自动下载稳定版", cx)
+                        .child(crate::locale::tr("自动下载稳定版"))
+                        .child(
+                            button(if v.auto_download {
+                                "已开启"
+                            } else {
+                                "已关闭"
+                            })
+                            .id("auto-download")
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.settings.values.auto_download = !s.settings.values.auto_download;
+                                s.apply_settings(w, cx);
+                            })),
+                        ),
+                )
+                .child(self.update_panel(cx))
             })
             .when(s.category == Appearance, |d| {
                 let mut languages = div().flex().gap_1();

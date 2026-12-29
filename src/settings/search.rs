@@ -28,7 +28,9 @@ fn keywords(cat: Category, tool: Option<Tool>) -> &'static str {
         Keys => "组合键 按键 keyboard",
         Publishing => "编辑器排版 学术论文 简约 GitHub PDF Word LaTeX 模板 页边距 页眉 页脚 页码",
         Ai => "账号 登录 API Key 密钥 OpenAI ChatGPT Claude Gemini DeepSeek Nexus",
-        Maintenance => "启动时检查更新 缓存 诊断日志 恢复默认值",
+        Maintenance => {
+            "启动时检查更新 自动下载稳定版 更新 缓存 诊断日志 诊断中心 新手引导 工作区快照 保存快照 恢复快照 恢复默认值"
+        }
     }
 }
 pub(super) fn hit(cat: Category, tool: Option<Tool>, q: &str) -> Option<&'static str> {
