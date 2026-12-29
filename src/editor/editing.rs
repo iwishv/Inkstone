@@ -805,6 +805,9 @@ mod tests {
     use super::{formatted, pattern};
     #[test]
     fn purple_selection_roundtrip() {
+        let s = "e\u{301}🌱";
+        let (_, marked, r) = formatted(s, 0..s.len(), "#8750bc");
+        assert_eq!(formatted(&marked, r, "#8750bc").1, s);
         let (_, v, sel) = formatted("文🌱", 0..7, "#8750bc");
         assert_eq!(v, "<span style=\"color:#8750bc\">文🌱</span>");
         assert_eq!(formatted(&v, sel, "#8750bc").1, "文🌱");
