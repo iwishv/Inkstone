@@ -175,8 +175,14 @@ impl Editor {
         if self.autosave.checkpoint {
             let text = self.snapshot(cx);
             self.message = match self.autosave.backup(self.path.as_deref(), &text) {
-                Ok(()) => "已备份草稿".into(),
-                Err(e) => format!("草稿备份失败：{e}"),
+                Ok(()) => {
+                    self.timing.recovery_event("已备份草稿");
+                    "已备份草稿".into()
+                }
+                Err(e) => {
+                    self.timing.recovery_event("草稿备份失败");
+                    format!("草稿备份失败：{e}")
+                }
             };
             self.autosave.checkpoint = false;
             cx.notify();
@@ -196,6 +202,7 @@ impl Editor {
                     self.saved = text;
                     self.dirty = false;
                     self.autosave.clear();
+                    self.timing.recovery_event("已自动保存");
                     self.message = "已自动保存".into();
                 }
                 Err(e) => {
@@ -228,12 +235,15 @@ impl Editor {
             .unwrap_or("未命名笔记");
         let answer = w.prompt(
             PromptLevel::Warning,
-            "发现上次未保存的草稿",
-            Some(&format!("{name} 将作为副本打开，不会覆盖原文件。")),
+            locale::tr("发现上次未保存的草稿"),
+            Some(&format!(
+                "{name} {}",
+                locale::tr("将作为副本打开，不会覆盖原文件。")
+            )),
             &[
-                PromptButton::ok("恢复"),
-                PromptButton::cancel("稍后"),
-                PromptButton::new("丢弃草稿"),
+                PromptButton::ok(locale::tr("恢复")),
+                PromptButton::cancel(locale::tr("稍后")),
+                PromptButton::new(locale::tr("丢弃草稿")),
             ],
             cx,
         );
@@ -248,6 +258,7 @@ impl Editor {
                         }
                         s.tabs.stats = None;
                         s.autosave.draft = Some(draft);
+                        s.timing.recovery_event("已恢复草稿副本");
                         s.autosave.recovered = true;
                         s.newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
                         s.doc = text;

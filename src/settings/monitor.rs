@@ -8,11 +8,41 @@ static FRAME: OnceLock<Duration> = OnceLock::new();
 #[derive(Default)]
 pub(crate) struct Timing {
     frames: std::collections::VecDeque<f64>,
+    recovery: std::collections::VecDeque<(Instant, &'static str)>,
     pub(crate) local: u64,
     pub(crate) full: u64,
     pub(crate) parse: Duration,
 }
 impl Timing {
+    pub(crate) fn recovery_event(&mut self, label: &'static str) {
+        self.recovery.truncate(9);
+        self.recovery.push_front((Instant::now(), label));
+    }
+    pub(crate) fn recent_events(&self) -> Vec<String> {
+        let mut events = vec![];
+        if !self.frames.is_empty() {
+            let latest = self
+                .frames
+                .iter()
+                .rev()
+                .take(8)
+                .map(|v| format!("{v:.1}"))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            events.push(format!(
+                "{} (ms): {latest}",
+                crate::locale::tr("最近帧耗时")
+            ));
+        }
+        events.extend(self.recovery.iter().map(|(t, label)| {
+            format!(
+                "-{} s · {}",
+                t.elapsed().as_secs(),
+                crate::locale::tr(label)
+            )
+        }));
+        events
+    }
     pub(crate) fn frame(&mut self, elapsed: Duration) {
         if self.frames.len() == 120 {
             self.frames.pop_front();
@@ -134,21 +164,17 @@ impl Editor {
             )
             .child(chart)
             .child(format!("本次监测峰值 {}", mib(e.peak)))
-            .child(
-                div()
-                    .text_xs()
-                    .child("每 2 秒采样，最多显示最近 60 秒。离开即停止。"),
-            )
+            .child(div().text_xs().child(crate::locale::tr(
+                "每 2 秒采样，最多显示最近 60 秒。离开即停止。",
+            )))
             .child(panel::section("编辑器 · 最近 120 帧"))
             .child(self.timing.summary().map_or_else(
                 || "等待渲染".into(),
                 |(avg, p95)| format!("平均 {avg:.2} ms · P95 {p95:.2} ms"),
             ))
-            .child(
-                div()
-                    .text_xs()
-                    .child("从构建界面到正文预绘制，不含 GPU 显示时间。"),
-            )
+            .child(div().text_xs().child(crate::locale::tr(
+                "从构建界面到正文预绘制，不含 GPU 显示时间。",
+            )))
             .child(format!(
                 "最近解析 {:.2} ms · 局部 {} 次 / 全量 {} 次",
                 self.timing.parse.as_secs_f64() * 1000.,
