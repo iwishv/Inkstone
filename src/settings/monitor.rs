@@ -139,6 +139,7 @@ impl Editor {
             .p_1()
             .bg(ink::sidebar())
             .gap_1();
+        use crate::locale::{is_english, tr};
         for n in &e.samples {
             chart = chart.child(
                 div()
@@ -153,49 +154,79 @@ impl Editor {
                 FRAME
                     .get()
                     .map(|d| format!("{} ms", d.as_millis()))
-                    .unwrap_or("测量中".into()),
+                    .unwrap_or(tr("测量中").into()),
             )
             .child(panel::section("进程驻留内存"))
             .child(
                 e.samples
                     .last()
                     .map(|n| mib(*n))
-                    .unwrap_or("采样中…".into()),
+                    .unwrap_or(tr("采样中…").into()),
             )
             .child(chart)
-            .child(format!("本次监测峰值 {}", mib(e.peak)))
+            .child(format!("{} {}", tr("本次监测峰值"), mib(e.peak)))
             .child(div().text_xs().child(crate::locale::tr(
                 "每 2 秒采样，最多显示最近 60 秒。离开即停止。",
             )))
             .child(panel::section("编辑器 · 最近 120 帧"))
             .child(self.timing.summary().map_or_else(
-                || "等待渲染".into(),
-                |(avg, p95)| format!("平均 {avg:.2} ms · P95 {p95:.2} ms"),
+                || tr("等待渲染").into(),
+                |(avg, p95)| format!("{} {avg:.2} ms · P95 {p95:.2} ms", tr("平均")),
             ))
             .child(div().text_xs().child(crate::locale::tr(
                 "从构建界面到正文预绘制，不含 GPU 显示时间。",
             )))
-            .child(format!(
-                "最近解析 {:.2} ms · 局部 {} 次 / 全量 {} 次",
-                self.timing.parse.as_secs_f64() * 1000.,
-                self.timing.local,
-                self.timing.full
-            ))
+            .child(if is_english() {
+                format!(
+                    "Last parse {:.2} ms · {} incremental / {} full",
+                    self.timing.parse.as_secs_f64() * 1000.,
+                    self.timing.local,
+                    self.timing.full
+                )
+            } else {
+                format!(
+                    "最近解析 {:.2} ms · 局部 {} 次 / 全量 {} 次",
+                    self.timing.parse.as_secs_f64() * 1000.,
+                    self.timing.local,
+                    self.timing.full
+                )
+            })
             .child(panel::section("当前文档"))
-            .child(format!(
-                "视窗及预加载 {} 块",
-                self.layout_cache.rows().len()
-            ))
-            .child(format!(
-                "公式复用 {} 次 · 编译 {} 次 · 预留 {}",
-                self.math_cache.hits,
-                self.math_cache.jobs,
-                mib(self.math_cache.bytes as u64)
-            ))
-            .child(format!(
-                "{} 个内容块 · {} 个公式缓存",
-                self.blocks.len(),
-                self.math_cache.len()
-            ))
+            .child(if is_english() {
+                format!(
+                    "Viewport and preload: {} blocks",
+                    self.layout_cache.rows().len()
+                )
+            } else {
+                format!("视窗及预加载 {} 块", self.layout_cache.rows().len())
+            })
+            .child(if is_english() {
+                format!(
+                    "Math: {} reused · {} compiled · {} reserved",
+                    self.math_cache.hits,
+                    self.math_cache.jobs,
+                    mib(self.math_cache.bytes as u64)
+                )
+            } else {
+                format!(
+                    "公式复用 {} 次 · 编译 {} 次 · 预留 {}",
+                    self.math_cache.hits,
+                    self.math_cache.jobs,
+                    mib(self.math_cache.bytes as u64)
+                )
+            })
+            .child(if is_english() {
+                format!(
+                    "{} blocks · {} cached formulas",
+                    self.blocks.len(),
+                    self.math_cache.len()
+                )
+            } else {
+                format!(
+                    "{} 个内容块 · {} 个公式缓存",
+                    self.blocks.len(),
+                    self.math_cache.len()
+                )
+            })
     }
 }

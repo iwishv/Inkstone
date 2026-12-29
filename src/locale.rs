@@ -32,6 +32,9 @@ pub(crate) fn tr(s: &'static str) -> &'static str {
     }
     english_label(s)
 }
+pub(crate) fn is_english() -> bool {
+    ENGLISH.get()
+}
 pub(crate) fn display(s: &str) -> &str {
     if ENGLISH.get() { english_label(s) } else { s }
 }
@@ -389,6 +392,12 @@ pub(crate) fn english_label(s: &str) -> &str {
             "Select text first. Local JSON templates only; no scripts run."
         }
         "移动选中块 · ⌥ / Alt 拖动复制" => "Move blocks · Hold Alt or Option to copy",
+        "测量中" => "Measuring…",
+        "采样中…" => "Sampling…",
+        "等待渲染" => "Waiting for render",
+        "本次监测峰值" => "Session peak",
+        "平均" => "Average",
+        "正在恢复工作区…" => "Restoring workspace…",
         "启动至首个窗口帧" => "Time to first frame",
         "每 2 秒采样，最多显示最近 60 秒。离开即停止。" => {
             "Samples every 2 seconds for up to 60 seconds. Stops when closed."
