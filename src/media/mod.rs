@@ -2,6 +2,7 @@ use super::*;
 mod crop;
 pub(super) mod figures;
 pub(crate) mod manager;
+pub(crate) mod pair;
 use std::{
     cell::Cell,
     fs,
@@ -249,7 +250,8 @@ impl Editor {
         )
     }
     pub(crate) fn image_group(&self, b: &Block, base: usize, cx: &mut Context<Self>) -> Div {
-        let paired = b.centered && b.images.len() == 2 && b.sizes.iter().all(Option::is_none);
+        let paired =
+            b.paired || (b.centered && b.images.len() == 2 && b.sizes.iter().all(Option::is_none));
         let mut figures = div()
             .w_full()
             .min_w_0()

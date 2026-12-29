@@ -17,6 +17,7 @@ enum Cmd {
     Image,
     CropImage,
     ResetImage,
+    PairImages,
     Width(u32),
     AlignImage(pulldown_cmark::Alignment),
 }
@@ -127,6 +128,7 @@ fn options(
 }
 
 struct Target {
+    pair: Option<(Range<usize>, bool)>,
     source: String,
     selected_text: Option<String>,
     caret: Option<usize>,
@@ -163,7 +165,28 @@ impl Editor {
                 && r.end > range.start
                 && doc.get(r.clone()).is_some()
         });
+        let pair = (|| {
+            if selection.is_some() {
+                return None;
+            }
+            let b = &self.blocks[i];
+            let end = match b.images.len() {
+                1 if self.blocks.get(i + 1)?.images.len() == 1 => self.blocks[i + 1]
+                    .source
+                    .end
+                    .checked_add_signed(doc.len() as isize - self.doc.len() as isize)
+                    .filter(|_| self.active.is_some_and(|active| active <= i + 1))
+                    .unwrap_or(self.blocks[i + 1].source.end),
+                2 => range.end,
+                _ => return None,
+            };
+            let source = doc.get(range.start..end)?;
+            let gap = media::pair::gap(source)?;
+            let split = !source[gap.clone()].contains(['\r', '\n']);
+            Some((range.start + gap.start..range.start + gap.end, split))
+        })();
         Some(Target {
+            pair,
             source: doc[range.clone()].to_owned(),
             selected_text: selection.clone().map(|r| doc[r].to_owned()),
             caret: self
@@ -226,6 +249,19 @@ impl Target {
             fold,
             s.path.as_deref(),
         );
+        if let Some((_, split)) = &target.pair {
+            choices.insert(
+                0,
+                (
+                    if *split {
+                        "拆分并排图片"
+                    } else {
+                        "与下一张图并排"
+                    },
+                    PairImages,
+                ),
+            );
+        }
         if target.caret.is_some() {
             choices.insert(0, ("在光标处粘贴文本", Paste));
         }
@@ -235,9 +271,11 @@ impl Target {
             }
             let t = target.clone();
             let owner = weak.clone();
-            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {
-                let _ = owner.update(cx, |s, cx| t.apply(cmd, s, w, cx));
-            }));
+            menu = menu.item(PopupMenuItem::new(crate::locale::tr(label)).on_click(
+                move |_, w, cx| {
+                    let _ = owner.update(cx, |s, cx| t.apply(cmd, s, w, cx));
+                },
+            ));
         }
         menu
     }
@@ -249,7 +287,8 @@ impl Target {
         let Some(now) = s.menu_target(self.index, cx) else {
             return;
         };
-        if now.source != self.source
+        if now.pair != self.pair
+            || now.source != self.source
             || now.selected_text != self.selected_text
             || now.caret != self.caret
             || now.range != self.range
@@ -295,6 +334,18 @@ impl Target {
                 let insert = format!("{nl}{nl}{}", text.trim_end_matches(['\r', '\n']));
                 let end = r.start + text.trim_end_matches(['\r', '\n']).len();
                 s.splice_doc(end..end, &insert, w, cx);
+            }
+            PairImages => {
+                if let Some((gap, split)) = &self.pair {
+                    let separator = if *split {
+                        s.newline.repeat(2)
+                    } else {
+                        " ".into()
+                    };
+                    s.splice_doc(gap.clone(), &separator, w, cx);
+                    s.finish(cx);
+                    w.focus(&s.focus);
+                }
             }
             Code | Image | Latex | CropImage | ResetImage | Width(_) | AlignImage(_) => {
                 let parsed = blocks(text);
@@ -391,7 +442,7 @@ mod tests {
 pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
     w.to_async(cx)
         .spawn(async move |cx| {
-            for step in 0..5 {
+            for step in 0..12 {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(350))
                     .await;
@@ -415,6 +466,45 @@ pub(crate) fn smoke(editor: Entity<Editor>, w: &mut Window, cx: &mut App) {
                                 assert_eq!(s.snapshot(cx), "**中文**\n\n## 段落");
                             }
                             3 => s.restore_doc("![例图|320](a.png)".into(), 0, w, cx),
+                            5 => {
+                                s.restore_doc("![甲](a.png)\n\n![乙|240](b.png)".into(), 0, w, cx);
+                                s.menu_target(0, cx).unwrap().apply(PairImages, s, w, cx);
+                                assert_eq!(s.snapshot(cx), "![甲](a.png) ![乙|240](b.png)");
+                                assert!(s.blocks[0].paired);
+                            }
+                            6 => {
+                                s.menu_target(0, cx).unwrap().apply(PairImages, s, w, cx);
+                                assert_eq!(s.snapshot(cx), "![甲](a.png)\n\n![乙|240](b.png)");
+                                s.travel_edits(false, 1, w, cx);
+                                assert_eq!(s.snapshot(cx), "![甲](a.png) ![乙|240](b.png)");
+                                s.travel_edits(false, 1, w, cx);
+                                assert_eq!(s.snapshot(cx), "![甲](a.png)\n\n![乙|240](b.png)");
+                            }
+                            7 => {
+                                s.restore_doc("$$α$$".into(), 2, w, cx);
+                                s.live.as_mut().unwrap().select(2..4);
+                                s.insert_symbol(r"\frac{◇}{◇}", w, cx);
+                                assert_eq!(s.snapshot(cx), r"$$\frac{α}{}$$");
+                            }
+                            8 => {
+                                s.travel_edits(false, 1, w, cx);
+                                assert_eq!(s.snapshot(cx), "$$α$$");
+                                s.restore_doc("|A|B|\n|---|---|\n|甲|乙|".into(), 0, w, cx);
+                                s.merge_example(w, cx);
+                                assert!(s.blocks[0].joined.contains(&3));
+                            }
+                            9 => {
+                                s.travel_edits(false, 1, w, cx);
+                                assert_eq!(s.snapshot(cx), "|A|B|\n|---|---|\n|甲|乙|");
+                                s.restore_doc("使用Rust".into(), 0, w, cx);
+                                s.live.as_mut().unwrap().select(0..6);
+                                s.format_selection("#8750bc", w, cx);
+                                assert!(s.snapshot(cx).contains("#8750bc"));
+                                s.travel_edits(false, 1, w, cx);
+                                assert_eq!(s.snapshot(cx), "使用Rust");
+                            }
+                            10 => s.navigate(navigator::Mode::Proof, None, w, cx),
+                            11 => assert_eq!(s.snapshot(cx), "使用Rust"),
                             _ => {
                                 s.menu_target(0, cx).unwrap().apply(ResetImage, s, w, cx);
                                 assert_eq!(s.snapshot(cx), "![例图](a.png)");

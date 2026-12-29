@@ -209,14 +209,28 @@ pub(super) fn table(
             .when(n > 0 && n % 2 == 0, |d| d.bg(ink::current()));
         for (i, range) in row.iter().enumerate() {
             let p = n * widths.len() + i;
-            let mut cell = div()
-                .w(px(widths[i]))
-                .when(
+            if block.joined.contains(&p) {
+                continue;
+            }
+            let mut end = i + 1;
+            while end < row.len() && block.joined.contains(&(p + end - i)) {
+                end += 1;
+            }
+            let span = end - i;
+            let width = widths[i..end].iter().sum::<f32>();
+            let grow = (i..end)
+                .filter(|col| {
                     !editor
                         .as_ref()
-                        .is_some_and(|(s, _)| s.grid_state.widths.contains_key(&(index, i))),
-                    |d| d.flex_grow(),
-                )
+                        .is_some_and(|(s, _)| s.grid_state.widths.contains_key(&(index, *col)))
+                })
+                .count() as f32;
+            let mut cell = div()
+                .w(px(width))
+                .map(|mut d| {
+                    d.style().flex_grow = Some(grow);
+                    d
+                })
                 .flex_shrink_0()
                 .when(i > 0, |d| d.border_l_1().border_color(ink::line()))
                 .when(block.align[i] == Alignment::Center, |d| d.text_center())
@@ -224,19 +238,21 @@ pub(super) fn table(
             if let Some((s, cx)) = editor.as_mut()
                 && block.fields.get(p).is_some_and(|f| f.editable)
             {
-                cell = cell.child(s.field_view(index, Some(p), cx));
+                for part in p..p + span {
+                    cell = cell.child(s.field_view(index, Some(part), cx));
+                }
             } else {
-                cell = cell
-                    .px_3()
-                    .py_2()
-                    .child(styled(block, range.clone(), prefs));
+                cell =
+                    cell.px_3()
+                        .py_2()
+                        .child(styled(block, range.start..row[end - 1].end, prefs));
             }
-            if let Some((owner, cx)) = editor.as_mut() {
+            if let Some((_, cx)) = editor.as_mut() {
                 use gpui_component::menu::ContextMenuExt;
                 let entity = cx.weak_entity();
                 let shape = (block.rows.len(), block.align.len());
                 let alignment = block.align[i];
-                let width = widths[i];
+
                 let measured = std::rc::Rc::new(std::cell::Cell::new(width));
                 let actual = measured.clone();
                 let handle = |column: bool| {
@@ -280,13 +296,18 @@ pub(super) fn table(
                         s.grid_drag(t, index, n, i, w, cx)
                     }))
                     .w(px(width))
-                    .when(!owner.grid_state.widths.contains_key(&(index, i)), |d| {
-                        d.flex_grow()
+                    .map(|mut d| {
+                        d.style().flex_grow = Some(grow);
+                        d
                     })
                     .flex_shrink_0()
                     .child(cell.w_full().context_menu(move |m, _, _| {
-                        grid::menu(m, entity.clone(), index, n, i, shape, alignment)
+                        grid::menu(m, entity.clone(), index, n, i, shape, alignment, span)
                     }));
+                if span > 1 {
+                    line = line.child(host);
+                    continue;
+                }
                 if n == 0 {
                     host = host.child(handle(true));
                 }

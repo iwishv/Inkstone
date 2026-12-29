@@ -5,6 +5,8 @@ use pulldown_cmark::Alignment::{Center, Left, Right};
 
 #[derive(Clone, Copy)]
 enum Edit<'a> {
+    Merge,
+    Split,
     DuplicateRow,
     DuplicateColumn,
     Move(bool, usize),
@@ -24,9 +26,12 @@ pub(crate) fn menu(
     col: usize,
     shape: (usize, usize),
     alignment: Alignment,
+    span: usize,
 ) -> PopupMenu {
     use Edit::*;
     for (label, action, disabled) in [
+        ("与右侧合并", Merge, col + span >= shape.1),
+        ("拆分单元格", Split, span < 2),
         ("上方插入行", Row(0), false),
         ("下方插入行", Row(1), false),
         ("在下方复制整行", DuplicateRow, false),
@@ -46,12 +51,16 @@ pub(crate) fn menu(
         let checked =
             matches!(action,Align(a) if a==alignment || (alignment==Alignment::None && a==Left));
         menu = menu.item(
-            PopupMenuItem::new(label)
+            PopupMenuItem::new(crate::locale::tr(label))
                 .disabled(disabled)
                 .checked(checked)
                 .on_click(move |_, w, cx| {
                     let _ = weak.update(cx, |s, cx| {
-                        if s.pending || s.tools.open || index >= s.blocks.len() {
+                        if s.pending
+                            || s.live.as_ref().is_some_and(|l| l.marked.is_some())
+                            || s.tools.open
+                            || index >= s.blocks.len()
+                        {
                             return;
                         }
                         let start = s.block_start(index);
@@ -121,6 +130,44 @@ fn rewrite(
         if count > width {
             return Err(invalid);
         }
+    }
+    if matches!(edit, Edit::Merge | Edit::Split) {
+        let p = row * width + col;
+        let mut end = p + 1;
+        while end < (row + 1) * width && b.joined.contains(&end) {
+            end += 1;
+        }
+        let mut result = raw.to_owned();
+        if matches!(edit, Edit::Merge) {
+            if end >= (row + 1) * width || !b.fields[end].editable {
+                return Err(invalid);
+            }
+            result.insert_str(b.fields[end].source.start - b.source.start, document::JOIN);
+        } else {
+            if end == p + 1 {
+                return Err(invalid);
+            }
+            for j in (p + 1..end).rev() {
+                let at = b.fields[j].source.start - b.source.start;
+                result.replace_range(at - document::JOIN.len()..at, "");
+            }
+        }
+        let checked = blocks(&result);
+        if checked.len() != 1
+            || checked[0].align != align
+            || checked[0].rows.len() != b.rows.len()
+            || !checked[0]
+                .fields
+                .iter()
+                .map(|f| &result[f.source.clone()])
+                .eq(b.fields.iter().map(|f| &text[f.source.clone()]))
+        {
+            return Err(invalid);
+        }
+        return Ok(result);
+    }
+    if !b.joined.is_empty() {
+        return Err("请先拆分合并单元格，再调整表格结构或粘贴区域");
     }
     let mut rows: Vec<Vec<&str>> = b
         .fields
@@ -238,6 +285,19 @@ mod tests {
         assert_eq!(state.widths.get(&(4, 2)), Some(&210.));
         assert_eq!(state.widths.get(&(4, 0)), Some(&120.));
         assert!(!state.widths.contains_key(&(4, 1)));
+    }
+    #[test]
+    fn merged_cells_preserve_both_sources() {
+        let original = "|A|B|\r\n|---|---|\r\n| **甲** | x\\|y |";
+        let merged = rewrite(original, &blocks(original)[0], 1, 0, Edit::Merge, "\r\n").unwrap();
+        let b = &blocks(&merged)[0];
+        assert_eq!(&merged[b.fields[3].source.clone()], "x\\|y");
+        assert!(b.joined.contains(&3));
+        assert!(rewrite(&merged, b, 1, 0, Edit::RemoveColumn, "\r\n").is_err());
+        assert_eq!(
+            rewrite(&merged, b, 1, 0, Edit::Split, "\r\n").unwrap(),
+            original
+        );
     }
     #[test]
     fn move_and_expand() {
@@ -370,6 +430,10 @@ impl Editor {
         let width = self.blocks[index].align.len().max(1);
         self.grid_edit(index, p / width, p % width, Edit::Paste(data), w, cx);
         true
+    }
+    #[cfg(feature = "layout-test")]
+    pub(crate) fn merge_example(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.grid_edit(0, 1, 0, Edit::Merge, w, cx);
     }
     fn grid_edit(
         &mut self,

@@ -49,6 +49,8 @@ fn item(doc: &str, range: Range<usize>, level: usize) -> Field {
     }
 }
 
+pub(crate) const JOIN: &str = "<!--moyink:join-->";
+
 #[derive(Default, Debug)]
 pub struct Block {
     pub fields: Vec<Field>,
@@ -66,6 +68,8 @@ pub struct Block {
     pub formula: bool,
     pub equation: Option<Vec<tex::Atom>>,
     pub centered: bool,
+    pub paired: bool,
+    pub joined: std::collections::BTreeSet<usize>,
     pub rows: Vec<Vec<Range<usize>>>,
     pub table_widths: std::cell::OnceCell<std::rc::Rc<std::cell::RefCell<Vec<f32>>>>,
     pub align: Vec<pulldown_cmark::Alignment>,
@@ -379,9 +383,15 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                         cell = block.text.len();
                         if !block.align.is_empty() {
                             let raw = &doc[range.clone()];
-                            let start = range.end - raw.trim_start().len();
+                            let mut start = range.end - raw.trim_start().len();
+                            let end = start + raw.trim().len();
+                            let p = block.fields.len();
+                            if p % block.align.len() != 0 && raw.trim_start().starts_with(JOIN) {
+                                block.joined.insert(p);
+                                start += JOIN.len();
+                            }
                             block.fields.push(Field {
-                                source: start..start + raw.trim().len(),
+                                source: start..end,
                                 bullet: None,
                                 level: 0,
                                 task: None,
@@ -458,6 +468,12 @@ pub fn blocks(doc: &str) -> Vec<Block> {
                 }
                 piece.push_str(&t);
             }
+            Event::InlineHtml(t)
+                if t.as_ref() == JOIN
+                    && block
+                        .fields
+                        .last()
+                        .is_some_and(|f| f.source.start == range.end) => {}
             Event::InlineHtml(t) if html.tag(t.trim_start_matches('<').trim_end_matches('>')) => {}
             Event::InlineHtml(t) => {
                 if let Some(src) = image_src(t.trim_start_matches('<').trim_end_matches('>')) {
@@ -552,6 +568,9 @@ pub fn blocks(doc: &str) -> Vec<Block> {
             f.editable &= f.source.start >= block.source.start && f.source.end <= block.source.end;
         }
         let s = &doc[block.source.clone()];
+        if block.images.len() == 2 && block.sizes.iter().all(Option::is_some) {
+            block.paired = crate::media::pair::gap(s).is_some_and(|r| !s[r].contains(['\r', '\n']));
+        }
         if block.maths.is_empty()
             && block.images.is_empty()
             && block.rows.is_empty()
