@@ -35,6 +35,9 @@ impl Editor {
             a.history
                 .push((question, "已定位当前笔记的标题，请检查预览。".into()));
             a.review_plan(Some(plan));
+            a.serial += 1;
+            a.tasks.begin();
+            a.tasks.finish(a.serial, "本地标题预览");
             a.status = "仅修改标题 · 待确认".into();
             a.scroll.scroll_to_bottom();
             return Ok(());
