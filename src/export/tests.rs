@@ -1,5 +1,16 @@
 use super::*;
 #[test]
+fn export_resolves_both_same_header_tables() {
+    let table = "| 方法 | 得分 |\n|---|---|\n| A | 42 |";
+    let doc = format!("{table}\n\n{table}");
+    let idx = captions::Index::new(&blocks(&doc), &doc);
+    let refs = format!(
+        r"见 \ref{{{}}} 和 \ref{{{}}}。",
+        idx.entries[0].key, idx.entries[1].key
+    );
+    assert!(manuscript(&format!("{doc}\n\n{refs}")).contains("见 表 1 和 表 2。"));
+}
+#[test]
 fn renumber_preserves_targets_and_code() {
     let doc = "<!-- fig:cat -->\n![猫](cat.png)\n\n<!-- tab:data -->\n| A | B |\n|---|---|\n| 1 | 2 |\n\n见 \\ref{fig:cat} 和 \\ref{tab:data}。\n\n`\\ref{fig:cat}`";
     let changed = format!("![狗](dog.png)\n\n{doc}");
